@@ -130,3 +130,23 @@ TEST_CASE("properties edit values and key animated curves")
 	setText(*shape, "box");
 	CHECK((t.as<ParticleTrackData>()->emitter.shape == EmitterShape::Box));
 }
+
+TEST_CASE("loading clamps values that size work to the inspector's ranges")
+{
+	Effect e;
+	std::string error;
+	const char* text = R"({"format":"fxforge.effect","version":1,"duration":1e30,
+		"tracks":[{"type":"particles","start":-5,"end":1e9,
+			"data":{"emitter":{"rate":1e30,"burstCount":2000000000,"maxParticles":-4}}},
+		{"type":"baked","data":{"fps":1e9,"cache":"../../escape.fxbake"}}]})";
+	REQUIRE(loadEffectString(text, e, error));
+	REQUIRE(e.tracks.size() == 2);
+	CHECK(e.duration == 600.f);
+	CHECK(e.tracks[0].start == 0.f);
+	CHECK(e.tracks[0].end == 600.f);
+	const EmitterParams& em = e.tracks[0].as<ParticleTrackData>()->emitter;
+	CHECK(em.rate == 10000.f);
+	CHECK(em.burstCount == 100000);
+	CHECK(em.maxParticles == 0);
+	CHECK(e.tracks[1].as<BakedParticleTrackData>()->fps == 240.f);
+}

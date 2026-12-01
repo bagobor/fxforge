@@ -607,9 +607,14 @@ void EditorApp::bake()
 		return;
 	}
 	std::string cacheName;
-	if (const auto* b = track->as<BakedParticleTrackData>(); b && !b->cacheFile.empty())
-		cacheName = b->cacheFile;
-	else
+	// Reuse the track's cache name, but only as a plain file name, so an
+	// effect file can't make Bake write outside its own folder.
+	if (const auto* b = track->as<BakedParticleTrackData>(); b && !b->cacheFile.empty()) {
+		const std::string name = fs::path(b->cacheFile).filename().string();
+		if (name == b->cacheFile && name != "." && name != ".." && fs::path(name).extension() == ".fxbake")
+			cacheName = name;
+	}
+	if (cacheName.empty())
 		cacheName = fs::path(m_doc.path).stem().string() + "_" + slug(track->name) + ".fxbake";
 	const std::string cachePath = directoryOf(m_doc.path) + cacheName;
 	std::string error;

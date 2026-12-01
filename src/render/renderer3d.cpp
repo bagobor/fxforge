@@ -475,7 +475,8 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 				c.color = base * md.tint;
 				const glm::vec3 emissive = (mat ? mat->emissive : glm::vec3(0.f)) + glm::vec3(c.color) * md.emissive;
 				c.emissive = glm::vec4(emissive * md.tint.a, md.unlit ? 1.f : 0.f);
-				c.jointOffset = p.skinned && nd.jointOffset >= 0 ? nd.jointOffset : -1;
+				c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
+				c.jointCount = c.jointOffset >= 0 ? nd.jointCount : 0;
 				c.blend = md.blend;
 				c.opaque = md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend);
 				c.texture = m_white->set;
@@ -604,7 +605,7 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 			boundModel = c.model;
 		}
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 1, 1, &c.texture, 0, nullptr);
-		MeshPush push{ c.world, c.color, c.emissive, glm::ivec4(c.jointOffset, int(c.blend), 0, 0) };
+		MeshPush push{ c.world, c.color, c.emissive, glm::ivec4(c.jointOffset, int(c.blend), c.jointCount, 0) };
 		vkCmdPushConstants(cmd, m_meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
 		vkCmdDrawIndexed(cmd, c.prim->indexCount, 1, c.prim->firstIndex, c.prim->vertexOffset, 0);
 		++m_drawCalls;

@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -69,6 +71,17 @@ namespace {
 	}
 
 	// ---- optional fields ----------------------------------------------------
+	// Files may come from anywhere: keep numbers that size work or memory
+	// within the ranges the inspector allows. Non-finite values become lo.
+	template <class T>
+	void limit(T& v, T lo, T hi)
+	{
+		if constexpr (std::is_floating_point_v<T>) {
+			if (!std::isfinite(v)) { v = lo; return; }
+		}
+		v = std::clamp(v, lo, hi);
+	}
+
 	template <class T>
 	void get(const json& j, const char* key, T& out)
 	{
@@ -138,6 +151,7 @@ namespace {
 	{
 		get(j, "cache", d.cacheFile);
 		get(j, "fps", d.fps);
+		limit(d.fps, 1.f, 240.f);
 		get(j, "texture", d.texture);
 		get(j, "stretch", d.stretch);
 		get(j, "loopCache", d.loopCache);
@@ -225,7 +239,9 @@ void fromJson(const json& j, EmitterParams& p)
 	get(j, "colorOverLife", p.colorOverLife);
 	get(j, "stretch", p.stretch);
 	get(j, "texture", p.texture);
-	p.maxParticles = std::clamp(p.maxParticles, 0, 200000);
+	limit(p.rate, 0.f, 10000.f);
+	limit(p.burstCount, 0, 100000);
+	limit(p.maxParticles, 0, 200000);
 }
 
 json toJson(const Effect& e)
@@ -264,7 +280,7 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 	get(j, "duration", e.duration);
 	get(j, "loop", e.loop);
 	get(j, "background", e.previewBackground);
-	e.duration = std::max(0.05f, e.duration);
+	limit(e.duration, 0.05f, 600.f);
 	uint32_t maxId = 0;
 	if (auto it = j.find("tracks"); it != j.end() && it->is_array()) {
 		for (const json& jt : *it) {
@@ -287,6 +303,8 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 			if (auto tr = jt.find("transform"); tr != jt.end()) readTransform(*tr, t.transform);
 			if (auto d = jt.find("data"); d != jt.end() && d->is_object())
 				std::visit([&](auto& data) { readData(*d, data); }, t.data);
+			limit(t.start, 0.f, 600.f);
+			limit(t.end, 0.f, 600.f);
 			if (t.end < t.start) std::swap(t.start, t.end);
 			maxId = std::max(maxId, t.id);
 			e.tracks.push_back(std::move(t));

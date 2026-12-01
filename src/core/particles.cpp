@@ -120,12 +120,16 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter)
 
 	// Emit: the burst once, then the rate.
 	if (!m_burstDone && p.burstCount > 0 && p.burstTime < t1 + 1e-6f) {
-		for (int i = 0; i < p.burstCount; ++i)
+		const int room = std::max(0, p.maxParticles - int(m_particles.size()));
+		for (int i = 0, n = std::min(p.burstCount, room); i < n; ++i)
 			emit(p, emitter, emitterVel, m_rng.unit());
 		m_burstDone = true;
 	}
 	const float rate = std::max(0.f, p.rate * p.rateScale.eval(t1));
 	m_emitCarry += rate * dt;
+	// Cap the carry at the free room so a huge rate can't overflow the count.
+	const float room = float(std::max(0, p.maxParticles - int(m_particles.size())));
+	if (!(m_emitCarry <= room)) m_emitCarry = room;
 	const int count = int(m_emitCarry);
 	m_emitCarry -= float(count);
 	for (int i = 0; i < count; ++i)

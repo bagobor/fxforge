@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <limits>
+
 #include "core/bake.h"
 #include "core/particles.h"
 
@@ -114,4 +116,18 @@ TEST_CASE("a bake matches the dynamic simulation at its frames")
 	CHECK(loaded.frame(10).front().pos == cache.frame(10).front().pos);
 	std::remove(path.c_str());
 	CHECK_FALSE(loaded.load(path, error));
+}
+
+TEST_CASE("huge burst counts and rates stop at the particle cap")
+{
+	EmitterParams p;
+	p.burstCount = std::numeric_limits<int>::max();
+	p.rate = std::numeric_limits<float>::max();
+	p.maxParticles = 100;
+	p.lifeMin = p.lifeMax = 10.f;
+	ParticleSystem s;
+	s.reset(1);
+	auto still = [](float) { return glm::mat4(1.f); };
+	s.simulateTo(p, 1.f, still);
+	CHECK(s.particles().size() == 100);
 }

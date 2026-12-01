@@ -59,6 +59,7 @@ private:
 		glm::mat4 world;
 		glm::vec4 color, emissive;
 		int jointOffset;
+		int jointCount;
 		BlendMode blend;
 		bool opaque;
 		VkDescriptorSet texture;

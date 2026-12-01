@@ -14,7 +14,7 @@ layout(push_constant) uniform Draw {
 	mat4 model;
 	vec4 color;		// material base colour times track tint
 	vec4 emissive;	// rgb: material emissive + base * track emissive; w: unlit
-	ivec4 info;		// x: joint offset or -1, y: blend mode
+	ivec4 info;		// x: joint offset or -1, y: blend mode, z: joint count
 } pc;
 
 layout(location = 0) out vec3 vNormal;
@@ -25,11 +25,13 @@ void main()
 {
 	mat4 skin = mat4(1.0);
 	if (pc.info.x >= 0) {
+		// Clamp the indices: a glTF file may name joints its skin doesn't have.
 		int o = pc.info.x;
-		skin = inWeights.x * joints[o + int(inJoints.x)]
-			+ inWeights.y * joints[o + int(inJoints.y)]
-			+ inWeights.z * joints[o + int(inJoints.z)]
-			+ inWeights.w * joints[o + int(inJoints.w)];
+		ivec4 j = min(ivec4(inJoints), ivec4(pc.info.z - 1)) + o;
+		skin = inWeights.x * joints[j.x]
+			+ inWeights.y * joints[j.y]
+			+ inWeights.z * joints[j.z]
+			+ inWeights.w * joints[j.w];
 	}
 	vec4 world = pc.model * skin * vec4(inPos, 1.0);
 	vNormal = mat3(pc.model * skin) * inNormal;
