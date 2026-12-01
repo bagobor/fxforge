@@ -1,0 +1,115 @@
+#pragma once
+
+// Hosts gamegui on the editor's Vulkan context: its file system and log,
+// render device, renderer and System; translates GLFW input into gamegui
+// events; and gives the layout's Lua scripts an `fx` table that calls back
+// into C++:
+//   fx.cmd(name, ...)   a toolbar or menu command
+//   fx.draw(panel)      On_Draw of a custom-drawn panel
+//   fx.menu(id, index)  a context menu item was chosen (index from 0)
+
+#include "editor/draw2d.h"
+#include "render/vk_context.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace gui {
+class System;
+class Renderer;
+class Image;
+class Imageset;
+class Font;
+class WindowBase;
+namespace vulkan_platform { class RenderDeviceVulkan; }
+}
+
+namespace fx {
+
+class GuiHost {
+public:
+	using CommandFn = std::function<void(const std::string& name, const std::vector<std::string>& args)>;
+	using DrawFn = std::function<void(const std::string& panel, const Box& area)>;
+
+	GuiHost();
+	~GuiHost();
+
+	/// `dataDirs`: searched in order for every GUI file (the editor's own
+	/// data first, then gamegui's skin, fonts and base widgets).
+	bool init(vk::Context& ctx, const std::vector<std::string>& dataDirs, int width, int height, float pixelScale,
+		std::string& error);
+	void shutdown();
+
+	void setCommandHandler(CommandFn f) { m_onCommand = std::move(f); }
+	void setDrawHandler(DrawFn f) { m_onDraw = std::move(f); }
+
+	bool loadLayout(const std::string& file);
+	void resize(int width, int height);
+
+	// per frame, inside the context's render pass
+	void beginFrame(VkCommandBuffer cmd, uint32_t frameIndex, VkExtent2D extent);
+	void update(float dt);	///< tick + draw (runs On_Draw handlers)
+	void render();			///< submits the GUI, running after-render callbacks
+	void endFrame();
+	VkCommandBuffer commandBuffer() const;
+
+	// input, in window units; true when gamegui used it
+	bool mouseMove(float x, float y);
+	bool mouseButton(int button, bool down);	///< 0 left, 1 right, 2 middle (GLFW order)
+	bool mouseWheel(float delta);
+	bool key(int glfwKey, bool down);
+	bool character(unsigned codepoint);
+	void focusLost();
+
+	/// The name of the topmost gamegui window under a point ("" for none).
+	std::string windowAt(float x, float y) const;
+	/// Whether a gamegui text box has the keyboard.
+	bool textInputActive() const;
+	bool menuVisible() const;
+	void hideMenu();
+	/// Shows the context menu at the mouse; picking an item calls
+	/// fx.menu(id, index).
+	void showMenu(const std::string& id, const std::vector<std::string>& items);
+
+	bool exec(const std::string& lua, const std::string& chunkName = "editor");
+	gui::WindowBase* find(const std::string& name) const;
+	void setText(const std::string& window, const std::string& text);
+	void setArea(const std::string& window, const Box& b);
+	Box area(const std::string& window) const;	///< in root (window) coordinates
+
+	gui::System& system() { return *m_system; }
+	gui::Renderer& renderer() { return *m_renderer; }
+	float pixelScale() const { return m_pixelScale; }
+
+	/// A painter set up for the GUI renderer and clipped to `clip`.
+	Painter painter(const Box& clip);
+
+	// used by the Lua functions
+	void dispatchCommand(const std::string& name, const std::vector<std::string>& args);
+	void dispatchDraw(const std::string& panel);
+
+private:
+	void installLua();
+
+	struct Fs;
+	struct Log;
+	std::shared_ptr<Fs> m_fs;
+	std::unique_ptr<Log> m_log;
+	std::shared_ptr<gui::vulkan_platform::RenderDeviceVulkan> m_device;
+	std::shared_ptr<gui::Renderer> m_renderer;
+	std::shared_ptr<gui::System> m_system;
+	std::unique_ptr<gui::Imageset> m_imageset;
+	const gui::Image* m_white = nullptr;
+	gui::Font* m_font = nullptr;
+	gui::Font* m_small = nullptr;
+	float m_pixelScale = 1.f;
+	int m_width = 0, m_height = 0;
+	float m_mouseX = 0.f, m_mouseY = 0.f;
+
+	CommandFn m_onCommand;
+	DrawFn m_onDraw;
+};
+
+} // namespace fx

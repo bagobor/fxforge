@@ -1,0 +1,90 @@
+#pragma once
+
+// The window's Vulkan setup: instance, device, swapchain, one render pass
+// with colour and depth, frames in flight, and a read-back of the last
+// presented image for screenshots.
+
+#include "render/vk_utils.h"
+
+#include <glm/glm.hpp>
+
+#include <string>
+#include <vector>
+
+struct GLFWwindow;
+
+namespace fx::vk {
+
+class Context {
+public:
+	static constexpr uint32_t kFramesInFlight = 2;
+
+	/// Call glfwInitVulkanLoader before glfwInit (see main.cpp).
+	bool init(GLFWwindow* window, bool vsync, bool validation, std::string& error);
+	void shutdown();
+
+	/// Waits for the frame slot, acquires an image and begins the render pass
+	/// cleared to `clear`. False when nothing can be drawn (minimised).
+	bool beginFrame(const glm::vec4& clear);
+	/// Ends the pass, submits and presents. With `capture`, the image is also
+	/// copied back and can be read with readPixels() after this returns.
+	void endFrame(bool capture = false);
+
+	VkCommandBuffer cmd() const { return m_frames[m_frame].cmd; }
+	uint32_t frameIndex() const { return m_frame; }
+	VkExtent2D extent() const { return m_extent; }
+
+	/// RGBA8 rows, top first, of the last captured frame.
+	bool readPixels(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
+
+	const Device& device() const { return m_dev; }
+	VkInstance instance() const { return m_instance; }
+	VkRenderPass renderPass() const { return m_renderPass; }
+	bool portabilitySwizzle() const { return m_portabilitySwizzle; }
+	void waitIdle() const;
+
+private:
+	bool createDevice(std::string& error);
+	bool createSwapchain(std::string& error);
+	void destroySwapchain();
+	bool recreateSwapchain();
+
+	struct Frame {
+		VkCommandBuffer cmd = VK_NULL_HANDLE;
+		VkFence fence = VK_NULL_HANDLE;
+		VkSemaphore imageAvailable = VK_NULL_HANDLE;
+	};
+
+	GLFWwindow* m_window = nullptr;
+	bool m_vsync = true;
+	VkInstance m_instance = VK_NULL_HANDLE;
+	VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
+	VkSurfaceKHR m_surface = VK_NULL_HANDLE;
+	Device m_dev;
+	bool m_portabilitySwizzle = false;
+
+	VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
+	VkFormat m_format = VK_FORMAT_B8G8R8A8_UNORM;
+	VkFormat m_depthFormat = VK_FORMAT_D32_SFLOAT;
+	VkExtent2D m_extent{ 0, 0 };
+	std::vector<VkImage> m_images;
+	std::vector<VkImageView> m_views;
+	std::vector<VkFramebuffer> m_framebuffers;
+	std::vector<VkSemaphore> m_renderFinished;	///< per swapchain image
+	VkImage m_depth = VK_NULL_HANDLE;
+	VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
+	VkImageView m_depthView = VK_NULL_HANDLE;
+	VkRenderPass m_renderPass = VK_NULL_HANDLE;
+	VkCommandPool m_pool = VK_NULL_HANDLE;
+
+	Frame m_frames[kFramesInFlight];
+	uint32_t m_frame = 0;
+	uint32_t m_image = 0;
+	bool m_inFrame = false;
+
+	Buffer m_readback;
+	uint32_t m_readbackW = 0, m_readbackH = 0;
+	bool m_readbackValid = false;
+};
+
+} // namespace fx::vk

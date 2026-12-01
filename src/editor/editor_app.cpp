@@ -1,0 +1,879 @@
+// for VkPhysicalDevicePortabilitySubsetFeaturesKHR in gamegui's header
+#define VK_ENABLE_BETA_EXTENSIONS
+
+#include "editor/editor_app.h"
+
+#include "core/serialize.h"
+#include "editor/image_write.h"
+
+#include <guilib/guilib.h>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <set>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace fx {
+
+namespace {
+
+EditorApp* appOf(GLFWwindow* w) { return static_cast<EditorApp*>(glfwGetWindowUserPointer(w)); }
+
+std::string slug(const std::string& s)
+{
+	std::string out;
+	for (char c : s) {
+		if (std::isalnum(static_cast<unsigned char>(c))) out += char(std::tolower(static_cast<unsigned char>(c)));
+		else if (!out.empty() && out.back() != '_') out += '_';
+	}
+	while (!out.empty() && out.back() == '_') out.pop_back();
+	return out.empty() ? "effect" : out;
+}
+
+Modifiers modsOf(int m)
+{
+	Modifiers r;
+	r.shift = (m & GLFW_MOD_SHIFT) != 0;
+	r.ctrl = (m & GLFW_MOD_CONTROL) != 0;
+	r.alt = (m & GLFW_MOD_ALT) != 0;
+	r.super = (m & GLFW_MOD_SUPER) != 0;
+	return r;
+}
+
+constexpr float kToolbarHeight = 36.f;
+constexpr float kInspectorWidth = 360.f;
+
+} // namespace
+
+EditorApp::EditorApp() = default;
+EditorApp::~EditorApp() { shutdown(); }
+
+// ---------------------------------------------------------------------------
+// setup
+// ---------------------------------------------------------------------------
+
+bool EditorApp::init(const EditorOptions& o, std::string& error)
+{
+	m_samplesDir = FXFORGE_SAMPLES_DIR;
+	glfwInitVulkanLoader(vkGetInstanceProcAddr);
+	if (!glfwInit()) {
+		error = "GLFW could not start";
+		return false;
+	}
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+	// timed runs (screenshots, scripted input) neither take the keyboard focus
+	// nor listen to the real mouse and keyboard: keys typed into another app
+	// while one starts must not edit the effect
+	m_liveInput = o.frames <= 0;
+	if (!m_liveInput) {
+		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+	}
+	m_window = glfwCreateWindow(o.width, o.height, "FX Forge", nullptr, nullptr);
+	if (!m_window) {
+		error = "could not open a window";
+		return false;
+	}
+	glfwSetWindowUserPointer(m_window, this);
+	glfwSetCursorPosCallback(m_window, [](GLFWwindow* w, double x, double y) {
+		if (appOf(w)->m_liveInput) appOf(w)->onCursor(x, y);
+	});
+	glfwSetMouseButtonCallback(m_window, [](GLFWwindow* w, int b, int a, int m) {
+		if (appOf(w)->m_liveInput) appOf(w)->onButton(b, a, m);
+	});
+	glfwSetScrollCallback(m_window, [](GLFWwindow* w, double, double dy) {
+		if (appOf(w)->m_liveInput) appOf(w)->onScroll(dy);
+	});
+	glfwSetKeyCallback(m_window, [](GLFWwindow* w, int k, int, int a, int m) {
+		if (appOf(w)->m_liveInput) appOf(w)->onKey(k, a, m);
+	});
+	glfwSetCharCallback(m_window, [](GLFWwindow* w, unsigned cp) {
+		if (appOf(w)->m_liveInput) appOf(w)->onChar(cp);
+	});
+	glfwSetWindowFocusCallback(m_window, [](GLFWwindow* w, int focused) {
+		if (!focused && appOf(w)->m_liveInput) appOf(w)->onKey(-1, GLFW_RELEASE, 0);
+	});
+
+	// vsync off for timed runs so frames are not throttled
+	if (!m_ctx.init(m_window, o.frames == 0, o.validation, error))
+		return false;
+	if (!m_r3d.init(m_ctx, error))
+		return false;
+
+	glfwGetWindowSize(m_window, &m_width, &m_height);
+	int fbw = 0, fbh = 0;
+	glfwGetFramebufferSize(m_window, &fbw, &fbh);
+	m_pixelScale = m_width > 0 ? float(fbw) / float(m_width) : 1.f;
+
+	if (!m_gui.init(m_ctx, { FXFORGE_DATA_DIR, GAMEGUI_DATA_DIR }, m_width, m_height, m_pixelScale, error))
+		return false;
+	m_gui.setCommandHandler([this](const std::string& name, const std::vector<std::string>& args) { command(name, args); });
+	m_gui.setDrawHandler([this](const std::string& panel, const Box& area) { draw(panel, area); });
+	if (!m_gui.loadLayout("editor/layout.xml")) {
+		error = "editor/layout.xml did not load";
+		return false;
+	}
+	// the 3D goes under the GUI: recorded before it, in the Viewport panel's
+	// area (the panel draws nothing itself)
+	if (!m_gui.find("Viewport")) {
+		error = "the layout has no Viewport window";
+		return false;
+	}
+	layout();
+
+	m_audio.init(o.mute || !o.screenshot.empty());
+	m_assets.addSearchPath(m_samplesDir);
+	m_player.bind(&m_doc.effect, &m_assets, &m_audio);
+	m_player.setEventHandler([this](const FiredEvent& e) {
+		m_viewport.eventFired(e, glfwGetTime());
+		std::printf("event %-12s t=%.3f %s\n", e.name.c_str(), double(e.time), e.payload.c_str());
+	});
+	return true;
+}
+
+void EditorApp::shutdown()
+{
+	if (!m_window)
+		return;
+	m_ctx.waitIdle();
+	m_player.bind(nullptr, nullptr, nullptr);
+	m_gui.shutdown();
+	m_r3d.shutdown();
+	m_ctx.shutdown();
+	glfwDestroyWindow(m_window);
+	glfwTerminate();
+	m_window = nullptr;
+}
+
+void EditorApp::layout()
+{
+	const float W = float(m_width), H = float(m_height);
+	const float bottom = std::min(380.f, H * 0.45f);
+	const float timelineH = bottom * 0.55f;
+	const float left = W - kInspectorWidth;
+	m_gui.setArea("ToolbarBg", { 0.f, 0.f, W, kToolbarHeight });
+	m_gui.setArea("Inspector", { left, kToolbarHeight, W, H });
+	m_gui.setArea("Viewport", { 0.f, kToolbarHeight, left, H - bottom });
+	m_gui.setArea("ViewportOverlay", { 0.f, kToolbarHeight, left, H - bottom });
+	m_gui.setArea("Timeline", { 0.f, H - bottom, left, H - bottom + timelineH });
+	m_gui.setArea("Curves", { 0.f, H - bottom + timelineH, left, H });
+}
+
+// ---------------------------------------------------------------------------
+// main loop
+// ---------------------------------------------------------------------------
+
+int EditorApp::run(const EditorOptions& o)
+{
+	std::string error;
+	if (!init(o, error)) {
+		std::cerr << "fxforge: " << error << "\n";
+		return 1;
+	}
+
+	if (!o.effect.empty()) {
+		openEffect(o.effect);
+	} else {
+		command("new");
+	}
+	if (o.select >= 0 && o.select < int(m_doc.effect.tracks.size()))
+		m_doc.select(m_doc.effect.tracks[size_t(o.select)].id);
+	if (!o.curve.empty()) {
+		m_doc.refresh();
+		m_doc.sel.prop = o.curve;
+	}
+	for (const std::string& c : o.commands)
+		command(c);
+	if (o.time >= 0.f)
+		m_player.seek(o.time);
+	if (o.play)
+		m_player.play();
+	if (o.frames > 0) {
+		// a stable view for scripted runs
+		m_list.clear();
+		m_player.collect(m_list);
+		m_viewport.frame(m_list);
+		m_player.seek(m_player.time());
+	}
+
+	double last = glfwGetTime();
+	double fpsTime = last;
+	int fpsFrames = 0;
+	int frameNo = 0;
+	int exitCode = 0;
+	// a click spans frames (move, press, release) like real input, so gamegui
+	// sees the hover before the press
+	// gamegui hit-tests correctly only after its first updates
+	std::vector<std::string> input;
+	if (!o.input.empty())
+		input.push_back("wait 3");
+	for (const std::string& step : o.input) {
+		std::istringstream in(step);
+		std::string op, x, y, rest;
+		in >> op;
+		if ((op == "click" || op == "dbl") && (in >> x >> y)) {
+			std::string b = "0";
+			in >> b;
+			std::getline(in, rest);
+			input.push_back("move " + x + " " + y);
+			for (int i = 0; i < (op == "dbl" ? 2 : 1); ++i) {
+				input.push_back("down " + b + rest);
+				input.push_back("up " + b + rest);
+			}
+		} else {
+			input.push_back(step);
+		}
+	}
+	size_t inputPos = 0;
+	int inputWait = 0;
+	while (!glfwWindowShouldClose(m_window)) {
+		glfwPollEvents();
+		const double now = glfwGetTime();
+		float dt = float(now - last);
+		last = now;
+		if (o.frames > 0) dt = 1.f / 60.f;	// deterministic
+		dt = std::min(dt, 0.1f);
+		++fpsFrames;
+		if (now - fpsTime >= 0.5) {
+			m_fps = float(fpsFrames / (now - fpsTime));
+			fpsFrames = 0;
+			fpsTime = now;
+		}
+
+		// scripted input: steps run on consecutive frames; "wait N" skips frames
+		std::string stepShot;
+		if (inputWait > 0) {
+			--inputWait;
+		} else if (inputPos < input.size()) {
+			if (!inputStep(input[inputPos], inputWait, stepShot)) {
+				std::cerr << "fxforge: bad input step: " << input[inputPos] << "\n";
+				exitCode = 2;
+				break;
+			}
+			++inputPos;
+		}
+		const bool inputDone = inputPos >= input.size() && inputWait == 0;
+
+		const bool last_ = o.frames > 0 && frameNo + 1 >= o.frames && inputDone;
+		frame(dt, (last_ && !o.screenshot.empty()) || !stepShot.empty());
+		++frameNo;
+		if (!stepShot.empty()) {
+			std::vector<uint8_t> rgba;
+			uint32_t w = 0, h = 0;
+			if (m_ctx.readPixels(rgba, w, h) && writePng(stepShot, rgba, w, h))
+				std::printf("screenshot %s (%ux%u)\n", stepShot.c_str(), w, h);
+		}
+		if (last_) {
+			if (!o.screenshot.empty()) {
+				std::vector<uint8_t> rgba;
+				uint32_t w = 0, h = 0;
+				if (m_ctx.readPixels(rgba, w, h) && writePng(o.screenshot, rgba, w, h)) {
+					std::printf("screenshot %s (%ux%u)\n", o.screenshot.c_str(), w, h);
+				} else {
+					std::cerr << "fxforge: could not write " << o.screenshot << "\n";
+					exitCode = 1;
+				}
+			}
+			break;
+		}
+	}
+	shutdown();
+	return exitCode;
+}
+
+void EditorApp::frame(float dt, bool capture)
+{
+	// window size changes
+	int w = 0, h = 0;
+	glfwGetWindowSize(m_window, &w, &h);
+	if ((w != m_width || h != m_height) && w > 0 && h > 0) {
+		m_width = w;
+		m_height = h;
+		m_gui.resize(w, h);
+		layout();
+	}
+
+	m_player.advance(dt);
+	m_doc.refresh();
+	m_list.clear();
+	m_player.collect(m_list);
+
+	m_viewport.setNow(glfwGetTime());
+	m_viewport.stats.fps = m_fps;
+	m_viewport.stats.particles = m_player.particleCount();
+	m_viewport.stats.drawCalls = m_r3d.drawCalls();
+	m_viewport.stats.problems.clear();
+	for (const auto& [id, msg] : m_player.problems()) {
+		const Track* t = m_doc.effect.find(id);
+		m_viewport.stats.problems.push_back((t ? t->name : std::string("track")) + ": " + msg);
+	}
+	m_gui.setText("Play", m_player.playing() ? "Pause" : "Play");
+	updateTitle();
+
+	const glm::vec3 bg = m_doc.effect.previewBackground;
+	if (!m_ctx.beginFrame(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f)))
+		return;
+	(void)bg;
+	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
+	const Box vp = m_gui.area("Viewport");
+	m_r3d.prepare(m_list, m_assets, m_viewport.camera, vp.w() / std::max(vp.h(), 1.f), m_viewport.gizmos(), m_viewport.showGrid);
+	m_gui.update(dt);
+	record3D(vp.x0, vp.y0, vp.x1, vp.y1);
+	m_gui.render();
+	m_gui.endFrame();
+	m_ctx.endFrame(capture);
+
+	// one undo step per finished gesture
+	if (!m_capture && !m_inspector.wantsKeyboard())
+		m_doc.commit();
+}
+
+void EditorApp::record3D(float left, float top, float right, float bottom)
+{
+	const VkExtent2D ext = m_ctx.extent();
+	const float s = m_pixelScale;
+	const int x0 = std::clamp(int(std::lround(left * s)), 0, int(ext.width));
+	const int y0 = std::clamp(int(std::lround(top * s)), 0, int(ext.height));
+	const int x1 = std::clamp(int(std::lround(right * s)), 0, int(ext.width));
+	const int y1 = std::clamp(int(std::lround(bottom * s)), 0, int(ext.height));
+	if (x1 <= x0 || y1 <= y0)
+		return;
+	VkRect2D r{ { x0, y0 }, { uint32_t(x1 - x0), uint32_t(y1 - y0) } };
+	m_r3d.record(m_ctx.cmd(), r, m_doc.effect.previewBackground);
+}
+
+void EditorApp::draw(const std::string& panel, const Box& area)
+{
+	Painter p = m_gui.painter(area);
+	if (panel == "ToolbarBg") drawToolbar(p, area);
+	else if (panel == "Timeline") m_timeline.draw(p, area);
+	else if (panel == "Curves") m_curves.draw(p, area);
+	else if (panel == "Inspector") m_inspector.draw(p, area);
+	else if (panel == "ViewportOverlay") m_viewport.draw(p, area);
+}
+
+void EditorApp::drawToolbar(Painter& p, const Box& area)
+{
+	p.rect(area, theme::header);
+	p.line({ area.x0, area.y1 - 0.5f }, { area.x1, area.y1 - 0.5f }, theme::border);
+	const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
+	p.text(brand, "FX FORGE", theme::accent, Align::Right);
+	if (!m_status.empty()) {
+		const float age = float(glfwGetTime() - m_statusTime);
+		const float a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
+		if (a > 0.f) {
+			const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
+			p.text({ 900.f, area.y0, area.x1 - 100.f, area.y1 }, m_status, c, Align::Left, true);
+		}
+	}
+}
+
+void EditorApp::updateTitle()
+{
+	std::string t = "FX Forge - " + m_doc.effect.name;
+	if (!m_doc.path.empty()) t += "  (" + fs::path(m_doc.path).filename().string() + ")";
+	if (m_doc.dirty()) t += " *";
+	if (t != m_title) {
+		m_title = t;
+		glfwSetWindowTitle(m_window, t.c_str());
+	}
+}
+
+// ---------------------------------------------------------------------------
+// services
+// ---------------------------------------------------------------------------
+
+void EditorApp::seek(float t)
+{
+	m_player.pause();
+	m_player.seek(t);
+}
+
+void EditorApp::showMenu(const std::string& id, const std::vector<std::string>& items)
+{
+	m_gui.showMenu(id, items);
+}
+
+void EditorApp::status(const std::string& message, bool error)
+{
+	m_status = message;
+	m_statusError = error;
+	m_statusTime = glfwGetTime();
+	(error ? std::cerr : std::cout) << (error ? "error: " : "") << message << "\n";
+}
+
+std::vector<std::string> EditorApp::listFiles(const std::vector<std::string>& extensions)
+{
+	const fs::path base = m_assets.baseDir().empty() ? fs::current_path() : fs::path(m_assets.baseDir());
+	std::vector<fs::path> roots = { base, base / "..", base / "../models", base / "../sounds", base / "../textures",
+		fs::path(m_samplesDir) / "models", fs::path(m_samplesDir) / "sounds" };
+	std::set<std::string> seen;
+	std::vector<std::string> out;
+	std::error_code ec;
+	for (const fs::path& root : roots) {
+		if (!fs::is_directory(root, ec))
+			continue;
+		for (const auto& entry : fs::directory_iterator(root, ec)) {
+			if (!entry.is_regular_file(ec))
+				continue;
+			std::string ext = entry.path().extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+			if (std::find(extensions.begin(), extensions.end(), ext) == extensions.end())
+				continue;
+			const fs::path canon = fs::weakly_canonical(entry.path(), ec);
+			if (!seen.insert(canon.string()).second)
+				continue;
+			out.push_back(fs::proximate(canon, fs::weakly_canonical(base, ec), ec).generic_string());
+		}
+	}
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+// ---------------------------------------------------------------------------
+// documents and commands
+// ---------------------------------------------------------------------------
+
+void EditorApp::openEffect(const std::string& path)
+{
+	std::string error;
+	if (!m_doc.load(path, error)) {
+		status("Could not open " + path + ": " + error, true);
+		return;
+	}
+	afterLoad();
+	status("Opened " + path);
+}
+
+void EditorApp::afterLoad()
+{
+	std::string dir = directoryOf(m_doc.path);
+	if (m_doc.path.empty())
+		dir = m_samplesDir + "/effects/";
+	m_assets.clear();
+	m_assets.setBaseDir(dir);
+	m_player.stop();
+	m_player.reset();
+	m_list.clear();
+	m_player.collect(m_list);
+	m_viewport.frame(m_list);
+	m_doc.view = TimeView{};
+	m_doc.view.pxPerSec = std::clamp(700.f / std::max(m_doc.effect.duration, 0.1f), 40.f, 1000.f);
+}
+
+bool EditorApp::confirmDiscard(const std::string& action)
+{
+	if (!m_doc.dirty() || m_pendingDiscard == action) {
+		m_pendingDiscard.clear();
+		return true;
+	}
+	m_pendingDiscard = action;
+	status("Unsaved changes: do it again to discard them (or Save first)", true);
+	return false;
+}
+
+void EditorApp::command(const std::string& name, const std::vector<std::string>& args)
+{
+	if (name != "menu" && name.rfind("open", 0) != 0 && name != "new")
+		m_pendingDiscard.clear();
+	m_inspector.commitEdit();
+	Track* track = m_doc.track();
+
+	if (name == "menu") {
+		if (args.size() >= 2)
+			menuChosen(args[0], std::atoi(args[1].c_str()));
+	} else if (name == "new") {
+		if (!confirmDiscard(name)) return;
+		Effect e;
+		e.addTrack(TrackType::Particles, "sparks");
+		m_doc.reset(std::move(e), "");
+		afterLoad();
+		status("New effect");
+	} else if (name == "open") {
+		m_openChoices.clear();
+		std::vector<std::string> labels;
+		std::set<std::string> seen;
+		std::error_code ec;
+		std::vector<fs::path> dirs = { fs::path(m_samplesDir) / "effects", fs::current_path() };
+		if (!m_doc.path.empty()) dirs.insert(dirs.begin(), fs::path(m_doc.path).parent_path());
+		for (const fs::path& d : dirs) {
+			if (!fs::is_directory(d, ec)) continue;
+			for (const auto& entry : fs::directory_iterator(d, ec)) {
+				if (entry.path().extension() != ".fxeffect") continue;
+				const std::string canon = fs::weakly_canonical(entry.path(), ec).string();
+				if (!seen.insert(canon).second) continue;
+				m_openChoices.push_back(canon);
+				labels.push_back(entry.path().filename().string() + "   (" + d.filename().string() + ")");
+			}
+		}
+		if (labels.empty()) status("No .fxeffect files found", true);
+		else showMenu("app.open", labels);
+	} else if (name == "save") {
+		std::string path = m_doc.path;
+		if (path.empty())
+			path = (fs::current_path() / (slug(m_doc.effect.name) + ".fxeffect")).string();
+		std::string error;
+		if (m_doc.save(path, error)) {
+			if (m_assets.baseDir() != directoryOf(path)) m_assets.setBaseDir(directoryOf(path));
+			status("Saved " + path);
+		} else {
+			status("Save failed: " + error, true);
+		}
+	} else if (name == "undo") {
+		status(m_doc.undo() ? "Undo" : "Nothing to undo");
+	} else if (name == "redo") {
+		status(m_doc.redo() ? "Redo" : "Nothing to redo");
+	} else if (name == "play") {
+		if (m_player.playing()) m_player.pause();
+		else {
+			if (!m_doc.effect.loop && m_player.time() >= m_doc.effect.duration - 1e-4f) m_player.seek(0.f);
+			m_player.play();
+		}
+	} else if (name == "stop") {
+		m_player.stop();
+	} else if (name == "add") {
+		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events" });
+	} else if (name == "duplicate") {
+		if (!track) { status("Select a track first", true); return; }
+		if (Track* copy = m_doc.effect.duplicate(track->id)) {
+			m_doc.select(copy->id);
+			status("Duplicated " + copy->name);
+		}
+		m_doc.refresh();
+	} else if (name == "delete") {
+		if (!track) { status("Select a track first", true); return; }
+		const int i = m_doc.effect.indexOf(track->id);
+		const std::string n = track->name;
+		m_doc.effect.remove(track->id);
+		uint32_t next = 0;
+		if (!m_doc.effect.tracks.empty())
+			next = m_doc.effect.tracks[size_t(std::min(i, int(m_doc.effect.tracks.size()) - 1))].id;
+		m_doc.sel = {};
+		m_doc.select(next);
+		m_doc.refresh();
+		status("Deleted " + n);
+	} else if (name == "moveup" || name == "movedown") {
+		if (!track) return;
+		const int i = m_doc.effect.indexOf(track->id);
+		const int j = name == "moveup" ? i - 1 : i + 1;
+		if (j >= 0 && j < int(m_doc.effect.tracks.size()))
+			std::swap(m_doc.effect.tracks[size_t(i)], m_doc.effect.tracks[size_t(j)]);
+		m_doc.refresh();
+	} else if (name == "bake") {
+		bake();
+	} else if (name == "unbake") {
+		if (track && unbakeTrack(*track)) {
+			m_doc.refresh();
+			status("Back to a dynamic emitter: " + track->name);
+		} else {
+			status("Select a baked particle track", true);
+		}
+	} else if (name == "addevent") {
+		auto* ev = track ? track->as<EventTrackData>() : nullptr;
+		if (!ev) { status("Select an event track", true); return; }
+		EventKey k;
+		k.time = snapTime(std::max(0.f, m_player.time() - track->start));
+		k.name = "event" + std::to_string(ev->events.size() + 1);
+		ev->events.push_back(k);
+		std::stable_sort(ev->events.begin(), ev->events.end(), [](const EventKey& a, const EventKey& b) { return a.time < b.time; });
+		m_doc.refresh();
+		status("Added event at " + formatNumber(k.time) + " s");
+	} else if (name == "frame") {
+		m_viewport.frame(m_list);
+	} else if (name == "grid") {
+		m_viewport.showGrid = !m_viewport.showGrid;
+	} else {
+		status("Unknown command: " + name, true);
+	}
+}
+
+void EditorApp::bake()
+{
+	Track* track = m_doc.track();
+	if (!track || (track->type() != TrackType::Particles && track->type() != TrackType::BakedParticles)) {
+		status("Select a particle track to bake", true);
+		return;
+	}
+	if (m_doc.path.empty()) {
+		status("Save the effect first: the cache is written next to it", true);
+		return;
+	}
+	std::string cacheName;
+	if (const auto* b = track->as<BakedParticleTrackData>(); b && !b->cacheFile.empty())
+		cacheName = b->cacheFile;
+	else
+		cacheName = fs::path(m_doc.path).stem().string() + "_" + slug(track->name) + ".fxbake";
+	const std::string cachePath = directoryOf(m_doc.path) + cacheName;
+	std::string error;
+	const double t0 = glfwGetTime();
+	if (!bakeTrack(*track, cachePath, cacheName, error)) {
+		status("Bake failed: " + error, true);
+		return;
+	}
+	m_assets.invalidate(cacheName);
+	m_doc.refresh();
+	char buf[64];
+	std::snprintf(buf, sizeof(buf), " (%.0f ms)", (glfwGetTime() - t0) * 1000.0);
+	status("Baked " + track->name + " to " + cacheName + buf);
+}
+
+void EditorApp::menuChosen(const std::string& id, int index)
+{
+	if (id == "app.open") {
+		if (index >= 0 && index < int(m_openChoices.size()) && confirmDiscard("open"))
+			openEffect(m_openChoices[size_t(index)]);
+	} else if (id == "app.add") {
+		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events };
+		if (index < 0 || index >= 4) return;
+		Track& t = m_doc.effect.addTrack(types[index]);
+		const uint32_t newId = t.id;
+		m_doc.refresh();
+		m_doc.select(newId);
+		status("Added " + m_doc.track()->name);
+	} else if (id.rfind("timeline.", 0) == 0) {
+		m_timeline.menu(id, index);
+	} else if (id.rfind("curves.", 0) == 0) {
+		m_curves.menu(id, index);
+	} else if (id.rfind("inspector.", 0) == 0) {
+		m_inspector.menu(id, index);
+	}
+	m_doc.refresh();
+}
+
+// ---------------------------------------------------------------------------
+// input
+// ---------------------------------------------------------------------------
+
+bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
+{
+	std::istringstream in(step);
+	std::string op;
+	in >> op;
+	auto modsFrom = [&]() {
+		int m = 0;
+		std::string w;
+		while (in >> w) {
+			if (w == "shift") m |= GLFW_MOD_SHIFT;
+			else if (w == "cmd") m |= GLFW_MOD_SUPER;
+			else if (w == "ctrl") m |= GLFW_MOD_CONTROL;
+			else if (w == "alt") m |= GLFW_MOD_ALT;
+		}
+		return m;
+	};
+	if (op == "move") {
+		double x, y;
+		if (!(in >> x >> y)) return false;
+		onCursor(x, y);
+	} else if (op == "down" || op == "up") {
+		int b = 0;
+		in >> b;
+		onButton(b, op == "down" ? GLFW_PRESS : GLFW_RELEASE, modsFrom());
+	} else if (op == "scroll") {
+		double d;
+		if (!(in >> d)) return false;
+		onScroll(d);
+	} else if (op == "key") {
+		std::string name;
+		if (!(in >> name)) return false;
+		static const std::pair<const char*, int> named[] = { { "space", GLFW_KEY_SPACE }, { "enter", GLFW_KEY_ENTER },
+			{ "esc", GLFW_KEY_ESCAPE }, { "tab", GLFW_KEY_TAB }, { "backspace", GLFW_KEY_BACKSPACE },
+			{ "delete", GLFW_KEY_DELETE }, { "left", GLFW_KEY_LEFT }, { "right", GLFW_KEY_RIGHT },
+			{ "up", GLFW_KEY_UP }, { "down", GLFW_KEY_DOWN }, { "home", GLFW_KEY_HOME } };
+		int key = -1;
+		for (const auto& [n, k] : named)
+			if (name == n) key = k;
+		if (key < 0 && name.size() == 1 && std::isalnum(static_cast<unsigned char>(name[0])))
+			key = std::toupper(static_cast<unsigned char>(name[0]));	// GLFW letters and digits are ASCII
+		if (key < 0) return false;
+		const int m = modsFrom();
+		onKey(key, GLFW_PRESS, m);
+		onKey(key, GLFW_RELEASE, m);
+	} else if (op == "type") {
+		std::string text;
+		std::getline(in, text);
+		if (!text.empty() && text[0] == ' ') text.erase(0, 1);
+		for (unsigned char c : text) onChar(c);
+	} else if (op == "wait") {
+		if (!(in >> wait)) return false;
+	} else if (op == "shot") {
+		if (!(in >> shot)) return false;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+View* EditorApp::viewFor(const std::string& window)
+{
+	if (window == "Timeline") return &m_timeline;
+	if (window == "Curves") return &m_curves;
+	if (window == "Inspector") return &m_inspector;
+	if (window == "Viewport" || window == "ViewportOverlay") return &m_viewport;
+	return nullptr;
+}
+
+void EditorApp::onCursor(double x, double y)
+{
+	m_mouse = { float(x), float(y) };
+	m_gui.mouseMove(m_mouse.x, m_mouse.y);
+	if (m_capture) {
+		MouseEvent e;
+		e.pos = m_mouse;
+		e.button = m_captureButton;
+		e.mods = m_mods;
+		m_capture->mouseDrag(e);
+	}
+}
+
+void EditorApp::onButton(int button, int action, int mods)
+{
+	m_mods = modsOf(mods);
+	MouseEvent e;
+	e.pos = m_mouse;
+	e.button = button;
+	e.mods = m_mods;
+	if (action == GLFW_PRESS) {
+		if (m_capture)
+			return;	// one gesture at a time
+		const std::string w = m_gui.windowAt(m_mouse.x, m_mouse.y);
+		if (m_gui.menuVisible() && w == "#menu") {
+			m_gui.mouseButton(button, true);
+			return;
+		}
+		if (View* v = viewFor(w)) {
+			m_gui.hideMenu();
+			if (v != &m_inspector)
+				m_inspector.commitEdit();
+			const double now = glfwGetTime();
+			e.doubleClick = button == m_lastClickButton && now - m_lastClick < 0.35 && glm::distance(m_mouse, m_lastClickPos) < 5.f;
+			m_lastClick = e.doubleClick ? -1.0 : now;
+			m_lastClickPos = m_mouse;
+			m_lastClickButton = button;
+			m_capture = v;
+			m_captureButton = button;
+			v->mouseDown(e);
+			m_doc.refresh();
+			return;
+		}
+		m_inspector.commitEdit();
+		m_gui.mouseButton(button, true);
+	} else if (action == GLFW_RELEASE) {
+		if (m_capture && button == m_captureButton) {
+			View* v = m_capture;
+			m_capture = nullptr;
+			v->mouseUp(e);
+			m_doc.refresh();
+			return;
+		}
+		m_gui.mouseButton(button, false);
+	}
+}
+
+void EditorApp::onScroll(double dy)
+{
+	const std::string w = m_gui.windowAt(m_mouse.x, m_mouse.y);
+	if (View* v = viewFor(w)) {
+		v->wheel(m_mouse, float(dy), m_mods);
+		return;
+	}
+	m_gui.mouseWheel(float(dy));
+}
+
+void EditorApp::onKey(int key, int action, int mods)
+{
+	m_mods = modsOf(mods);
+	if (key < 0) {
+		// focus lost
+		m_mods = {};
+		m_gui.focusLost();
+		return;
+	}
+	if (m_gui.textInputActive()) {
+		m_gui.key(key, action != GLFW_RELEASE);
+		return;
+	}
+	if (action == GLFW_RELEASE)
+		return;
+	if (m_inspector.wantsKeyboard()) {
+		m_inspector.key(key, m_mods);
+		m_doc.refresh();
+		return;
+	}
+	const bool cmd = m_mods.command();
+	switch (key) {
+	case GLFW_KEY_SPACE: command("play"); break;
+	case GLFW_KEY_HOME: command("stop"); break;
+	case GLFW_KEY_ESCAPE:
+		m_gui.hideMenu();
+		m_doc.sel.key = -1;
+		m_doc.sel.event = -1;
+		break;
+	case GLFW_KEY_Z:
+		if (cmd) command(m_mods.shift ? "redo" : "undo");
+		break;
+	case GLFW_KEY_Y:
+		if (cmd) command("redo");
+		break;
+	case GLFW_KEY_S:
+		if (cmd) command("save");
+		break;
+	case GLFW_KEY_O:
+		if (cmd) command("open");
+		break;
+	case GLFW_KEY_N:
+		if (cmd) command("new");
+		break;
+	case GLFW_KEY_D:
+		if (cmd) command("duplicate");
+		break;
+	case GLFW_KEY_F: command("frame"); break;
+	case GLFW_KEY_G: command("grid"); break;
+	case GLFW_KEY_B:
+		if (cmd) command("bake");
+		break;
+	case GLFW_KEY_LEFT:
+	case GLFW_KEY_RIGHT: {
+		const float step = m_mods.shift ? 0.25f : 1.f / 30.f;
+		seek(std::clamp(m_player.time() + (key == GLFW_KEY_LEFT ? -step : step), 0.f, m_doc.effect.duration));
+		break;
+	}
+	case GLFW_KEY_DELETE:
+	case GLFW_KEY_BACKSPACE: {
+		// the most specific selection goes first: key, event, track
+		const Property* p = m_doc.prop();
+		if (p && isCurve(*p) && m_doc.sel.key >= 0 && m_doc.sel.key < int(keyCount(*p))) {
+			removeKey(*p, size_t(m_doc.sel.key));
+			m_doc.sel.key = -1;
+		} else if (Track* t = m_doc.track(); t && t->as<EventTrackData>() && m_doc.sel.event >= 0) {
+			auto& evs = t->as<EventTrackData>()->events;
+			evs.erase(evs.begin() + m_doc.sel.event);
+			m_doc.sel.event = -1;
+		} else {
+			command("delete");
+		}
+		m_doc.refresh();
+		break;
+	}
+	default: break;
+	}
+}
+
+void EditorApp::onChar(unsigned codepoint)
+{
+	if (m_gui.textInputActive()) {
+		m_gui.character(codepoint);
+		return;
+	}
+	if (m_inspector.wantsKeyboard())
+		m_inspector.character(codepoint);
+}
+
+} // namespace fx

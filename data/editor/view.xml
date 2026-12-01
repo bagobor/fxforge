@@ -1,0 +1,9 @@
+<?xml version="1.0" ?>
+<!-- A plain panel the editor draws itself (On_Draw calls fx.draw). -->
+<Panel name="" file="">
+	<Properties>
+		<Visible>true</Visible>
+	</Properties>
+	<Children />
+	<Events />
+</Panel>

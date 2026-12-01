@@ -1,0 +1,577 @@
+{
+  "format": "fxforge.effect",
+  "version": 1,
+  "name": "Tentacle summon",
+  "duration": 4.0,
+  "loop": true,
+  "background": [
+    0.06,
+    0.05,
+    0.08
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "tentacle 1",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 4.0,
+      "fadeIn": 0.1,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": {
+          "value": [
+            0,
+            -2.0,
+            0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0,
+                -2.0,
+                0
+              ],
+              "smooth"
+            ],
+            [
+              0.8,
+              [
+                0,
+                0,
+                0
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.8,
+          0.8,
+          0.8
+        ]
+      },
+      "data": {
+        "model": "../models/tentacle.glb",
+        "clipA": "wave",
+        "clipB": "curl",
+        "clipBlend": {
+          "value": 0,
+          "keys": [
+            [
+              0,
+              0,
+              "smooth"
+            ],
+            [
+              1.2,
+              1,
+              "smooth"
+            ],
+            [
+              2.4,
+              0,
+              "linear"
+            ]
+          ]
+        },
+        "speed": 1.0,
+        "clipOffset": 0.0,
+        "emissive": 0.6
+      }
+    },
+    {
+      "id": 2,
+      "name": "tentacle 2",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.15,
+      "end": 4.0,
+      "fadeIn": 0.1,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": {
+          "value": [
+            0.7,
+            -2.0,
+            0.3
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0.7,
+                -2.0,
+                0.3
+              ],
+              "smooth"
+            ],
+            [
+              0.8,
+              [
+                0.7,
+                0,
+                0.3
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          40,
+          0
+        ],
+        "scale": [
+          0.65,
+          0.65,
+          0.65
+        ]
+      },
+      "data": {
+        "model": "../models/tentacle.glb",
+        "clipA": "wave",
+        "clipB": "curl",
+        "clipBlend": {
+          "value": 0,
+          "keys": [
+            [
+              0,
+              0,
+              "smooth"
+            ],
+            [
+              1.2,
+              1,
+              "smooth"
+            ],
+            [
+              2.4,
+              0,
+              "linear"
+            ]
+          ]
+        },
+        "speed": 1.15,
+        "clipOffset": 0.3,
+        "emissive": 0.6
+      }
+    },
+    {
+      "id": 3,
+      "name": "tentacle 3",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.3,
+      "end": 4.0,
+      "fadeIn": 0.1,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": {
+          "value": [
+            -0.6,
+            -2.0,
+            0.45
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -0.6,
+                -2.0,
+                0.45
+              ],
+              "smooth"
+            ],
+            [
+              0.8,
+              [
+                -0.6,
+                0,
+                0.45
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          -50,
+          0
+        ],
+        "scale": [
+          0.5,
+          0.5,
+          0.5
+        ]
+      },
+      "data": {
+        "model": "../models/tentacle.glb",
+        "clipA": "wave",
+        "clipB": "curl",
+        "clipBlend": {
+          "value": 0,
+          "keys": [
+            [
+              0,
+              0,
+              "smooth"
+            ],
+            [
+              1.2,
+              1,
+              "smooth"
+            ],
+            [
+              2.4,
+              0,
+              "linear"
+            ]
+          ]
+        },
+        "speed": 1.3,
+        "clipOffset": 0.6,
+        "emissive": 0.6
+      }
+    },
+    {
+      "id": 4,
+      "name": "dust ring",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 1.6,
+      "fadeIn": 0,
+      "fadeOut": 0.5,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "ring",
+          "radius": 0.5,
+          "coneAngle": 12,
+          "lifeMin": 0.8,
+          "lifeMax": 1.5,
+          "speedMin": 1.2,
+          "speedMax": 2.4,
+          "gravity": [
+            0,
+            -0.4,
+            0
+          ],
+          "drag": 1.6,
+          "texture": "smoke",
+          "seed": 21,
+          "burstCount": 90,
+          "sizeOverLife": {
+            "value": 0.15,
+            "keys": [
+              [
+                0,
+                0.15,
+                "smooth"
+              ],
+              [
+                1,
+                0.55,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              0.25,
+              0.24,
+              0.26,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.25,
+                  0.24,
+                  0.26,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.2,
+                [
+                  0.3,
+                  0.3,
+                  0.32,
+                  0.45
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.12,
+                  0.12,
+                  0.13,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "embers",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.3,
+      "end": 4.0,
+      "fadeIn": 0.5,
+      "fadeOut": 0.5,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 35,
+          "shape": "sphere",
+          "radius": 0.6,
+          "coneAngle": 25,
+          "lifeMin": 0.8,
+          "lifeMax": 1.4,
+          "speedMin": 0.3,
+          "speedMax": 1.0,
+          "gravity": [
+            0,
+            1.2,
+            0
+          ],
+          "drag": 0.4,
+          "texture": "dot",
+          "seed": 9,
+          "turbulence": 2.0,
+          "sizeOverLife": {
+            "value": 0.05,
+            "keys": [
+              [
+                0,
+                0.05,
+                "linear"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.9,
+                  0.4,
+                  1,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.3,
+                  0.1,
+                  0.8,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "whoosh",
+      "type": "sound",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 1.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "file": "../sounds/whoosh.wav",
+        "volume": 1.0
+      }
+    },
+    {
+      "id": 7,
+      "name": "gameplay",
+      "type": "events",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 4.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "events": [
+          {
+            "time": 0.0,
+            "name": "start",
+            "payload": ""
+          },
+          {
+            "time": 0.8,
+            "name": "grab",
+            "payload": "stun=1.5"
+          }
+        ]
+      }
+    }
+  ],
+  "nextId": 8
+}

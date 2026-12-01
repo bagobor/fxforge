@@ -1,0 +1,42 @@
+#pragma once
+
+// Sound playback through miniaudio. Without an output device (headless runs,
+// --mute) the engine still accepts calls and plays nothing.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+namespace fx {
+
+using SoundId = uint32_t;	///< 0 = none
+
+class AudioEngine {
+public:
+	AudioEngine();
+	~AudioEngine();
+	AudioEngine(const AudioEngine&) = delete;
+	AudioEngine& operator=(const AudioEngine&) = delete;
+
+	/// Opens the default output device; false (and silent) when there is none.
+	bool init(bool mute = false);
+	bool active() const;
+
+	/// Starts a sound `offset` seconds in. Returns 0 if the file cannot play.
+	SoundId play(const std::string& path, float volume, float pitch, bool loop, float offset = 0.f);
+	void setVolume(SoundId id, float volume);
+	void setPitch(SoundId id, float pitch);
+	void stop(SoundId id);
+	void stopAll();
+	bool playing(SoundId id) const;
+	void setMasterVolume(float v);
+
+	/// Length of a sound file in seconds, 0 if unknown. Works when muted.
+	static float fileLength(const std::string& path);
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> m;
+};
+
+} // namespace fx

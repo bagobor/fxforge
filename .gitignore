@@ -1,0 +1,4 @@
+build/
+.cache/
+*.fxbake.tmp
+.DS_Store

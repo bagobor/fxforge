@@ -1,0 +1,472 @@
+{
+  "format": "fxforge.effect",
+  "version": 1,
+  "name": "Fire fountain",
+  "duration": 2.5,
+  "loop": true,
+  "background": [
+    0.07,
+    0.075,
+    0.09
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "flames (dynamic)",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.5,
+      "fadeIn": 0.1,
+      "fadeOut": 0.3,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -0.8,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 70,
+          "shape": "cone",
+          "radius": 0.12,
+          "coneAngle": 14,
+          "lifeMin": 0.6,
+          "lifeMax": 1.1,
+          "speedMin": 1.8,
+          "speedMax": 3.0,
+          "gravity": [
+            0,
+            1.0,
+            0
+          ],
+          "drag": 0.9,
+          "texture": "smoke",
+          "seed": 11,
+          "turbulence": 2.5,
+          "sizeOverLife": {
+            "value": 0.18,
+            "keys": [
+              [
+                0,
+                0.18,
+                "smooth"
+              ],
+              [
+                0.3,
+                0.3,
+                "smooth"
+              ],
+              [
+                1,
+                0.05,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              1,
+              0.95,
+              0.7,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1,
+                  0.95,
+                  0.7,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.25,
+                [
+                  1,
+                  0.55,
+                  0.12,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.7,
+                [
+                  0.7,
+                  0.12,
+                  0.03,
+                  0.5
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.2,
+                  0.02,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "flames (baked)",
+      "type": "baked",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.5,
+      "fadeIn": 0.1,
+      "fadeOut": 0.3,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "cache": "fire_fountain_flames.fxbake",
+        "fps": 30,
+        "texture": "smoke",
+        "stretch": 0,
+        "loopCache": false,
+        "source": {
+          "rate": 70,
+          "shape": "cone",
+          "radius": 0.12,
+          "coneAngle": 14,
+          "lifeMin": 0.6,
+          "lifeMax": 1.1,
+          "speedMin": 1.8,
+          "speedMax": 3.0,
+          "gravity": [
+            0,
+            1.0,
+            0
+          ],
+          "drag": 0.9,
+          "texture": "smoke",
+          "seed": 11,
+          "turbulence": 2.5,
+          "sizeOverLife": {
+            "value": 0.18,
+            "keys": [
+              [
+                0,
+                0.18,
+                "smooth"
+              ],
+              [
+                0.3,
+                0.3,
+                "smooth"
+              ],
+              [
+                1,
+                0.05,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              1,
+              0.95,
+              0.7,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1,
+                  0.95,
+                  0.7,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.25,
+                [
+                  1,
+                  0.55,
+                  0.12,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.7,
+                [
+                  0.7,
+                  0.12,
+                  0.03,
+                  0.5
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.2,
+                  0.02,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        },
+        "sourceTransform": {
+          "position": [
+            0.8,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "sparks",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -0.8,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 25,
+          "shape": "cone",
+          "radius": 0.1,
+          "coneAngle": 30,
+          "lifeMin": 0.4,
+          "lifeMax": 0.9,
+          "speedMin": 3,
+          "speedMax": 5,
+          "gravity": [
+            0,
+            -6,
+            0
+          ],
+          "drag": 0.3,
+          "texture": "spark",
+          "seed": 4,
+          "sizeOverLife": {
+            "value": 0.04,
+            "keys": [
+              [
+                0,
+                0.04,
+                "linear"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1,
+              0.9,
+              0.5,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1,
+                  0.9,
+                  0.5,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1,
+                  0.3,
+                  0.05,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "stretch": 0.05
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "crackle",
+      "type": "sound",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "file": "../sounds/whoosh.wav",
+        "volume": 0.6,
+        "pitch": 0.6,
+        "loop": true
+      }
+    },
+    {
+      "id": 5,
+      "name": "gameplay",
+      "type": "events",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "events": [
+          {
+            "time": 0.0,
+            "name": "ignite",
+            "payload": ""
+          }
+        ]
+      }
+    }
+  ],
+  "nextId": 6
+}

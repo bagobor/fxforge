@@ -1,0 +1,643 @@
+{
+  "format": "fxforge.effect",
+  "version": 1,
+  "name": "Arcane burst",
+  "duration": 3.0,
+  "loop": true,
+  "background": [
+    0.07,
+    0.075,
+    0.09
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "crystals",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 3.0,
+      "fadeIn": 0.25,
+      "fadeOut": 0.5,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": {
+          "value": [
+            0,
+            -1.2,
+            0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0,
+                -1.2,
+                0
+              ],
+              "smooth"
+            ],
+            [
+              0.6,
+              [
+                0,
+                0,
+                0
+              ],
+              "smooth"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": {
+          "value": [
+            0.3,
+            0.3,
+            0.3
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0.3,
+                0.3,
+                0.3
+              ],
+              "smooth"
+            ],
+            [
+              0.6,
+              [
+                1,
+                1,
+                1
+              ],
+              "linear"
+            ]
+          ]
+        }
+      },
+      "data": {
+        "model": "../models/crystal.glb",
+        "clipA": "spin",
+        "clipB": "pulse",
+        "clipBlend": 0.35,
+        "speed": 1.0,
+        "loop": true,
+        "emissive": 1.6
+      }
+    },
+    {
+      "id": 2,
+      "name": "shockwave",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.45,
+      "end": 1.1,
+      "fadeIn": 0,
+      "fadeOut": 0.35,
+      "weight": 1.0,
+      "tint": [
+        0.6,
+        0.8,
+        1.0,
+        1.0
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0.05,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/shockwave.glb",
+        "clipA": "expand",
+        "loop": false,
+        "emissive": 2.0,
+        "unlit": true
+      }
+    },
+    {
+      "id": 3,
+      "name": "sparks",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.45,
+      "end": 2.4,
+      "fadeIn": 0,
+      "fadeOut": 0.4,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 30,
+          "shape": "sphere",
+          "radius": 0.15,
+          "coneAngle": 25,
+          "lifeMin": 0.5,
+          "lifeMax": 1.2,
+          "speedMin": 2.5,
+          "speedMax": 5.5,
+          "gravity": [
+            0,
+            -3.5,
+            0
+          ],
+          "drag": 1.2,
+          "texture": "spark",
+          "seed": 7,
+          "rateScale": {
+            "value": 1,
+            "keys": [
+              [
+                0,
+                1,
+                "linear"
+              ],
+              [
+                0.6,
+                0.2,
+                "linear"
+              ]
+            ]
+          },
+          "burstCount": 140,
+          "burstTime": 0.0,
+          "sizeOverLife": {
+            "value": 0.09,
+            "keys": [
+              [
+                0,
+                0.09,
+                "linear"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              0.7,
+              0.95,
+              1,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.7,
+                  0.95,
+                  1,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  0.3,
+                  0.55,
+                  1,
+                  0.8
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.4,
+                  0.1,
+                  1,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "stretch": 0.06
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "motes",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 3.0,
+      "fadeIn": 0.3,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 24,
+          "shape": "ring",
+          "radius": 0.9,
+          "coneAngle": 70,
+          "lifeMin": 1.2,
+          "lifeMax": 2.0,
+          "speedMin": 0.2,
+          "speedMax": 0.6,
+          "gravity": [
+            0,
+            0.6,
+            0
+          ],
+          "drag": 0.3,
+          "texture": "star",
+          "seed": 3,
+          "turbulence": 1.5,
+          "sizeOverLife": {
+            "value": 0.05,
+            "keys": [
+              [
+                0,
+                0.05,
+                "smooth"
+              ],
+              [
+                0.15,
+                0.25,
+                "smooth"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              0.7,
+              0.95,
+              1,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.7,
+                  0.95,
+                  1,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  0.3,
+                  0.55,
+                  1,
+                  0.8
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.4,
+                  0.1,
+                  1,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "smoke",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.4,
+      "end": 3.0,
+      "fadeIn": 0.2,
+      "fadeOut": 0.8,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 14,
+          "shape": "sphere",
+          "radius": 0.3,
+          "coneAngle": 25,
+          "lifeMin": 1.5,
+          "lifeMax": 2.4,
+          "speedMin": 0.3,
+          "speedMax": 0.9,
+          "gravity": [
+            0,
+            0.4,
+            0
+          ],
+          "drag": 0.8,
+          "texture": "smoke",
+          "seed": 5,
+          "burstCount": 12,
+          "turbulence": 0.6,
+          "sizeOverLife": {
+            "value": 0.25,
+            "keys": [
+              [
+                0,
+                0.25,
+                "smooth"
+              ],
+              [
+                1,
+                0.9,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              0.25,
+              0.24,
+              0.26,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.25,
+                  0.24,
+                  0.26,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.2,
+                [
+                  0.3,
+                  0.3,
+                  0.32,
+                  0.45
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.12,
+                  0.12,
+                  0.13,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "spinMin": -30,
+          "spinMax": 30
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "impact",
+      "type": "sound",
+      "enabled": true,
+      "solo": false,
+      "start": 0.45,
+      "end": 1.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "file": "../sounds/impact.wav",
+        "volume": 0.9
+      }
+    },
+    {
+      "id": 7,
+      "name": "sparkle",
+      "type": "sound",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 1.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "file": "../sounds/sparkle.wav",
+        "volume": 0.5
+      }
+    },
+    {
+      "id": 8,
+      "name": "gameplay",
+      "type": "events",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 3.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "events": [
+          {
+            "time": 0.0,
+            "name": "start",
+            "payload": ""
+          },
+          {
+            "time": 0.45,
+            "name": "impact",
+            "payload": "damage=40;radius=2.5"
+          },
+          {
+            "time": 2.4,
+            "name": "fade",
+            "payload": ""
+          }
+        ]
+      }
+    }
+  ],
+  "nextId": 9
+}

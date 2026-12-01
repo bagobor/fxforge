@@ -1,0 +1,129 @@
+#pragma once
+
+// Plays an effect: keeps per-track runtime state, moves time, fires events,
+// drives sounds and fills render lists for a renderer.
+
+#include "core/assets.h"
+#include "core/audio.h"
+#include "core/effect.h"
+#include "core/particles.h"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fx {
+
+/// One mesh node of a model to draw.
+struct MeshNodeDraw {
+	int node = -1;
+	int mesh = -1;
+	glm::mat4 world{ 1.f };
+	int jointOffset = -1;	///< into RenderList::joints; -1 = not skinned
+	int jointCount = 0;
+};
+
+struct MeshDraw {
+	uint32_t trackId = 0;
+	std::shared_ptr<const Model> model;
+	std::vector<MeshNodeDraw> nodes;
+	glm::vec4 tint{ 1.f };	///< alpha includes the track envelope
+	BlendMode blend = BlendMode::Alpha;
+	float emissive = 0.f;
+	bool unlit = false;
+};
+
+struct ParticleBatch {
+	uint32_t trackId = 0;
+	std::string texture;
+	float stretch = 0.f;
+	BlendMode blend = BlendMode::Additive;
+	glm::vec4 tint{ 1.f };	///< alpha includes the track envelope
+	size_t first = 0, count = 0;	///< into RenderList::particles
+};
+
+/// Everything to draw for an effect at one time, in the order of its tracks.
+struct RenderList {
+	std::vector<MeshDraw> meshes;
+	std::vector<glm::mat4> joints;
+	std::vector<ParticleVisual> particles;
+	std::vector<ParticleBatch> batches;
+
+	void clear()
+	{
+		meshes.clear();
+		joints.clear();
+		particles.clear();
+		batches.clear();
+	}
+};
+
+struct FiredEvent {
+	uint32_t trackId = 0;
+	std::string name;
+	std::string payload;
+	float time = 0.f;	///< effect time of the key
+};
+
+class EffectPlayer {
+public:
+	using EventHandler = std::function<void(const FiredEvent&)>;
+
+	EffectPlayer();
+	~EffectPlayer();
+
+	/// The effect stays owned by the caller and may be edited between calls.
+	void bind(const Effect* effect, AssetCache* assets, AudioEngine* audio = nullptr);
+	void setEventHandler(EventHandler h) { m_onEvent = std::move(h); }
+
+	void play();
+	void pause();
+	void stop();	///< pause and go to 0
+	bool playing() const { return m_playing; }
+
+	/// Moves time while playing: fires events crossed and runs sounds. Wraps
+	/// at the effect's end when it loops, else stops there.
+	void advance(float dt);
+	/// Jumps without firing events; sounds stop.
+	void seek(float t);
+	float time() const { return m_time; }
+
+	/// The effect at the current time. Simulates particles as needed.
+	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
+
+	/// Drops all per-track state (call after loading another effect).
+	void reset();
+	/// Live particle count after the last collect.
+	size_t particleCount() const { return m_particleCount; }
+	/// Errors met while collecting (missing files...), one per track.
+	const std::map<uint32_t, std::string>& problems() const { return m_problems; }
+
+private:
+	struct TrackState;
+	TrackState& state(const Track& t);
+	void fireEvents(float from, float to);
+	void updateSounds();
+	void stopSounds();
+
+	const Effect* m_effect = nullptr;
+	AssetCache* m_assets = nullptr;
+	AudioEngine* m_audio = nullptr;
+	EventHandler m_onEvent;
+	float m_time = 0.f;
+	bool m_playing = false;
+	size_t m_particleCount = 0;
+	std::map<uint32_t, std::unique_ptr<TrackState>> m_states;
+	std::map<uint32_t, std::string> m_problems;
+};
+
+/// Bakes a particle track (or re-bakes a baked one from its source) into
+/// `cachePath`, and turns the track into a baked track that plays it.
+/// `cacheName` is what the track stores (usually relative to the effect).
+bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error);
+
+/// Turns a baked track back into a dynamic one from its source emitter.
+bool unbakeTrack(Track& track);
+
+} // namespace fx

@@ -1,0 +1,177 @@
+# FX Forge - game effects editor.
+#
+# Dependencies are fetched at configure time at pinned versions. gamegui
+# (bagobor/gamegui) brings its own dependencies (FreeType, libpng, Luau,
+# LuaBridge3, glm); this file adds GLFW, nlohmann/json, cgltf, stb, miniaudio
+# and doctest.
+cmake_minimum_required(VERSION 3.24)
+project(fxforge LANGUAGES C CXX)
+
+option(FXFORGE_BUILD_EDITOR "Build the editor (needs Vulkan)" ON)
+option(FXFORGE_BUILD_TESTS "Build the unit tests" ON)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(FetchContent)
+
+# glm is declared here first; gamegui declares the same tag and reuses it.
+FetchContent_Declare(glm
+	GIT_REPOSITORY https://github.com/g-truc/glm.git
+	GIT_TAG        1.0.3
+	GIT_SHALLOW    TRUE)
+
+FetchContent_Declare(nlohmann_json
+	GIT_REPOSITORY https://github.com/nlohmann/json.git
+	GIT_TAG        v3.12.0
+	GIT_SHALLOW    TRUE)
+
+FetchContent_Declare(cgltf
+	GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+	GIT_TAG        v1.15
+	GIT_SHALLOW    TRUE
+	SOURCE_SUBDIR  none)
+
+FetchContent_Declare(stb
+	GIT_REPOSITORY https://github.com/nothings/stb.git
+	GIT_TAG        6b5799bae8a1fe3792691ef4b72ae26434c3e799
+	SOURCE_SUBDIR  none)
+
+FetchContent_Declare(miniaudio
+	GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+	GIT_TAG        0.11.26
+	GIT_SHALLOW    TRUE
+	SOURCE_SUBDIR  none)
+
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(glm nlohmann_json cgltf stb miniaudio)
+
+# ---------------------------------------------------------------------------
+# fxcore: effect model, runtime, assets. No GPU or UI.
+# ---------------------------------------------------------------------------
+add_library(fxcore STATIC
+	src/core/curve.h
+	src/core/effect.h src/core/effect.cpp
+	src/core/serialize.h src/core/serialize.cpp
+	src/core/random.h
+	src/core/particles.h src/core/particles.cpp
+	src/core/bake.h src/core/bake.cpp
+	src/core/model.h src/core/model.cpp
+	src/core/assets.h src/core/assets.cpp
+	src/core/audio.h src/core/audio.cpp
+	src/core/player.h src/core/player.cpp
+	src/core/properties.h src/core/properties.cpp
+	src/core/third_party.cpp)
+target_include_directories(fxcore PUBLIC src)
+target_include_directories(fxcore SYSTEM PRIVATE
+	${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})
+target_link_libraries(fxcore PUBLIC glm::glm nlohmann_json::nlohmann_json)
+target_compile_definitions(fxcore PUBLIC GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
+if(APPLE)
+	target_link_libraries(fxcore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
+elseif(UNIX)
+	find_package(Threads REQUIRED)
+	target_link_libraries(fxcore PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+if(MSVC)
+	target_compile_options(fxcore PRIVATE /W4)
+else()
+	target_compile_options(fxcore PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(FXFORGE_BUILD_TESTS)
+	FetchContent_Declare(doctest
+		GIT_REPOSITORY https://github.com/doctest/doctest.git
+		GIT_TAG        v2.5.3
+		GIT_SHALLOW    TRUE
+		SOURCE_SUBDIR  none)
+	FetchContent_MakeAvailable(doctest)
+	enable_testing()
+	add_executable(fxcore_tests
+		tests/main.cpp
+		tests/curve_test.cpp
+		tests/effect_test.cpp
+		tests/particles_test.cpp
+		tests/model_test.cpp
+		tests/player_test.cpp)
+	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
+	target_link_libraries(fxcore_tests PRIVATE fxcore)
+	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
+	add_test(NAME fxcore_tests COMMAND fxcore_tests)
+endif()
+
+# ---------------------------------------------------------------------------
+# Renderer and editor
+# ---------------------------------------------------------------------------
+if(FXFORGE_BUILD_EDITOR)
+	find_package(Vulkan REQUIRED)
+	find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
+
+	# gamegui: the library and its Vulkan render device only.
+	set(GAMEGUI_BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
+	set(GAMEGUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	set(GAMEGUI_RENDERER_METAL OFF CACHE BOOL "" FORCE)
+	set(GAMEGUI_RENDERER_SOFTWARE OFF CACHE BOOL "" FORCE)
+	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
+	FetchContent_Declare(gamegui
+		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
+		GIT_TAG        2edbf62a4bed04e2e5b313c3c692607c7e54b1e6)
+
+	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+	set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+	FetchContent_Declare(glfw
+		GIT_REPOSITORY https://github.com/glfw/glfw.git
+		GIT_TAG        3.4
+		GIT_SHALLOW    TRUE)
+	FetchContent_MakeAvailable(gamegui glfw)
+
+	# Shaders: GLSL -> SPIR-V -> C headers in the build tree.
+	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag)
+	set(FX_SHADER_HEADERS)
+	foreach(shader ${FX_SHADERS})
+		string(REPLACE "." "_" var ${shader})
+		set(out ${CMAKE_CURRENT_BINARY_DIR}/shaders/${var}.h)
+		add_custom_command(OUTPUT ${out}
+			COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+			COMMAND ${GLSLANG_VALIDATOR} -V --quiet --vn ${var}_spv -o ${out}
+				${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}
+			DEPENDS src/render/shaders/${shader} src/render/shaders/common.glsl
+			COMMENT "Compiling ${shader}")
+		list(APPEND FX_SHADER_HEADERS ${out})
+	endforeach()
+
+	add_library(fxrender STATIC
+		src/render/vk_context.h src/render/vk_context.cpp
+		src/render/vk_utils.h src/render/vk_utils.cpp
+		src/render/renderer3d.h src/render/renderer3d.cpp
+		src/render/camera.h
+		${FX_SHADER_HEADERS})
+	target_include_directories(fxrender PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw)
+
+	add_executable(fxforge
+		src/editor/main.cpp
+		src/editor/editor_app.h src/editor/editor_app.cpp
+		src/editor/editor_state.h src/editor/editor_state.cpp
+		src/editor/view.h
+		src/editor/gui_host.h src/editor/gui_host.cpp
+		src/editor/draw2d.h src/editor/draw2d.cpp
+		src/editor/timeline_view.h src/editor/timeline_view.cpp
+		src/editor/curve_view.h src/editor/curve_view.cpp
+		src/editor/inspector.h src/editor/inspector.cpp
+		src/editor/viewport_view.h src/editor/viewport_view.cpp
+		src/editor/image_write.h src/editor/image_write.cpp)
+	target_include_directories(fxforge PRIVATE src ${stb_SOURCE_DIR})
+	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw)
+	target_compile_definitions(fxforge PRIVATE
+		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples"
+		GAMEGUI_DATA_DIR="${gamegui_SOURCE_DIR}/bin/data")
+endif()
