@@ -358,9 +358,15 @@ TEST_CASE("force tracks pull, push and swallow particles")
 
 	Effect e;
 	e.tracks.push_back(forceTrack(ForceKind::Attractor, 5.f));
-	for (const Particle& pt : simulated(p, e, 0.3f).particles()) CHECK(glm::length(pt.pos) < 0.95f);
+	{
+		const ParticleSystem run = simulated(p, e, 0.3f);
+		for (const Particle& pt : run.particles()) CHECK(glm::length(pt.pos) < 0.95f);
+	}
 	e.tracks[0].as<ForceTrackData>()->kind = ForceKind::Repulser;
-	for (const Particle& pt : simulated(p, e, 0.3f).particles()) CHECK(glm::length(pt.pos) > 1.05f);
+	{
+		const ParticleSystem run = simulated(p, e, 0.3f);
+		for (const Particle& pt : run.particles()) CHECK(glm::length(pt.pos) > 1.05f);
+	}
 
 	// Particles that reach the absorb radius are gone.
 	e.tracks[0].as<ForceTrackData>()->kind = ForceKind::Attractor;
@@ -385,7 +391,10 @@ TEST_CASE("force tracks pull, push and swallow particles")
 	CHECK(glm::distance(env.forces[0].axis, glm::vec3(0.f, 1.f, 0.f)) < 1e-5f);
 	CHECK(env.forces[0].strength == doctest::Approx(1.f));
 	p.forceScale = 1.f;
-	for (const Particle& pt : simulated(p, w, 1.f).particles()) CHECK(pt.vel.y == doctest::Approx(1.f).epsilon(0.02));
+	{
+		const ParticleSystem run = simulated(p, w, 1.f);
+		for (const Particle& pt : run.particles()) CHECK(pt.vel.y == doctest::Approx(1.f).epsilon(0.02));
+	}
 
 	// Only enabled tracks whose clip is playing take part; solo does not matter.
 	w.tracks[0].start = 2.f;
@@ -463,7 +472,10 @@ TEST_CASE("collider tracks keep particles out, or in")
 
 	// An emitter that does not collide falls through.
 	p.collide = false;
-	for (const Particle& pt : simulated(p, e, 2.f, above).particles()) CHECK(pt.pos.y < -5.f);
+	{
+		const ParticleSystem run = simulated(p, e, 2.f, above);
+		for (const Particle& pt : run.particles()) CHECK(pt.pos.y < -5.f);
+	}
 	p.collide = true;
 
 	// Emitter-space particles meet the same floor.
@@ -496,9 +508,15 @@ TEST_CASE("collider tracks keep particles out, or in")
 	Effect jar;
 	jar.tracks.push_back(colliderTrack(ColliderShape::Sphere));
 	jar.tracks[0].as<ColliderTrackData>()->inside = true;
-	for (const Particle& pt : simulated(burst, jar, 2.f).particles()) CHECK(glm::length(pt.pos) <= 1.f - 0.03f + 1e-4f);
+	{
+		const ParticleSystem run = simulated(burst, jar, 2.f);
+		for (const Particle& pt : run.particles()) CHECK(glm::length(pt.pos) <= 1.f - 0.03f + 1e-4f);
+	}
 	jar.tracks[0].enabled = false;
-	for (const Particle& pt : simulated(burst, jar, 2.f).particles()) CHECK(glm::length(pt.pos) > 5.f);
+	{
+		const ParticleSystem run = simulated(burst, jar, 2.f);
+		for (const Particle& pt : run.particles()) CHECK(glm::length(pt.pos) > 5.f);
+	}
 }
 
 TEST_CASE("mesh surfaces are sampled by area")
