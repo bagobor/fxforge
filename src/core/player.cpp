@@ -96,9 +96,16 @@ void EffectPlayer::seek(float t)
 	if (m_playing) updateSounds();
 }
 
-void EffectPlayer::jump(float from, float to)
+bool soundRunsThroughLoop(const Track& t, float loopStart, float loopEnd)
 {
-	stopSounds();	// they restart where the new time puts them
+	const auto* snd = t.as<SoundTrackData>();
+	constexpr float eps = 1e-4f;
+	return snd && snd->loop && loopEnd > loopStart && t.start <= loopStart + eps && t.end >= loopEnd - eps;
+}
+
+void EffectPlayer::jump(float from, float to, float keepStart, float keepEnd)
+{
+	stopSounds(keepStart, keepEnd);	// the rest restart where the new time puts them
 	m_time = to;
 	m_jumps.push_back({ ++m_jumpSerial, from, to });
 	if (m_jumps.size() > 64) m_jumps.erase(m_jumps.begin());
@@ -136,6 +143,8 @@ void EffectPlayer::overlapJump()
 	// The lap that faded in carries on: its voices take over, the ending
 	// lap's stop.
 	for (auto& [id, s] : m_states) {
+		const Track* t = m_effect ? m_effect->find(id) : nullptr;
+		if (t && soundRunsThroughLoop(*t, m_fade.head, m_fade.end)) continue;	// one voice throughout
 		if (s->sound && m_audio) m_audio->stop(s->sound);
 		s->sound = s->headSound;
 		s->soundPath = s->headSoundPath;
@@ -236,7 +245,7 @@ void EffectPlayer::advance(float dt)
 			continue;
 		}
 		if (stageLoop) {
-			jump(boundary, loopStart);
+			jump(boundary, loopStart, loopStart, loopEnd);
 			continue;
 		}
 		if (boundary < d) {
@@ -249,7 +258,7 @@ void EffectPlayer::advance(float dt)
 			stopSounds();
 			return;
 		}
-		stopSounds();	// they restart from their clip start on the next lap
+		stopSounds(0.f, d);	// they restart from their clip start on the next lap
 		m_jumps.clear();	// the simulations start over anyway
 		m_time = 0.f;
 	}
@@ -281,8 +290,11 @@ void EffectPlayer::updateSounds()
 		if (!snd) continue;
 		TrackState& s = state(t);
 		const bool live = m_playing && m_effect->audible(t) && !snd->file.empty();
+		// A sound running through the loop keeps one voice: no second voice
+		// fades in, and the one playing stays at full gain.
+		const bool through = fading && soundRunsThroughLoop(t, m_fade.head, m_fade.end);
 		const bool on = live && t.contains(m_time);
-		const bool headOn = live && fading && t.contains(h);
+		const bool headOn = live && fading && !through && t.contains(h);
 		const std::string path = (on || headOn) && m_assets ? m_assets->resolve(snd->file) : snd->file;
 		// One voice: the lap playing, or the one fading in. Equal-power gains
 		// keep the loudness through a crossfade.
@@ -308,19 +320,22 @@ void EffectPlayer::updateSounds()
 			}
 		};
 		const float halfPi = glm::half_pi<float>();
-		voice(s.sound, s.soundPath, on, m_time, fading ? std::cos(u * halfPi) : 1.f);
+		voice(s.sound, s.soundPath, on, m_time, fading && !through ? std::cos(u * halfPi) : 1.f);
 		voice(s.headSound, s.headSoundPath, headOn, h, std::sin(u * halfPi));
 	}
 }
 
-void EffectPlayer::stopSounds()
+void EffectPlayer::stopSounds(float keepStart, float keepEnd)
 {
 	for (auto& [id, s] : m_states) {
-		if (s->sound && m_audio) m_audio->stop(s->sound);
 		if (s->headSound && m_audio) m_audio->stop(s->headSound);
-		s->sound = s->headSound = 0;
-		s->soundPath.clear();
+		s->headSound = 0;
 		s->headSoundPath.clear();
+		const Track* t = keepEnd > keepStart && m_effect ? m_effect->find(id) : nullptr;
+		if (t && soundRunsThroughLoop(*t, keepStart, keepEnd)) continue;
+		if (s->sound && m_audio) m_audio->stop(s->sound);
+		s->sound = 0;
+		s->soundPath.clear();
 	}
 }
 

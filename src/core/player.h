@@ -75,6 +75,12 @@ struct FiredEvent {
 	float time = 0.f;	///< effect time of the key
 };
 
+/// Whether a sound track plays straight through the seam of a loop from
+/// `loopStart` to `loopEnd` (a looping stage or the effect): it loops its file
+/// and spans the whole loop, so one voice carries on instead of restarting
+/// each lap. Its file's own loop, not the lap, then sets what repeats.
+bool soundRunsThroughLoop(const Track& t, float loopStart, float loopEnd);
+
 class EffectPlayer {
 public:
 	using EventHandler = std::function<void(const FiredEvent&)>;
@@ -131,14 +137,18 @@ private:
 		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
 	void fireEvents(float from, float to);
 	void fireLap(float from, float to);
-	void jump(float from, float to);
+	/// Moves the time; sounds restart where it puts them, except those
+	/// that run through the loop from keepStart to keepEnd (when given).
+	void jump(float from, float to, float keepStart = 0.f, float keepEnd = -1.f);
 	void beginFade(float regionStart, float regionEnd, float length);
 	void overlapJump();
 	void dropHeads();
 	float fadeWeight() const;	///< 0 .. 1 through the crossfade
 	float headTime() const;
 	void updateSounds();
-	void stopSounds();
+	/// Stops the voices, except those of sounds that run through the loop
+	/// from keepStart to keepEnd (when keepEnd > keepStart).
+	void stopSounds(float keepStart = 0.f, float keepEnd = -1.f);
 
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;

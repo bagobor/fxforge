@@ -125,6 +125,11 @@ and the new lap fires those near its start. At `end` the player makes an overlap
 and the ending lap's stop. A lap of a crossfaded loop is therefore `length - X` long.
 `nextStage()` during a fade stops it, and the particles of both laps carry on.
 
+A looping sound track that spans a whole loop (`soundRunsThroughLoop`) is the exception: it keeps
+one voice through the seam, with or without a crossfade, and gets no second voice. Its file loops on
+its own, so a seamless file plays seamlessly however long the lap is. Otherwise each lap would
+restart it at the same point and only the lap's length of the file would ever be heard.
+
 Assets (models, textures, bake caches) load through an `AssetCache` that resolves relative paths
 against the effect's folder, then the search paths the host adds.
 

@@ -537,3 +537,30 @@ TEST_CASE("a crossfaded effect loop keeps its particles and blends its meshes")
 	for (uint32_t id : before) kept += std::find(after.begin(), after.end(), id) != after.end();
 	CHECK(kept >= before.size() * 8 / 10);
 }
+
+TEST_CASE("a looping sound that spans a loop plays through its seam")
+{
+	Effect e;
+	e.duration = 3.f;
+	Track& t = e.addTrack(TrackType::Sound);
+	t.start = 0.2f;
+	t.end = 1.8f;
+	auto* snd = t.as<SoundTrackData>();
+	snd->file = "roar.wav";
+	snd->loop = true;
+	// it covers the loop from 0.5 to 1.5, or exactly 0.2 to 1.8
+	CHECK(soundRunsThroughLoop(t, 0.5f, 1.5f));
+	CHECK(soundRunsThroughLoop(t, 0.2f, 1.8f));
+	// it starts or ends inside the loop, so each lap starts it over
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.1f, 1.5f));
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.5f, 2.f));
+	CHECK_FALSE(soundRunsThroughLoop(t, 1.f, 1.f));
+	// a one-shot sound replays each lap
+	snd->loop = false;
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.5f, 1.5f));
+	// only sound tracks have voices
+	Track& m = e.addTrack(TrackType::Events);
+	m.start = 0.f;
+	m.end = 3.f;
+	CHECK_FALSE(soundRunsThroughLoop(m, 0.5f, 1.5f));
+}

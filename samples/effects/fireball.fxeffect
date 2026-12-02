@@ -4513,12 +4513,12 @@
     },
     {
       "id": 33,
-      "name": "gather",
+      "name": "ignite",
       "type": "sound",
       "enabled": true,
       "solo": false,
       "start": 0.0,
-      "end": 1.2,
+      "end": 1.0,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -4547,21 +4547,20 @@
         ]
       },
       "data": {
-        "file": "../sounds/sparkle.wav",
-        "volume": 0.5,
-        "pitch": 0.8
+        "file": "../sounds/fire_ignite.wav",
+        "volume": 0.8
       }
     },
     {
       "id": 34,
-      "name": "held crackle",
+      "name": "flame build-up",
       "type": "sound",
       "enabled": true,
       "solo": false,
-      "start": 0.6,
-      "end": 1.6,
-      "fadeIn": 0,
-      "fadeOut": 0,
+      "start": 0.15,
+      "end": 1.75,
+      "fadeIn": 0.3,
+      "fadeOut": 0.15,
       "weight": 1.0,
       "tint": [
         1,
@@ -4588,10 +4587,23 @@
         ]
       },
       "data": {
-        "file": "../sounds/whoosh.wav",
-        "volume": 0.4,
-        "pitch": 0.55,
-        "loop": true
+        "file": "../sounds/fire_charge.wav",
+        "loop": true,
+        "volume": {
+          "value": 0.3,
+          "keys": [
+            [
+              0,
+              0.3,
+              "smooth"
+            ],
+            [
+              0.45,
+              0.85,
+              "linear"
+            ]
+          ]
+        }
       }
     },
     {
@@ -4601,9 +4613,9 @@
       "enabled": true,
       "solo": false,
       "start": 1.6,
-      "end": 2.4,
-      "fadeIn": 0,
-      "fadeOut": 0,
+      "end": 2.0,
+      "fadeIn": 0.0,
+      "fadeOut": 0.12,
       "weight": 1.0,
       "tint": [
         1,
@@ -4632,19 +4644,19 @@
       "data": {
         "file": "../sounds/whoosh.wav",
         "volume": 1.0,
-        "pitch": 1.2
+        "pitch": 2.2
       }
     },
     {
       "id": 36,
-      "name": "flight",
+      "name": "torch in the wind",
       "type": "sound",
       "enabled": true,
       "solo": false,
-      "start": 2.0,
+      "start": 1.85,
       "end": 2.6,
-      "fadeIn": 0,
-      "fadeOut": 0,
+      "fadeIn": 0.15,
+      "fadeOut": 0.0,
       "weight": 1.0,
       "tint": [
         1,
@@ -4671,9 +4683,8 @@
         ]
       },
       "data": {
-        "file": "../sounds/whoosh.wav",
-        "volume": 0.45,
-        "pitch": 1.5,
+        "file": "../sounds/torch_wind.wav",
+        "volume": 0.95,
         "loop": true
       }
     },

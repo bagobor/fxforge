@@ -363,6 +363,165 @@ def sparkle(path):
     write_wav(path, out)
 
 
+# Fire sounds. Loops are built circularly: their filters run over the buffer
+# twice and keep the second pass, so the last sample leads into the first.
+def one_pole(hz):
+    """The coefficient of a one-pole lowpass at `hz`."""
+    return 1.0 - math.exp(-2 * math.pi * hz / RATE)
+
+
+def smooth_noise(rnd, n, hz, periodic=True):
+    """Random wobble in [-1, 1] that changes about `hz` times a second; a
+    periodic one runs its filter twice so the end meets the start."""
+    src = [rnd.uniform(-1, 1) for _ in range(n)]
+    a, y1, y2, out = one_pole(hz), 0.0, 0.0, [0.0] * n
+    for _ in range(2 if periodic else 1):
+        for i in range(n):
+            y1 += (src[i] - y1) * a
+            y2 += (y1 - y2) * a
+            out[i] = y2
+    peak = max(1e-9, max(abs(v) for v in out))
+    return [v / peak for v in out]
+
+
+class Svf:
+    """Topology-preserving state variable filter; safe to sweep every sample."""
+
+    def __init__(self):
+        self.s1 = self.s2 = 0.0
+
+    def run(self, x, hz, q):
+        g = math.tan(math.pi * min(hz, RATE * 0.45) / RATE)
+        k = 1.0 / q
+        h = 1.0 / (1.0 + g * (g + k))
+        hp = (x - (g + k) * self.s1 - self.s2) * h
+        bp = g * hp + self.s1
+        self.s1 = g * hp + bp
+        lp = g * bp + self.s2
+        self.s2 = g * bp + lp
+        return lp, bp, hp
+
+
+def crackles(rnd, out, count, start=0, end=None, gain=1.0, wrap=True):
+    """Fire crackle: short pops of bright noise, a few milliseconds each."""
+    n = len(out)
+    end = n if end is None else end
+    for _ in range(count):
+        at = rnd.randint(start, end - 1)
+        length = int(RATE * rnd.uniform(0.002, 0.009))
+        amp = gain * rnd.uniform(0.2, 1.0) ** 2
+        prev = 0.0
+        for i in range(length):
+            x = rnd.uniform(-1, 1)
+            pop = (x - prev) * amp * math.exp(-i / (length * 0.3))	# differenced: bright, not a thud
+            prev = x
+            j = at + i
+            if j >= n:
+                if not wrap:
+                    break
+                j -= n
+            out[j] += pop
+
+
+def fire_ignite(path):
+    """A flame lighting: a low whoomph as the gas catches, then crackle."""
+    rnd = random.Random(21)
+    n = int(RATE * 1.0)
+    out, f, lp2 = [0.0] * n, Svf(), 0.0
+    flick = smooth_noise(rnd, n, 14, periodic=False)
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        catch = min(1.0, t / 0.05)
+        env = catch * math.exp(-t * 3.2)
+        cutoff = 250 + 2600 * min(1.0, t / 0.09) * math.exp(-t * 4.0)
+        lp, _, _ = f.run(rnd.uniform(-1, 1), cutoff, 0.9)
+        lp2 += (lp - lp2) * 0.35
+        phase += 2 * math.pi * (38 + 30 * math.exp(-t * 9)) / RATE
+        thump = math.sin(phase) * catch * math.exp(-t * 5.5)
+        out[i] = lp2 * 2.2 * env * (0.75 + 0.25 * flick[i]) + thump * 0.9
+    crackles(rnd, out, 26, int(RATE * 0.12), n - RATE // 20, 0.5, wrap=False)
+    write_wav(path, out)
+
+
+def fire_charge(path, period=1.2, spacing=0.5, bands=8, low=110.0, repeats=4):
+    """A flame building up without end: a Shepard-Risset glissando made of
+    flame roar instead of tones. Resonant bands of noise climb `spacing`
+    octaves every `period` seconds, each fading in at the bottom and out at
+    the top, so the roar seems to rise forever. The file is a seamless loop
+    of `repeats` periods, each with its own noise; the casting stage plays
+    it straight through its laps."""
+    rnd = random.Random(31)
+    n = int(round(RATE * period * repeats))
+    step = n // repeats
+    grain = step * bands		# one band's climb from bottom to top
+    out = [0.0] * n
+    for r in range(repeats):
+        f1, f2 = Svf(), Svf()
+        flick = 0.0
+        for i in range(grain):
+            x = i / grain
+            hz = low * 2 ** (x * bands * spacing)
+            env = math.sin(math.pi * x) ** 2
+            # the flame's flutter quickens as the band climbs
+            a = one_pole(5 + 14 * x)
+            flick += (rnd.uniform(-1, 1) - flick) * a
+            flutter = max(0.15, 1.0 + 0.55 * flick / (0.577 * math.sqrt(a / 2)))
+            _, bp, _ = f1.run(rnd.uniform(-1, 1), hz, 12.0)	# narrow enough to hear the climb
+            _, bp, _ = f2.run(bp, hz, 3.0)
+            # white noise in a band of constant Q gets louder with pitch;
+            # tilt it down so the top stays warm rather than glassy
+            tilt = (low / hz) ** 0.65
+            j = (r * step + i) % n
+            out[j] += bp * env * tilt * flutter
+    # The body under it: low, fluttering roar with no pitch, and crackle.
+    body, f, lp2 = [0.0] * n, Svf(), 0.0
+    wob = smooth_noise(rnd, n, 9)
+    src = [rnd.uniform(-1, 1) for _ in range(n)]
+    for p in range(2):
+        for i in range(n):
+            lp, _, _ = f.run(src[i], 420, 0.8)
+            lp2 += (lp - lp2) * 0.3
+            body[i] = lp2 * (0.7 + 0.3 * wob[i])
+    pk_bands = max(abs(v) for v in out)
+    pk_body = max(abs(v) for v in body)
+    mix = [out[i] / pk_bands * 0.75 + body[i] / pk_body * 0.45 for i in range(n)]
+    crackles(rnd, mix, int(18 * repeats * period), gain=0.35)
+    write_wav(path, mix)
+
+
+def torch_wind(path, seconds=5.0):
+    """A torch flame pushed through the air, as a seamless loop: a low roar
+    that flaps and flutters, and wind hissing past with slow gusts. The
+    flying stage plays it straight through its laps."""
+    rnd = random.Random(41)
+    n = int(round(RATE * seconds))
+    flap = smooth_noise(rnd, n, 16)		# the flame tearing in the wind
+    surge = smooth_noise(rnd, n, 2.5)
+    gust = smooth_noise(rnd, n, 0.7)
+    src_roar = [rnd.uniform(-1, 1) for _ in range(n)]
+    src_wind = [rnd.uniform(-1, 1) for _ in range(n)]
+    roar_f, fwoom, wind_f, wind_f2 = Svf(), Svf(), Svf(), Svf()
+    lp2 = 0.0
+    roar, wind = [0.0] * n, [0.0] * n
+    for p in range(2):
+        for i in range(n):
+            t = i / n
+            g = 0.5 + 0.5 * (0.7 * gust[i] + 0.3 * math.sin(2 * math.pi * 2 * t))
+            lp, _, _ = roar_f.run(src_roar[i], 520 + 260 * surge[i], 0.7)
+            lp2 += (lp - lp2) * 0.4
+            _, low, _ = fwoom.run(src_roar[i], 150 + 40 * surge[i], 1.3)
+            roar[i] = (lp2 + low * 0.8) * (0.62 + 0.38 * math.tanh(2.2 * flap[i])) * (0.85 + 0.15 * surge[i])
+            _, bp, _ = wind_f.run(src_wind[i], 700 + 1500 * g, 1.6)
+            _, hp_bp, _ = wind_f2.run(bp, 900 + 1800 * g, 0.9)
+            wind[i] = hp_bp * (0.35 + 0.65 * g)
+    pr = max(abs(v) for v in roar)
+    pw = max(abs(v) for v in wind)
+    mix = [roar[i] / pr + wind[i] / pw * 0.45 for i in range(n)]
+    crackles(rnd, mix, int(10 * seconds), gain=0.3)
+    write_wav(path, mix)
+
+
 # ---------------------------------------------------------------------------
 # Effects
 # ---------------------------------------------------------------------------
@@ -883,12 +1042,17 @@ def effects(dirpath):
             position=fly)
 
     e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.35, "friction": 0.3})
-    e.track("sound", "gather", 0.0, 1.2, {"file": "../sounds/sparkle.wav", "volume": 0.5, "pitch": 0.8})
-    e.track("sound", "held crackle", 0.6, 1.6, {"file": "../sounds/whoosh.wav", "volume": 0.4, "pitch": 0.55,
-                                                "loop": True})
-    e.track("sound", "release", 1.6, 2.4, {"file": "../sounds/whoosh.wav", "volume": 1.0, "pitch": 1.2})
-    e.track("sound", "flight", 2.0, 2.6, {"file": "../sounds/whoosh.wav", "volume": 0.45, "pitch": 1.5,
-                                          "loop": True})
+    e.track("sound", "ignite", 0.0, 1.0, {"file": "../sounds/fire_ignite.wav", "volume": 0.8})
+    # Rises without end while the cast is held; it carries a short tail into the release.
+    e.track("sound", "flame build-up", 0.15, 1.75, {"file": "../sounds/fire_charge.wav", "loop": True,
+                                                   "volume": keys((0, 0.3, "smooth"), (0.45, 0.85))},
+            fade=(0.3, 0.15))
+    # Sounds end before the flying loop, or each lap would play them again.
+    e.track("sound", "release", 1.6, 2.0, {"file": "../sounds/whoosh.wav", "volume": 1.0, "pitch": 2.2},
+            fade=(0.0, 0.12))
+    # Starts before the flying stage, so its fade-in is over when the laps begin.
+    e.track("sound", "torch in the wind", 1.85, 2.6, {"file": "../sounds/torch_wind.wav", "volume": 0.95, "loop": True},
+            fade=(0.15, 0.0))
     e.track("sound", "impact", 2.6, D, {"file": "../sounds/impact.wav", "volume": 1.0})
     e.track("events", "gameplay", 0.0, D, {"events": [
         {"time": 0.0, "name": "cast_begin", "payload": ""},
@@ -908,6 +1072,9 @@ def main():
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))
     sparkle(os.path.join(ROOT, "sounds", "sparkle.wav"))
+    fire_ignite(os.path.join(ROOT, "sounds", "fire_ignite.wav"))
+    fire_charge(os.path.join(ROOT, "sounds", "fire_charge.wav"))
+    torch_wind(os.path.join(ROOT, "sounds", "torch_wind.wav"))
     effects(os.path.join(ROOT, "effects"))
     print("samples written to", os.path.abspath(ROOT))
 
