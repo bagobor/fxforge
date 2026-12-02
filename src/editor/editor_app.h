@@ -58,6 +58,7 @@ public:
 	// EditorServices
 	Document& doc() override { return m_doc; }
 	float time() const override { return m_player.time(); }
+	float crossfadeTime() const override { return m_player.crossfading() ? m_player.crossfadeTime() : -1.f; }
 	void seek(float t) override;
 	bool playing() const override { return m_player.playing(); }
 	void showMenu(const std::string& id, const std::vector<std::string>& items) override;

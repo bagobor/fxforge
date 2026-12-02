@@ -16,7 +16,7 @@ A game effects editor. An effect is a set of tracks on one timeline:
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
 - **Colliders**: planes, spheres and boxes that particles bounce off.
 
-An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps.
+An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over.
 
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
@@ -112,7 +112,7 @@ ninja -C build
   - The overlay shows stats, track problems and the events as they fire.
 - **Timeline**:
   - Click or drag the ruler to scrub.
-  - The stage strip under the ruler shows the stages; looping ones are coloured. Double-click it to add a stage at that time, drag a stage's left edge to move it, click a stage to select it and jump to it, and right-click for loop, delete and add. The stage's name, start and loop are also in the effect's inspector.
+  - The stage strip under the ruler shows the stages; looping ones are coloured. Double-click it to add a stage at that time, drag a stage's left edge to move it, click a stage to select it and jump to it, and right-click for loop, delete and add. The stage's name, start, loop and crossfade are also in the effect's inspector, beside the effect's loop crossfade. A crossfade shows as lighter ends on its stage, and while one plays a fainter second playhead marks the lap fading in.
   - While playing, a looping stage repeats until N or Next stage moves on.
   - Drag a clip to move it, or drag its edges to trim it. Edits snap to 1/60 s; hold shift to turn snapping off.
   - E and S toggle a track's enable and solo.

@@ -394,9 +394,13 @@ class EffectBuilder:
             "data": data,
         })
 
-    def stage(self, name, start, loop=False):
-        """A named part of the timeline; a looping one repeats until the player moves on."""
-        self.e.setdefault("stages", []).append({"name": name, "start": start, "loop": loop})
+    def stage(self, name, start, loop=False, crossfade=0.0):
+        """A named part of the timeline; a looping one repeats until the player moves on,
+        its last `crossfade` seconds overlapping the next lap's first."""
+        st = {"name": name, "start": start, "loop": loop}
+        if crossfade > 0:
+            st["crossfade"] = crossfade
+        self.e.setdefault("stages", []).append(st)
 
     def save(self, path):
         self.e["nextId"] = len(self.e["tracks"]) + 1
@@ -590,14 +594,15 @@ def effects(dirpath):
     # 5. Fireball: one effect in stages. The cast gathers, then holds (looping)
     # until the game lets it go; it flies (looping) until it hits something.
     # In the editor, N or "Next stage" moves on. Rates are level across each
-    # looping stage, so a lap joins up; smoke tracks come before the fire
-    # tracks so the fire draws over them.
+    # looping stage, and each lap crossfades into the next, so a lap joins
+    # up; smoke tracks come before the fire tracks so the fire draws over
+    # them.
     D = 5.2
     e = EffectBuilder("Fireball", D, loop=False, background=(0.045, 0.04, 0.045))
     e.stage("cast start", 0.0)
-    e.stage("casting", 0.6, loop=True)
+    e.stage("casting", 0.6, loop=True, crossfade=0.3)
     e.stage("cast out", 1.6)
-    e.stage("flying", 2.0, loop=True)
+    e.stage("flying", 2.0, loop=True, crossfade=0.2)
     e.stage("hit", 2.6)
     hand, fly = (-1.3, 1.1, 0.0), (1.4, 0.8, 0.0)
     orb_path = keys((0, hand), (1.6, hand, "smooth"), (2.0, fly))

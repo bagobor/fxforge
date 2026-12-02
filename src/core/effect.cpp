@@ -159,6 +159,18 @@ float Effect::stageEnd(int index) const
 	return duration;
 }
 
+float Effect::stageCrossfade(int index) const
+{
+	if (index < 0 || index >= int(stages.size()) || !stages[size_t(index)].loop) return 0.f;
+	const float len = stageEnd(index) - stages[size_t(index)].start;
+	return std::clamp(stages[size_t(index)].crossfade, 0.f, std::max(0.f, len * 0.5f));
+}
+
+float Effect::effectCrossfade() const
+{
+	return loop ? std::clamp(loopCrossfade, 0.f, std::max(0.f, duration * 0.5f)) : 0.f;
+}
+
 int Effect::addStage(float start, const std::string& name)
 {
 	Stage s;

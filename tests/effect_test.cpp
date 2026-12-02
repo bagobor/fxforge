@@ -105,13 +105,19 @@ TEST_CASE("stages survive a round trip and load in order")
 	CHECK(e.addStage(1.f, "hold") == 0);
 	CHECK(e.addStage(0.f) == 0);	// goes first
 	e.stages[1].loop = true;
+	e.stages[1].crossfade = 0.25f;
+	e.loopCrossfade = 0.4f;
 	REQUIRE(e.stages.size() == 2);
 	CHECK(e.stages[0].name == "stage 2");
 	const std::string text = saveEffectString(e);
+	CHECK(text.find("\"crossfade\"") != std::string::npos);
+	CHECK(text.find("\"loopCrossfade\"") != std::string::npos);
 	Effect back;
 	std::string error;
 	REQUIRE(loadEffectString(text, back, error));
 	CHECK(back == e);
+	CHECK(back.stages[1].crossfade == 0.25f);
+	CHECK(back.loopCrossfade == 0.4f);
 
 	// Files list them in any order, and out of range.
 	const char* unordered = R"({"format":"fxforge.effect","version":1,"duration":2,
@@ -122,8 +128,14 @@ TEST_CASE("stages survive a round trip and load in order")
 	CHECK(back.stages[0].start == 0.f);
 	CHECK(back.stages[1].loop);
 	CHECK(back.stages[2].start == 2.f);
-	// Effects without stages write none.
+	// Effects without stages write none, and no crossfades they do not have.
 	CHECK(saveEffectString(sampleEffect()).find("stages") == std::string::npos);
+	CHECK(saveEffectString(sampleEffect()).find("rossfade") == std::string::npos);
+	const char* negative = R"({"format":"fxforge.effect","version":1,"duration":2,"loopCrossfade":-1,
+		"stages":[{"name":"b","start":1,"loop":true,"crossfade":-2}]})";
+	REQUIRE(loadEffectString(negative, back, error));
+	CHECK(back.loopCrossfade == 0.f);
+	CHECK(back.stages[0].crossfade == 0.f);
 }
 
 TEST_CASE("loading rejects other files and repairs ids")

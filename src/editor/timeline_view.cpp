@@ -99,6 +99,15 @@ void TimelineView::draw(Painter& p, const Box& area)
 		p.diamond({ px, area.y0 + 6.f }, 6.f, theme::playhead);
 		p.popClip();
 	}
+	// the lap fading in during a loop crossfade
+	if (const float ht = m_app.crossfadeTime(); ht >= 0.f) {
+		const float hx = doc.view.toX(ht, contentX0());
+		if (hx >= contentX0() && hx <= area.x1) {
+			p.pushClip({ contentX0(), area.y0, area.x1, area.y1 });
+			p.line({ hx, area.y0 }, { hx, area.y1 }, theme::withAlpha(theme::playhead, 0.45f), 1.f);
+			p.popClip();
+		}
+	}
 	p.frame(area, theme::border);
 }
 
@@ -149,6 +158,12 @@ void TimelineView::drawStages(Painter& p, const Box& r)
 		const glm::vec4 base = s.loop ? theme::accent : theme::select;
 		p.rect(seg, theme::withAlpha(base, int(i) == playing ? 0.42f : 0.22f));
 		p.rect({ seg.x0, seg.y0, seg.x0 + 2.f, seg.y1 }, base);	// where it starts: drag to move
+		// a looping stage's crossfade: its last seconds overlap its first
+		if (const float cf = e.stageCrossfade(int(i)); cf > 0.f) {
+			const float xa = doc.view.toX(s.start + cf, c.x0), xb = doc.view.toX(e.stageEnd(int(i)) - cf, c.x0);
+			p.rect({ seg.x0 + 2.f, seg.y0, std::max(xa, seg.x0 + 2.f), seg.y1 }, theme::withAlpha(base, 0.18f));
+			p.rect({ xb, seg.y0, seg.x1, seg.y1 }, theme::withAlpha(base, 0.18f));
+		}
 		const bool selected = doc.sel.track == 0 && doc.sel.stage == int(i);
 		if (selected) p.frame(seg, theme::text);
 		const std::string label = std::to_string(i + 1) + " " + s.name + (s.loop ? "  (loop)" : "");

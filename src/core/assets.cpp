@@ -51,22 +51,6 @@ namespace {
 		}
 		return n / sum;
 	}
-	// Ridged lumps for billowing smoke; 0..1.
-	float billowNoise(float x, float y, int octaves, float seed)
-	{
-		float n = 0.f, amp = 0.5f, sum = 0.f;
-		x += seed;
-		y += seed * 0.7f;
-		for (int o = 0; o < octaves; ++o, amp *= 0.5f) {
-			n += amp * (1.f - std::abs(2.f * valueNoise(x, y) - 1.f));
-			sum += amp;
-			const float rx = 0.8f * x - 0.6f * y, ry = 0.6f * x + 0.8f * y;
-			x = rx * 2.03f + 3.1f;
-			y = ry * 2.03f + 1.7f;
-		}
-		return n / sum;
-	}
-
 	struct Texel {
 		float lum = 1.f;	///< brightness, multiplies the particle colour
 		float a = 0.f;

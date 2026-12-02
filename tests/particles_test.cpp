@@ -702,3 +702,46 @@ TEST_CASE("builtin particle textures have a shape, and the flame flipbook loops"
 	CHECK(diff(0, 8) > most);	// and it does move
 }
 
+
+TEST_CASE("emission scales the rate, and a system can take over another's particles")
+{
+	EmitterParams p;
+	p.rate.constant = 100.f;
+	p.burstCount = 20;
+	p.burstTime = 0.f;
+	p.lifeMin.constant = p.lifeMax.constant = 10.f;
+	auto still = [](float) { return glm::mat4(1.f); };
+	auto none = [](float) { return static_cast<const SimEnvironment*>(nullptr); };
+	ParticleSystem plain, full, half, off;
+	plain.reset(1);
+	full.reset(1);
+	half.reset(1);
+	off.reset(1);
+	plain.simulateTo(p, 1.f, still);
+	full.simulateTo(p, 1.f, still, none, [](float) { return 1.f; });
+	half.simulateTo(p, 1.f, still, none, [](float) { return 0.5f; });
+	off.simulateTo(p, 1.f, still, none, [](float) { return 0.f; });
+	// A weight of 1 is the plain simulation, draw for draw.
+	REQUIRE(full.particles().size() == plain.particles().size());
+	CHECK(full.particles().back().pos == plain.particles().back().pos);
+	CHECK(full.particles().size() >= 118);
+	CHECK(full.particles().size() <= 121);
+	// Bursts fire whole; only the rate is scaled.
+	CHECK(off.particles().size() == 20);
+	CHECK(half.particles().size() >= 68);
+	CHECK(half.particles().size() <= 71);
+
+	// Another system numbered past the first takes over its particles.
+	ParticleSystem next;
+	next.reset(7, full.nextId() + 1000);
+	next.simulateTo(p, 0.5f, still);
+	CHECK(next.particles().front().id == full.nextId() + 1000);
+	const size_t mine = next.particles().size(), theirs = full.particles().size();
+	const uint32_t theirFirst = full.particles().front().id;
+	next.absorb(full);
+	CHECK(full.particles().empty());
+	REQUIRE(next.particles().size() == mine + theirs);
+	CHECK(next.particles()[mine].id == theirFirst);
+	next.simulateTo(p, 0.6f, still);	// they move on with the new system
+	CHECK(next.particles().size() > mine + theirs);
+}

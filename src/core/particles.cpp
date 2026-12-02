@@ -252,7 +252,7 @@ struct ParticleSystem::Now {
 	float lifeMin, lifeMax, speedMin, speedMax;
 };
 
-void ParticleSystem::reset(uint32_t seed)
+void ParticleSystem::reset(uint32_t seed, uint32_t firstId)
 {
 	m_particles.clear();
 	m_rng.reseed(seed);
@@ -260,7 +260,7 @@ void ParticleSystem::reset(uint32_t seed)
 	m_emitCarry = 0.f;
 	m_steps = 0;
 	m_shift = 0.f;
-	m_nextId = 1;
+	m_nextId = std::max(1u, firstId);
 	m_bursts = 0;
 	m_haveLastXform = false;
 	m_lastXform = glm::mat4(1.f);
@@ -381,8 +381,9 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 	m_particles.push_back(pt);
 }
 
-void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env)
+void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env, float emission)
 {
+	emission = std::clamp(emission, 0.f, 1.f);	// scales the rate; bursts fire whole, once a lap
 	const float dt = kParticleStep;
 	const float t0 = float(m_steps) * dt - m_shift;
 	const float t1 = t0 + dt;
@@ -478,7 +479,7 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 			++m_bursts;
 		}
 	}
-	const float rate = std::max(0.f, p.rate.eval(t1) * p.rateScale.eval(t1));
+	const float rate = std::max(0.f, p.rate.eval(t1) * p.rateScale.eval(t1)) * emission;
 	m_emitCarry += rate * dt;
 	// Cap the carry at the free room so a huge rate can't overflow the count.
 	const float room = float(std::max(0, p.maxParticles - int(m_particles.size())));
@@ -491,6 +492,13 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 	m_lastXform = emitter;
 	++m_steps;
 	m_time = float(m_steps) * dt - m_shift;
+}
+
+void ParticleSystem::absorb(ParticleSystem& other)
+{
+	m_particles.insert(m_particles.end(), other.m_particles.begin(), other.m_particles.end());
+	m_nextId = std::max(m_nextId, other.m_nextId);
+	other.m_particles.clear();
 }
 
 void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime)

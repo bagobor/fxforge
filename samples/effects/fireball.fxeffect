@@ -4782,7 +4782,8 @@
     {
       "name": "casting",
       "start": 0.6,
-      "loop": true
+      "loop": true,
+      "crossfade": 0.3
     },
     {
       "name": "cast out",
@@ -4792,7 +4793,8 @@
     {
       "name": "flying",
       "start": 2.0,
-      "loop": true
+      "loop": true,
+      "crossfade": 0.2
     },
     {
       "name": "hit",

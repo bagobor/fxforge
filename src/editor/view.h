@@ -32,6 +32,8 @@ public:
 	virtual ~EditorServices() = default;
 	virtual Document& doc() = 0;
 	virtual float time() const = 0;		///< effect time of the player
+	/// During a loop crossfade, the effect time of the lap fading in; else -1.
+	virtual float crossfadeTime() const { return -1.f; }
 	virtual void seek(float t) = 0;		///< pauses and jumps
 	virtual bool playing() const = 0;
 	/// A context menu at the mouse; the choice comes back through

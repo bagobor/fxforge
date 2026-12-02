@@ -93,11 +93,18 @@ public:
 
 	/// Moves time while playing: fires events crossed and runs sounds. A
 	/// looping stage goes round until nextStage(); past the last stage the
-	/// effect wraps when it loops, else stops at its end.
+	/// effect wraps when it loops, else stops at its end. With a crossfade,
+	/// the next lap starts that long before the current one ends and the two
+	/// play together: emitters, meshes and sounds of the ending lap fade out
+	/// as the new lap's fade in.
 	void advance(float dt);
 	/// Jumps without firing events; sounds stop.
 	void seek(float t);
 	float time() const { return m_time; }
+	/// Whether a loop crossfade is playing now, and the time of the lap
+	/// fading in.
+	bool crossfading() const { return m_fade.active; }
+	float crossfadeTime() const { return m_fade.active ? headTime() : m_time; }
 
 	/// The stage playing now (-1 with none, or before the first).
 	int stage() const { return m_effect ? m_effect->stageAt(m_time) : -1; }
@@ -123,7 +130,13 @@ private:
 	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
 		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
 	void fireEvents(float from, float to);
+	void fireLap(float from, float to);
 	void jump(float from, float to);
+	void beginFade(float regionStart, float regionEnd, float length);
+	void overlapJump();
+	void dropHeads();
+	float fadeWeight() const;	///< 0 .. 1 through the crossfade
+	float headTime() const;
 	void updateSounds();
 	void stopSounds();
 
@@ -139,13 +152,27 @@ private:
 	std::vector<Track> m_affectors;	///< the force and collider tracks the simulations ran with
 	SimEnvironment m_env;
 	/// Recent playback jumps (a looping stage going round, nextStage), which
-	/// particle simulations replay so their particles carry on.
+	/// particle simulations replay so their particles carry on. An overlapped
+	/// jump ends a crossfade: the lap that faded in (which started at `head`)
+	/// becomes the one playing.
 	struct Jump {
 		uint64_t serial;
 		float from, to;
+		float overlap = 0.f;	///< the crossfade's length; 0 = a plain jump
+		float head = 0.f;		///< where the faded-in lap started
+		uint64_t fade = 0;
 	};
 	std::vector<Jump> m_jumps;
 	uint64_t m_jumpSerial = 0;
+	/// A loop crossfade in progress: from `tail` to `end` the lap from `head`
+	/// plays too.
+	struct Fade {
+		bool active = false;
+		float tail = 0.f, end = 0.f, head = 0.f, length = 0.f;
+		uint64_t id = 0;
+	};
+	Fade m_fade;
+	uint64_t m_fadeSerial = 0;
 };
 
 /// Bakes a particle track (or re-bakes a baked one from its source) into

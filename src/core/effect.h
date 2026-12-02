@@ -272,10 +272,14 @@ struct Track {
 /// the effect's end. A looping stage repeats until the player is told to
 /// move on (EffectPlayer::nextStage), so one effect can hold, say, a spell's
 /// wind-up, its held charge, the release, the flight and the hit.
+/// A crossfade overlaps the loop's last seconds with its first: the end
+/// fades out as the start fades in, so a lap is that much shorter and joins
+/// up without a seam.
 struct Stage {
 	std::string name = "stage";
 	float start = 0.f;
 	bool loop = false;
+	float crossfade = 0.f;	///< seconds the end and start of a lap overlap; 0 = a plain jump
 
 	bool operator==(const Stage&) const = default;
 };
@@ -284,6 +288,7 @@ struct Effect {
 	std::string name = "Untitled";
 	float duration = 3.f;
 	bool loop = true;
+	float loopCrossfade = 0.f;	///< seconds the effect's end overlaps its start when it loops; 0 = start over
 	glm::vec3 previewBackground{ 0.07f, 0.075f, 0.09f };
 	std::vector<Track> tracks;
 	std::vector<Stage> stages;	///< in start order; none = one plain timeline
@@ -305,6 +310,10 @@ struct Effect {
 	int stageAt(float time) const;
 	/// Where a stage ends: the next stage's start, or the effect's end.
 	float stageEnd(int index) const;
+	/// A looping stage's crossfade, at most half the stage; 0 when it does not loop.
+	float stageCrossfade(int index) const;
+	/// The effect's loop crossfade, at most half the effect; 0 when it does not loop.
+	float effectCrossfade() const;
 	/// Adds a stage starting at a time (kept in order); returns its index.
 	int addStage(float start, const std::string& name = {});
 	/// Puts the stages in start order, keeping each inside the effect.

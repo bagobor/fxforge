@@ -352,9 +352,14 @@ json toJson(const Effect& e)
 		{ "name", e.name }, { "duration", e.duration }, { "loop", e.loop },
 		{ "background", value(e.previewBackground) }, { "nextId", e.nextId }, { "tracks", tracks },
 	};
+	if (e.loopCrossfade > 0.f) out["loopCrossfade"] = e.loopCrossfade;
 	if (!e.stages.empty()) {
 		json stages = json::array();
-		for (const Stage& st : e.stages) stages.push_back({ { "name", st.name }, { "start", st.start }, { "loop", st.loop } });
+		for (const Stage& st : e.stages) {
+			json js = { { "name", st.name }, { "start", st.start }, { "loop", st.loop } };
+			if (st.crossfade > 0.f) js["crossfade"] = st.crossfade;
+			stages.push_back(std::move(js));
+		}
 		out["stages"] = std::move(stages);
 	}
 	return out;
@@ -375,8 +380,10 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 	get(j, "name", e.name);
 	get(j, "duration", e.duration);
 	get(j, "loop", e.loop);
+	get(j, "loopCrossfade", e.loopCrossfade);
 	get(j, "background", e.previewBackground);
 	limit(e.duration, 0.05f, 600.f);
+	limit(e.loopCrossfade, 0.f, 600.f);
 	uint32_t maxId = 0;
 	if (auto it = j.find("tracks"); it != j.end() && it->is_array()) {
 		for (const json& jt : *it) {
@@ -419,6 +426,8 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 			get(js, "name", st.name);
 			get(js, "start", st.start);
 			get(js, "loop", st.loop);
+			get(js, "crossfade", st.crossfade);
+			limit(st.crossfade, 0.f, 600.f);
 			e.stages.push_back(std::move(st));
 		}
 		e.sortStages();

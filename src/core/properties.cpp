@@ -203,6 +203,7 @@ std::vector<Property> effectProperties(Effect& e)
 	b.text("name", "name", &e.name);
 	b.num("duration", "duration", &e.duration, 0.05f, 600.f, 0.1f);
 	b.flag("loop", "loop", &e.loop);
+	b.num("loopCrossfade", "loop crossfade", &e.loopCrossfade, 0.f, 300.f, 0.05f);
 	Property& bg = b.vec3("background", "background", &e.previewBackground, 0.02f);
 	bg.isColor = true;
 	bg.min = 0.f;
@@ -214,6 +215,7 @@ std::vector<Property> effectProperties(Effect& e)
 		b.text("name", "name", &s.name);
 		b.num("start", "start", &s.start, 0.f, 600.f, 0.05f);
 		b.flag("loop", "loop", &s.loop);
+		b.num("crossfade", "crossfade", &s.crossfade, 0.f, 300.f, 0.05f);
 	}
 	return props;
 }
