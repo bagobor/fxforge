@@ -297,6 +297,8 @@ void arrowHead(Painter& p, glm::vec2 tip, glm::vec2 d, float h, const glm::vec4&
 /// A magnifier (zoom) or four arrows (pan), centred on c, over `bg`.
 void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color, const glm::vec4& bg)
 {
+	if (p.icon(icon == 0 ? ShapeIcon::Zoom : ShapeIcon::Pan, { c.x - 8.f, c.y - 8.f, c.x + 8.f, c.y + 8.f }, color))
+		return;
 	if (icon == 0) {
 		p.circle(c + glm::vec2(-1.5f), 4.75f, bg, color, 1.5f);
 		p.line(c + glm::vec2(1.5f), c + glm::vec2(5.5f), color, 2.f);
@@ -310,6 +312,9 @@ enum class ModeIcon { Move, Rotate, Scale, World, Local, Snap };
 
 void drawModeIcon(Painter& p, ModeIcon icon, glm::vec2 c, const glm::vec4& color)
 {
+	// ShapeIcon has the mode icons in this order, drawn about the grid's centre
+	if (p.icon(ShapeIcon(int(ShapeIcon::Move) + int(icon)), { c.x - 8.f, c.y - 8.f, c.x + 8.f, c.y + 8.f }, color))
+		return;
 	auto arc = [&](glm::vec2 o, glm::vec2 r, float a0, float a1, float width) {
 		std::vector<glm::vec2> pts;
 		const int n = 14;

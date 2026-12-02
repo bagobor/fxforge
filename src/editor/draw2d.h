@@ -37,6 +37,14 @@ struct Box {
 
 enum class Align { Left, Center, Right };
 
+/// The icons in data/imageset/shapes_field.png, in its order (see
+/// tools/draw_shape_masks.py). The first ones are ToolbarView::Icon's.
+enum class ShapeIcon {
+	New, Open, Save, Undo, Redo, Play, Pause, Stop, Add, Duplicate, Delete, Bake, Unbake,
+	Move, Rotate, Scale, World, Local, Snap, Zoom, Pan,
+	Count
+};
+
 /// The distance field shapes the painter draws: images over the cells of
 /// data/imageset/shapes_field.png (see tools/draw_shape_masks.py), white, so
 /// that the painter's colour is theirs. Rounded boxes are the circle sliced
@@ -48,6 +56,8 @@ public:
 
 	const gui::Image* circle() const { return m_circle; }
 	const gui::Image* diamond() const { return m_diamond; }
+	/// An icon on a 16 x 16 unit grid.
+	const gui::Image* icon(ShapeIcon i) const { return m_icons[size_t(i)]; }
 	/// A box with corners of `radius` window units (rounded to a quarter).
 	const gui::Image* rounded(float radius);
 
@@ -58,6 +68,7 @@ private:
 	size_t m_texture;
 	const gui::Image* m_circle = nullptr;
 	const gui::Image* m_diamond = nullptr;
+	const gui::Image* m_icons[size_t(ShapeIcon::Count)] = {};
 	std::map<int, const gui::Image*> m_rounded;	///< by radius in quarter units
 };
 
@@ -78,6 +89,9 @@ public:
 	void polyline(const std::vector<glm::vec2>& pts, const glm::vec4& color, float width = 1.f);
 	/// A square turned 45 degrees, `r` from the centre to a corner.
 	void diamond(glm::vec2 c, float r, const glm::vec4& color);
+	/// An icon filling `b` (16 units square at its own size). False when the
+	/// shapes are not loaded: the caller draws it some other way.
+	bool icon(ShapeIcon i, const Box& b, const glm::vec4& color);
 	/// A filled triangle.
 	void triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color);
 	/// Text in `b`, centred vertically. Small uses the small font. `shadow`

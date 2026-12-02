@@ -115,11 +115,17 @@ void ToolbarView::mouseUp(const MouseEvent& e)
 }
 
 // ---------------------------------------------------------------------------
-// icons: strokes and fills on a 16 x 16 grid
+// icons: distance field shapes, or strokes and fills on a 16 x 16 grid
 // ---------------------------------------------------------------------------
+
+static_assert(int(ShapeIcon::Unbake) == int(ToolbarView::Icon::Unbake), "ShapeIcon starts with the toolbar's icons");
 
 void drawIcon(Painter& p, ToolbarView::Icon icon, glm::vec2 at, const glm::vec4& c, const glm::vec4& bg)
 {
+	// from the distance field atlas when it is loaded; the strokes below are
+	// the fallback (and what tools/draw_shape_masks.py draws)
+	if (p.icon(ShapeIcon(int(icon)), { at.x, at.y, at.x + 16.f, at.y + 16.f }, c))
+		return;
 	using I = ToolbarView::Icon;
 	const float w = 1.5f;
 	auto P = [&](float x, float y) { return at + glm::vec2(x, y); };

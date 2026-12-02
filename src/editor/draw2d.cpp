@@ -14,7 +14,7 @@ gui::Color toColor(const glm::vec4& c) { return gui::Color(c.r, c.g, c.b, c.a); 
 // the cells of data/imageset/shapes_field.png (tools/draw_shape_masks.py)
 constexpr float kCell = 72.f;		// texels, margin included
 constexpr float kSpread = 12.f;		// the margin: how far the distances reach
-constexpr float kCircleX = 0.f, kDiamondX = 72.f;
+constexpr float kCircleX = 0.f, kDiamondX = 72.f, kIconsX = 144.f;
 }
 
 // ---- shapes -------------------------------------------------------------------
@@ -24,6 +24,8 @@ ShapeImages::ShapeImages(gui::Imageset& set, size_t fieldTexture)
 {
 	m_circle = define("shape.circle", kCircleX, 32.f, 0.f);
 	m_diamond = define("shape.diamond", kDiamondX, 32.f, 0.f);
+	for (size_t i = 0; i < size_t(ShapeIcon::Count); ++i)
+		m_icons[i] = define("shape.icon." + std::to_string(i), kIconsX + kCell * float(i), 16.f, 0.f);
 }
 
 const gui::Image* ShapeImages::define(const std::string& name, float cellX, float size, float slice)
@@ -112,8 +114,12 @@ void Painter::roundRect(const Box& b, const glm::vec4& fill, float radius, const
 
 void Painter::circle(glm::vec2 c, float r, const glm::vec4& color)
 {
-	if (!m_shapes || r <= 0.f)
+	if (r <= 0.f)
 		return;
+	if (!m_shapes) {
+		rect({ c.x - r, c.y - r, c.x + r, c.y + r }, color);	// no atlas: a square will do
+		return;
+	}
 	field(m_shapes->circle(), { c.x - r, c.y - r, c.x + r, c.y + r }, color);
 }
 
@@ -174,6 +180,15 @@ void Painter::diamond(glm::vec2 c, float r, const glm::vec4& color)
 	const float h = r * 0.5f;
 	gui::vec2 p[2] = { gui::vec2(c.x - h, c.y - h), gui::vec2(c.x + h, c.y + h) };
 	m_r->drawLine(*m_white, p, 2, 0.f, toRect(clip()), toColor(color), r * 1.41421356f);
+}
+
+bool Painter::icon(ShapeIcon i, const Box& b, const glm::vec4& color)
+{
+	const gui::Image* img = m_shapes ? m_shapes->icon(i) : nullptr;
+	if (!img)
+		return false;
+	field(img, b, color);
+	return true;
 }
 
 void Painter::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color)
