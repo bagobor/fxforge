@@ -150,8 +150,11 @@ bool closestOnLine(const glm::vec3& ro, const glm::vec3& rd, const glm::vec3& lo
 	const glm::vec3 r = lo - ro;
 	const float a = glm::dot(ld, ld), b = glm::dot(ld, rd), c = glm::dot(rd, rd);
 	const float d = glm::dot(ld, r), e = glm::dot(rd, r);
-	const float den = a * c - b * b;
-	if (std::abs(den) < 1e-9f * std::max(a * c, 1e-12f))
+	// a*c - b*b, as |ld x rd|^2: the subtraction cancels catastrophically
+	// for near-parallel lines (x86 leaves a few float epsilons of noise)
+	const glm::vec3 x = glm::cross(ld, rd);
+	const float den = glm::dot(x, x);
+	if (den <= 1e-10f * std::max(a * c, 1e-12f))
 		return false;
 	t = (b * e - c * d) / den;
 	return true;
