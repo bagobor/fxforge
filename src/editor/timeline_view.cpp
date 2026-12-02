@@ -532,7 +532,8 @@ void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 {
 	Document& doc = m_app.doc();
 	// over the track names or the scroll bar, or with shift: scroll the rows
-	if (pos.x < contentX0() || (pos.x >= m_area.x1 - kScrollBarWidth && pos.y >= rowsTop()) || mods.shift) {
+	const bool onBar = pos.x >= m_area.x1 - kScrollBarWidth && pos.y >= rowsTop() && maxScroll() > 0.f;
+	if (pos.x < contentX0() || onBar || mods.shift) {
 		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, maxScroll());
 		return;
 	}
