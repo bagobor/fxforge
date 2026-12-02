@@ -363,6 +363,203 @@ def sparkle(path):
     write_wav(path, out)
 
 
+# Fire sounds. Loops are built circularly: their filters run over the buffer
+# twice and keep the second pass, so the last sample leads into the first.
+def one_pole(hz):
+    """The coefficient of a one-pole lowpass at `hz`."""
+    return 1.0 - math.exp(-2 * math.pi * hz / RATE)
+
+
+def smooth_noise(rnd, n, hz, periodic=True):
+    """Random wobble in [-1, 1] that changes about `hz` times a second; a
+    periodic one runs its filter twice so the end meets the start."""
+    src = [rnd.uniform(-1, 1) for _ in range(n)]
+    a, y1, y2, out = one_pole(hz), 0.0, 0.0, [0.0] * n
+    for _ in range(2 if periodic else 1):
+        for i in range(n):
+            y1 += (src[i] - y1) * a
+            y2 += (y1 - y2) * a
+            out[i] = y2
+    peak = max(1e-9, max(abs(v) for v in out))
+    return [v / peak for v in out]
+
+
+class Svf:
+    """Topology-preserving state variable filter; safe to sweep every sample."""
+
+    def __init__(self):
+        self.s1 = self.s2 = 0.0
+
+    def run(self, x, hz, q):
+        g = math.tan(math.pi * min(hz, RATE * 0.45) / RATE)
+        k = 1.0 / q
+        h = 1.0 / (1.0 + g * (g + k))
+        hp = (x - (g + k) * self.s1 - self.s2) * h
+        bp = g * hp + self.s1
+        self.s1 = g * hp + bp
+        lp = g * bp + self.s2
+        self.s2 = g * bp + lp
+        return lp, bp, hp
+
+
+def crackles(rnd, out, count, start=0, end=None, gain=1.0, wrap=True):
+    """Fire crackle: short pops of bright noise, a few milliseconds each."""
+    n = len(out)
+    end = n if end is None else end
+    for _ in range(count):
+        at = rnd.randint(start, end - 1)
+        length = int(RATE * rnd.uniform(0.002, 0.009))
+        amp = gain * rnd.uniform(0.2, 1.0) ** 2
+        prev = 0.0
+        for i in range(length):
+            x = rnd.uniform(-1, 1)
+            pop = (x - prev) * amp * math.exp(-i / (length * 0.3))	# differenced: bright, not a thud
+            prev = x
+            j = at + i
+            if j >= n:
+                if not wrap:
+                    break
+                j -= n
+            out[j] += pop
+
+
+def fire_ignite(path):
+    """A flame lighting: a low whoomph as the gas catches, then crackle."""
+    rnd = random.Random(21)
+    n = int(RATE * 1.0)
+    out, f, lp2 = [0.0] * n, Svf(), 0.0
+    flick = smooth_noise(rnd, n, 14, periodic=False)
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        catch = min(1.0, t / 0.05)
+        env = catch * math.exp(-t * 3.2)
+        cutoff = 250 + 2600 * min(1.0, t / 0.09) * math.exp(-t * 4.0)
+        lp, _, _ = f.run(rnd.uniform(-1, 1), cutoff, 0.9)
+        lp2 += (lp - lp2) * 0.35
+        phase += 2 * math.pi * (38 + 30 * math.exp(-t * 9)) / RATE
+        thump = math.sin(phase) * catch * math.exp(-t * 5.5)
+        out[i] = lp2 * 2.2 * env * (0.75 + 0.25 * flick[i]) + thump * 0.9
+    crackles(rnd, out, 26, int(RATE * 0.12), n - RATE // 20, 0.5, wrap=False)
+    write_wav(path, out)
+
+
+def fire_charge(path, period=1.2, spacing=0.5, bands=8, low=110.0, repeats=4):
+    """A flame building up without end: a Shepard-Risset glissando made of
+    flame roar instead of tones. Resonant bands of noise climb `spacing`
+    octaves every `period` seconds, each fading in at the bottom and out at
+    the top, so the roar seems to rise forever. The file is a seamless loop
+    of `repeats` periods, each with its own noise; the casting stage plays
+    it straight through its laps."""
+    rnd = random.Random(31)
+    n = int(round(RATE * period * repeats))
+    step = n // repeats
+    grain = step * bands		# one band's climb from bottom to top
+    out = [0.0] * n
+    for r in range(repeats):
+        f1, f2 = Svf(), Svf()
+        flick = 0.0
+        for i in range(grain):
+            x = i / grain
+            hz = low * 2 ** (x * bands * spacing)
+            env = math.sin(math.pi * x) ** 2
+            # the flame's flutter quickens as the band climbs
+            a = one_pole(5 + 14 * x)
+            flick += (rnd.uniform(-1, 1) - flick) * a
+            flutter = max(0.15, 1.0 + 0.55 * flick / (0.577 * math.sqrt(a / 2)))
+            _, bp, _ = f1.run(rnd.uniform(-1, 1), hz, 12.0)	# narrow enough to hear the climb
+            _, bp, _ = f2.run(bp, hz, 3.0)
+            # white noise in a band of constant Q gets louder with pitch;
+            # tilt it down so the top stays warm rather than glassy
+            tilt = (low / hz) ** 0.65
+            j = (r * step + i) % n
+            out[j] += bp * env * tilt * flutter
+    # The body under it: low, fluttering roar with no pitch, and crackle.
+    body, f, lp2 = [0.0] * n, Svf(), 0.0
+    wob = smooth_noise(rnd, n, 9)
+    src = [rnd.uniform(-1, 1) for _ in range(n)]
+    for p in range(2):
+        for i in range(n):
+            lp, _, _ = f.run(src[i], 420, 0.8)
+            lp2 += (lp - lp2) * 0.3
+            body[i] = lp2 * (0.7 + 0.3 * wob[i])
+    pk_bands = max(abs(v) for v in out)
+    pk_body = max(abs(v) for v in body)
+    mix = [out[i] / pk_bands * 0.75 + body[i] / pk_body * 0.45 for i in range(n)]
+    crackles(rnd, mix, int(18 * repeats * period), gain=0.35)
+    write_wav(path, mix)
+
+
+def torch_wind(path, seconds=5.0):
+    """A torch flame pushed through the air, as a seamless loop: a low roar
+    that flaps and flutters, and a soft wind under it with slow gusts. The
+    flying stage plays it straight through its laps."""
+    rnd = random.Random(41)
+    n = int(round(RATE * seconds))
+    flap = smooth_noise(rnd, n, 16)		# the flame tearing in the wind
+    surge = smooth_noise(rnd, n, 2.5)
+    gust = smooth_noise(rnd, n, 0.7)
+    src_roar = [rnd.uniform(-1, 1) for _ in range(n)]
+    src_wind = [rnd.uniform(-1, 1) for _ in range(n)]
+    roar_f, fwoom, wind_f, wind_f2 = Svf(), Svf(), Svf(), Svf()
+    lp2 = 0.0
+    roar, wind = [0.0] * n, [0.0] * n
+    for p in range(2):
+        for i in range(n):
+            t = i / n
+            g = 0.5 + 0.5 * (0.7 * gust[i] + 0.3 * math.sin(2 * math.pi * 2 * t))
+            lp, _, _ = roar_f.run(src_roar[i], 520 + 260 * surge[i], 0.7)
+            lp2 += (lp - lp2) * 0.4
+            _, low, _ = fwoom.run(src_roar[i], 150 + 40 * surge[i], 1.3)
+            roar[i] = (lp2 + low * 0.8) * (0.62 + 0.38 * math.tanh(2.2 * flap[i])) * (0.85 + 0.15 * surge[i])
+            _, bp, _ = wind_f.run(src_wind[i], 550 + 950 * g, 1.6)
+            _, hp_bp, _ = wind_f2.run(bp, 700 + 1200 * g, 0.9)
+            wind[i] = hp_bp * (0.35 + 0.65 * g)
+    pr = max(abs(v) for v in roar)
+    pw = max(abs(v) for v in wind)
+    # the wind stays well under the flame: about 16 dB down
+    mix = [roar[i] / pr + wind[i] / pw * 0.15 for i in range(n)]
+    crackles(rnd, mix, int(10 * seconds), gain=0.3)
+    write_wav(path, mix)
+
+
+def fire_explosion(path, seconds=1.5):
+    """A fireball bursting, dry: the shock front hits first and hardest, a
+    wall of low noise whose brightness slams shut in tens of milliseconds,
+    with a crack on top and a short burst of fire that dies quickly instead
+    of ringing on. Everything is noise, nothing pitched, so the hit has no
+    tone to bounce."""
+    rnd = random.Random(51)
+    n = int(RATE * seconds)
+    out = [0.0] * n
+    sub_a, sub_b, whump_f, blast_f, fire_f = Svf(), Svf(), Svf(), Svf(), Svf()
+    for i in range(n):
+        t = i / RATE
+        front = min(1.0, t / 0.002)
+        # the pressure wave: steeply low-passed noise, full for the first
+        # 40 ms, then falling away fast
+        lo, _, _ = sub_a.run(rnd.uniform(-1, 1), 160, 0.6)
+        lo, _, _ = sub_b.run(lo, 160, 0.6)
+        sub = lo * front * math.exp(-max(0.0, t - 0.04) * 11)
+        # the whump: broadband at the front, closing down to the low end
+        wl, _, _ = whump_f.run(rnd.uniform(-1, 1), 140 + 5200 * math.exp(-t * 35), 0.7)
+        whump = wl * front * math.exp(-t * 9)
+        # the crack riding on the front
+        _, bp, _ = blast_f.run(rnd.uniform(-1, 1), 2600, 0.7)
+        crack = bp * front * math.exp(-t * 70)
+        # the fire bursting out, darkening and gone within the second
+        fl, _, _ = fire_f.run(rnd.uniform(-1, 1), 220 + 2800 * math.exp(-t * 6), 0.8)
+        fire = fl * min(1.0, t / 0.01) * math.exp(-t * 5.0)
+        out[i] = sub * 11.0 + whump * 1.6 + crack * 0.6 + fire * 0.6
+    crackles(rnd, out, 18, int(RATE * 0.08), int(RATE * 0.7), 0.2, wrap=False)
+    # drive the front so it hits hard; the quiet tail stays as it is
+    out = [math.tanh(2.4 * v) for v in out]
+    fade = int(RATE * 0.12)
+    for i in range(fade):
+        out[n - 1 - i] *= i / fade
+    write_wav(path, out)
+
+
 # ---------------------------------------------------------------------------
 # Effects
 # ---------------------------------------------------------------------------
@@ -393,6 +590,14 @@ class EffectBuilder:
                           "scale": list(scale) if isinstance(scale, tuple) else scale},
             "data": data,
         })
+
+    def stage(self, name, start, loop=False, crossfade=0.0):
+        """A named part of the timeline; a looping one repeats until the player moves on,
+        its last `crossfade` seconds overlapping the next lap's first."""
+        st = {"name": name, "start": start, "loop": loop}
+        if crossfade > 0:
+            st["crossfade"] = crossfade
+        self.e.setdefault("stages", []).append(st)
 
     def save(self, path):
         self.e["nextId"] = len(self.e["tracks"]) + 1
@@ -583,6 +788,316 @@ def effects(dirpath):
                                                         {"time": 4.2, "name": "close", "payload": ""}]})
     e.save(os.path.join(dirpath, "gravity_well.fxeffect"))
 
+    # 5. Fireball: one effect in stages. The cast gathers, then holds (looping)
+    # until the game lets it go; it flies (looping) until it hits something.
+    # In the editor, N or "Next stage" moves on. Rates are level across each
+    # looping stage, and each lap crossfades into the next, so a lap joins
+    # up; smoke tracks come before the fire tracks so the fire draws over
+    # them.
+    D = 5.2
+    e = EffectBuilder("Fireball", D, loop=False, background=(0.045, 0.04, 0.045))
+    e.stage("cast start", 0.0)
+    e.stage("casting", 0.6, loop=True, crossfade=0.3)
+    e.stage("cast out", 1.6)
+    e.stage("flying", 2.0, loop=True, crossfade=0.2)
+    e.stage("hit", 2.6)
+    hand, fly = (-1.3, 1.1, 0.0), (1.4, 0.8, 0.0)
+    orb_path = keys((0, hand), (1.6, hand, "smooth"), (2.0, fly))
+    floor_path = keys((0, (hand[0], 0.01, 0)), (1.6, (hand[0], 0.01, 0), "smooth"), (2.0, (fly[0], 0.01, 0)))
+    ground = (fly[0], 0.01, 0.0)
+    grow = keys((0, 0.0, "smooth"), (0.6, 1.0))
+    # Fire burns white, then yellow, orange and a deep red as it cools; the
+    # colours go past 1 so the hottest parts clip to white.
+    fire = keys((0, (3.0, 2.4, 1.6, 0)), (0.08, (3.0, 2.2, 1.3, 1)), (0.3, (2.4, 1.1, 0.35, 0.9)),
+                (0.6, (1.3, 0.38, 0.07, 0.6)), (1, (0.3, 0.04, 0.0, 0)))
+    blast = keys((0, (6.0, 4.5, 3.4, 0)), (0.06, (6.0, 4.2, 2.8, 0.85)), (0.16, (2.4, 1.3, 0.45, 0.9)), (0.35, (1.4, 0.45, 0.1, 0.8)),
+                 (0.6, (0.7, 0.16, 0.04, 0.65)), (0.8, (0.18, 0.08, 0.05, 0.45)), (1, (0.1, 0.08, 0.07, 0)))
+    core = keys((0, (3.0, 2.6, 1.8, 0.8)), (0.2, (2.4, 1.4, 0.5, 0.6)), (0.6, (1.2, 0.35, 0.06, 0.3)),
+                (1, (0.3, 0.05, 0.0, 0)))
+    trail_fire = keys((0, (3.0, 2.2, 1.3, 0)), (0.06, (3.0, 2.0, 1.1, 0.7)), (0.25, (2.2, 0.9, 0.25, 0.6)),
+                      (0.6, (1.1, 0.3, 0.05, 0.4)), (1, (0.3, 0.04, 0.0, 0)))
+    sparks_col = keys((0, (3.0, 2.4, 1.5, 1)), (0.3, (2.6, 1.1, 0.3, 1)), (1, (1.0, 0.2, 0.03, 0)))
+    embers_col = keys((0, (1.8, 0.9, 0.3, 0)), (0.2, (2.0, 0.8, 0.2, 1)), (1, (1.0, 0.2, 0.02, 0)))
+    # Smoke starts lit by the fire, goes sooty, then thins to grey.
+    smoke = keys((0, (1.1, 0.55, 0.25, 0)), (0.06, (0.8, 0.4, 0.2, 0.9)), (0.22, (0.24, 0.19, 0.17, 0.9)),
+                 (0.6, (0.2, 0.19, 0.19, 0.6)), (1, (0.25, 0.24, 0.24, 0)))
+    thin_smoke = keys((0, (0.9, 0.45, 0.2, 0)), (0.1, (0.45, 0.3, 0.22, 0.5)), (0.4, (0.2, 0.18, 0.17, 0.4)),
+                      (1, (0.22, 0.21, 0.2, 0)))
+    dust = keys((0, (0.5, 0.4, 0.32, 0)), (0.1, (0.42, 0.35, 0.3, 0.55)), (1, (0.33, 0.3, 0.28, 0)))
+    still = dict(forceScale=0, collide=False)
+    flames = dict(texture="flames", tilesX=4, tilesY=4)
+    billow = dict(texture="billow", tilesX=4, tilesY=4, flipMode="life")
+    flat = dict(orient="horizontal", spinMin=0, spinMax=0, sizeRandom=0)
+
+    # --- on the hand, cast start and casting ---------------------------------
+    # Light thrown on the floor under the orb, wherever it is.
+    e.track("particles", "floor light", 0.0, 2.6,
+            {"emitter": emitter(rate=30, shape="point", speedMin=0, speedMax=0, lifeMin=0.3, lifeMax=0.3,
+                                gravity=[0, 0, 0], drag=0, worldSpace=False, sizeOverLife=keys((0, 3.2)),
+                                colorOverLife=keys((0, (1.2, 0.45, 0.12, 0)), (0.5, (1.2, 0.45, 0.12, 0.1)),
+                                                   (1, (1.2, 0.45, 0.12, 0))),
+                                texture="glow", seed=31, **flat, **still)},
+            weight=grow, position=floor_path)
+    # Thin smoke curling up off the held orb.
+    e.track("particles", "held smoke", 0.3, 2.0,
+            {"emitter": emitter(rate=keys((0, 4), (0.3, 16), (1.3, 16), (1.32, 0)), shape="sphere", radius=0.15,
+                                direction="up", speedMin=0.4, speedMax=0.7, lifeMin=1.0, lifeMax=1.4,
+                                gravity=[0, 0.8, 0], drag=0.6, turbulence=1.0, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.2, "smooth"), (1, 0.75)), sizeRandom=0.3,
+                                colorOverLife=thin_smoke, erosionOverLife=keys((0, 0), (0.6, 0.2), (1, 1)),
+                                softEdge=0.3, seed=33, **billow, **still)},
+            blend="alpha", position=(hand[0], hand[1] + 0.25, 0))
+    # Embers and wisps of fire pulled in from all round, wound by a vortex.
+    e.track("force", "swirl", 0.0, 1.6, {"kind": "vortex", "strength": 3.5, "radius": 1.6, "falloff": "linear"},
+            position=hand, rotation=(90, 0, 0))
+    e.track("particles", "gathering wisps", 0.0, 1.9,
+            {"emitter": emitter(rate=keys((0, 30), (0.6, 45), (1.6, 45), (1.62, 0)), shape="sphere", radius=1.2,
+                                direction="inward", speedMin=1.2, speedMax=1.7, lifeMin=0.6, lifeMax=0.75,
+                                gravity=[0, 0, 0], drag=0, orient="velocity", stretch=1.4,
+                                sizeOverLife=keys((0, 0.03, "smooth"), (0.5, 0.13, "smooth"), (1, 0.05)),
+                                colorOverLife=keys((0, (1.2, 0.4, 0.08, 0)), (0.5, (1.6, 0.6, 0.15, 0.5)),
+                                                   (1, (2.4, 1.3, 0.5, 0))),
+                                flipMode="loop", flipFps=18, collide=False, seed=35, **flames)},
+            fade=(0, 0.3), position=hand)
+    e.track("particles", "gathering embers", 0.0, 1.9,
+            {"emitter": emitter(rate=keys((0, 60), (0.6, 110), (1.6, 110), (1.62, 0)), shape="sphere",
+                                radius=1.4, direction="inward", speedMin=1.6, speedMax=2.4, lifeMin=0.5,
+                                lifeMax=0.7, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.02), (0.7, 0.05), (1, 0.0)), colorOverLife=embers_col,
+                                orient="velocity", stretch=0.08, texture="spark", collide=False, seed=37)},
+            fade=(0, 0.3), position=hand)
+    # The orb: a white-hot core, churning fire round it, a halo, flames
+    # licking off it and sparks spitting. All ride on the orb's path.
+    e.track("mesh", "orb core", 0.0, 2.6, {"model": "../models/orb.glb", "loop": True, "emissive": 1.6, "unlit": True},
+            blend="additive", tint=(1.0, 0.75, 0.45, 1.0), position=orb_path,
+            scale=keys((0, (0.01, 0.01, 0.01), "smooth"), (0.6, (0.16, 0.16, 0.16), "smooth"),
+                       (1.1, (0.18, 0.18, 0.18), "smooth"), (1.6, (0.16, 0.16, 0.16), "smooth"),
+                       (2.0, (0.14, 0.14, 0.14), "smooth"), (2.3, (0.16, 0.16, 0.16), "smooth"),
+                       (2.6, (0.14, 0.14, 0.14))))
+    e.track("particles", "orb fire", 0.0, 2.6,
+            {"emitter": emitter(rate=40, shape="sphere", radius=0.05, speedMin=0, speedMax=0, lifeMin=0.25,
+                                lifeMax=0.4, gravity=[0, 0, 0], drag=0, worldSpace=False, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.42, "smooth"), (0.5, 0.58, "smooth"), (1, 0.5)),
+                                sizeRandom=0.2,
+                                colorOverLife=keys((0, (2.0, 1.1, 0.4, 0)), (0.3, (1.8, 0.8, 0.22, 0.55)),
+                                                   (1, (1.2, 0.35, 0.06, 0))),
+                                flipMode="loop", flipFps=20, seed=39, **flames, **still)},
+            weight=grow, position=orb_path)
+    e.track("particles", "orb halo", 0.0, 2.6,
+            {"emitter": emitter(rate=40, shape="point", speedMin=0, speedMax=0, lifeMin=0.25, lifeMax=0.3,
+                                gravity=[0, 0, 0], drag=0, worldSpace=False, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 1.6, "smooth"), (0.5, 1.9, "smooth"), (1, 1.7)),
+                                sizeRandom=0.1,
+                                colorOverLife=keys((0, (1.0, 0.4, 0.1, 0)), (0.5, (1.0, 0.4, 0.1, 0.12)),
+                                                   (1, (1.0, 0.45, 0.12, 0))),
+                                texture="glow", seed=41, **still)},
+            weight=grow, position=orb_path)
+    e.track("particles", "orb licks", 0.3, 2.6,
+            {"emitter": emitter(rate=keys((0, 15), (0.3, 40), (2.3, 40)), shape="sphere", radius=0.16,
+                                emitFromSurface=True, direction="outward", speedMin=0.3, speedMax=0.7,
+                                lifeMin=0.3, lifeMax=0.5, gravity=[0, 2.5, 0], drag=0.8, turbulence=2.0,
+                                spinMin=-90, spinMax=90, sizeOverLife=keys((0, 0.24, "smooth"), (1, 0.06)),
+                                sizeRandom=0.3, colorOverLife=fire, flipMode="loop", flipFps=20, seed=43,
+                                **flames, **still)},
+            position=orb_path)
+    e.track("particles", "orb crackle", 0.6, 1.6,
+            {"emitter": emitter(rate=22, shape="sphere", radius=0.15, direction="outward", speedMin=1.5,
+                                speedMax=3.2, lifeMin=0.3, lifeMax=0.6, gravity=[0, -4, 0], drag=0.5,
+                                sizeOverLife=keys((0, 0.04), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.05, texture="spark", seed=45, **still)},
+            position=hand)
+
+    # --- cast out ------------------------------------------------------------
+    throw = dict(position=hand, rotation=(0, 0, -90))		# cones point along +X
+    e.track("particles", "release smoke", 1.6, 3.4,
+            {"emitter": emitter(rate=0, burstCount=16, burstTime=0.04, shape="cone", radius=0.15, coneAngle=35,
+                                speedMin=0.5, speedMax=1.6, lifeMin=1.0, lifeMax=1.6, gravity=[0, 0.6, 0],
+                                drag=2.0, turbulence=0.6, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.3, "smooth"), (1, 1.1)), sizeRandom=0.3,
+                                colorOverLife=thin_smoke, erosionOverLife=keys((0, 0), (0.5, 0.15), (1, 1)),
+                                softEdge=0.3, seed=51, **billow, **still)},
+            blend="alpha", **throw)
+    e.track("particles", "release flash", 1.6, 1.9,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=0.25, lifeMax=0.25, gravity=[0, 0, 0], drag=0, sizeRandom=0,
+                                sizeOverLife=keys((0, 1.0, "smooth"), (0.3, 3.0, "smooth"), (1, 3.4)),
+                                colorOverLife=keys((0, (3.0, 2.0, 1.0, 0.8)), (1, (1.0, 0.3, 0.05, 0))),
+                                texture="glow", seed=53, **still)},
+            position=hand)
+    e.track("particles", "release blast", 1.6, 2.3,
+            {"emitter": emitter(rate=0, burstCount=40, burstTime=0.0, shape="cone", radius=0.12, coneAngle=25,
+                                speedMin=3.0, speedMax=7.0, lifeMin=0.3, lifeMax=0.55, gravity=[0, 1.0, 0],
+                                drag=4.0, spinMin=-90, spinMax=90,
+                                sizeOverLife=keys((0, 0.25, "smooth"), (0.4, 0.55, "smooth"), (1, 0.6)),
+                                sizeRandom=0.3, colorOverLife=fire, flipMode="life", seed=55, **flames, **still)},
+            **throw)
+    e.track("particles", "release sparks", 1.6, 2.4,
+            {"emitter": emitter(rate=0, burstCount=90, burstTime=0.0, shape="cone", radius=0.1, coneAngle=22,
+                                speedMin=4, speedMax=8.5, lifeMin=0.25, lifeMax=0.55, gravity=[0, -2, 0], drag=1.6,
+                                sizeOverLife=keys((0, 0.06), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.06, texture="spark", seed=57, **still)},
+            **throw)
+
+    # --- flying --------------------------------------------------------------
+    # The orb holds still in the effect and its trail streams back, so a game
+    # moves the effect along the path. Trails stop emitting when the flight
+    # ends and their particles play out.
+    trail_at = dict(position=fly, rotation=(0, 0, 90))		# cones point along -X
+    stop = lambda r: keys((0, r), (0.6, r), (0.62, 0))
+    e.track("particles", "trail smoke", 2.0, 3.6,
+            {"emitter": emitter(rate=stop(60), shape="cone", radius=0.15, coneAngle=12, speedMin=3.0, speedMax=4.0,
+                                lifeMin=0.8, lifeMax=1.3, gravity=[0, 0.6, 0], drag=1.8, turbulence=1.0,
+                                spinMin=-40, spinMax=40, sizeOverLife=keys((0, 0.25, "smooth"), (1, 1.0)),
+                                sizeRandom=0.3, colorOverLife=thin_smoke,
+                                erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)), softEdge=0.3, seed=61,
+                                **billow, **still)},
+            blend="alpha", fade=(0.05, 0.4), **trail_at)
+    e.track("particles", "trail glow", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(40), shape="cone", radius=0.1, coneAngle=6, speedMin=4.0, speedMax=5.0,
+                                lifeMin=0.3, lifeMax=0.35, gravity=[0, 0, 0], drag=1.5, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 1.2), (1, 0.9)), sizeRandom=0.1,
+                                colorOverLife=keys((0, (1.0, 0.4, 0.1, 0.16)), (1, (0.8, 0.15, 0.02, 0))),
+                                texture="glow", seed=63, **still)},
+            fade=(0.05, 0.3), **trail_at)
+    e.track("particles", "trail fire", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(200), shape="cone", radius=0.15, coneAngle=8, speedMin=5.0, speedMax=7.0,
+                                lifeMin=0.35, lifeMax=0.6, gravity=[0, 1.0, 0], drag=2.0, turbulence=2.0,
+                                spinMin=-120, spinMax=120,
+                                sizeOverLife=keys((0, 0.42, "smooth"), (0.3, 0.55, "smooth"), (1, 0.25)),
+                                sizeRandom=0.3, colorOverLife=trail_fire, flipMode="loop", flipFps=24, seed=65,
+                                **flames, **still)},
+            fade=(0.05, 0.3), **trail_at)
+    e.track("particles", "trail sparks", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(70), shape="cone", radius=0.12, coneAngle=30, speedMin=2.0, speedMax=5.0,
+                                lifeMin=0.3, lifeMax=0.6, gravity=[0, -3, 0], drag=0.6,
+                                sizeOverLife=keys((0, 0.05), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.05, texture="spark", seed=67, **still)},
+            **trail_at)
+
+    # --- hit -----------------------------------------------------------------
+    # A white flash; a ball of fire that blooms, slows and rises into rolling
+    # smoke; burning debris and sparks bouncing on the floor; a shock ring
+    # and dust thrown along the ground; the ground left glowing; embers.
+    hit_end = D
+    e.track("particles", "dust ring", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=50, burstTime=0.04, shape="ring", radius=0.5, coneAngle=80,
+                                speedMin=3.0, speedMax=5.0, lifeMin=1.0, lifeMax=1.6, gravity=[0, 0.3, 0],
+                                drag=3.0, turbulence=0.5, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.3, "smooth"), (1, 1.2)), sizeRandom=0.3,
+                                colorOverLife=dust, erosionOverLife=keys((0, 0), (0.5, 0.15), (1, 1)),
+                                softEdge=0.3, seed=71, **billow, **still)},
+            blend="alpha", position=(fly[0], 0.08, 0))
+    e.track("particles", "explosion smoke", 2.6, hit_end,
+            {"emitter": emitter(rate=keys((0, 0), (0.1, 30), (0.5, 0)), burstCount=45, burstTime=0.1,
+                                shape="sphere", radius=0.5, direction="outward", speedMin=0.8, speedMax=2.2,
+                                lifeMin=2.0, lifeMax=2.6, gravity=[0, 1.4, 0], drag=1.6, turbulence=0.7,
+                                spinMin=-20, spinMax=20, sizeOverLife=keys((0, 0.7, "smooth"), (1, 2.6)),
+                                sizeRandom=0.3, colorOverLife=smoke, erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)),
+                                softEdge=0.3, seed=73, **billow, **still)},
+            blend="alpha", position=fly)
+    e.track("particles", "smoke column", 2.6, hit_end,
+            {"emitter": emitter(rate=keys((0, 0), (0.25, 22), (1.0, 22), (1.3, 0)), shape="sphere", radius=0.3,
+                                direction="up", speedMin=1.0, speedMax=1.6, lifeMin=1.4, lifeMax=1.8,
+                                gravity=[0, 0.8, 0], drag=0.8, turbulence=0.8, spinMin=-20, spinMax=20,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (1, 1.6)), sizeRandom=0.3,
+                                colorOverLife=smoke, erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)),
+                                softEdge=0.3, seed=75, **billow, **still)},
+            blend="alpha", position=(fly[0], fly[1] - 0.3, 0))
+    e.track("particles", "floor glow", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=1.8, lifeMax=1.8, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 3.0, "smooth"), (0.08, 6.5, "smooth"), (1, 5.0)),
+                                colorOverLife=keys((0, (2.0, 0.9, 0.3, 0.9)), (0.15, (1.6, 0.5, 0.1, 0.6)),
+                                                   (1, (0.4, 0.08, 0.0, 0))),
+                                texture="glow", seed=77, **flat, **still)},
+            position=ground)
+    e.track("particles", "ground embers", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.05, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=2.5, lifeMax=2.5, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 2.4, "smooth"), (0.1, 3.0)),
+                                colorOverLife=keys((0, (2.4, 0.9, 0.2, 0)), (0.04, (2.4, 0.9, 0.2, 1)),
+                                                   (0.4, (1.6, 0.35, 0.05, 0.8)), (1, (0.6, 0.08, 0.0, 0))),
+                                texture="scorch", seed=79, **flat, **still)},
+            position=ground)
+    e.track("particles", "ground shock", 2.6, 3.3,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.02, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=0.5, lifeMax=0.5, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (1, 5.5)),
+                                colorOverLife=keys((0, (2.0, 1.0, 0.4, 0.9)), (1, (0.6, 0.2, 0.05, 0))),
+                                texture="ring", seed=81, **flat, **still)},
+            position=(fly[0], 0.03, 0))
+    e.track("particles", "impact flash", 2.6, 3.1,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=0.35, lifeMax=0.35, gravity=[0, 0, 0], drag=0, sizeRandom=0,
+                                sizeOverLife=keys((0, 2.0, "smooth"), (0.2, 4.5, "smooth"), (1, 5.0)),
+                                colorOverLife=keys((0, (3.0, 2.6, 2.0, 0.8)), (0.3, (2.0, 0.9, 0.3, 0.35)),
+                                                   (1, (0.6, 0.15, 0.0, 0))),
+                                texture="glow", seed=83, **still)},
+            position=fly)
+    e.track("particles", "fireball", 2.6, 4.4,
+            {"emitter": emitter(rate=0, burstCount=70, burstTime=0.0, shape="sphere", radius=0.25,
+                                direction="outward", speedMin=2.5, speedMax=5.5, lifeMin=0.8, lifeMax=1.4,
+                                gravity=[0, 1.5, 0], drag=3.5, turbulence=1.0, spinMin=-40, spinMax=40,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (0.25, 1.3, "smooth"), (1, 1.6)),
+                                sizeRandom=0.35, colorOverLife=blast, flipMode="life",
+                                erosionOverLife=keys((0, 0), (0.5, 0.1), (1, 0.8)), softEdge=0.3, seed=85,
+                                **flames, **still)},
+            blend="alpha", position=fly)
+    e.track("particles", "fireball core", 2.6, 4.0,
+            {"emitter": emitter(rate=0, burstCount=24, burstTime=0.08, shape="sphere", radius=0.2,
+                                direction="outward", speedMin=1.5, speedMax=3.0, lifeMin=0.6, lifeMax=1.0,
+                                gravity=[0, 1.8, 0], drag=3.0, turbulence=1.0, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.4, "smooth"), (0.3, 0.9, "smooth"), (1, 1.0)),
+                                sizeRandom=0.3, colorOverLife=core, flipMode="life", seed=87, **flames, **still)},
+            position=fly)
+    e.track("particles", "burning debris", 2.6, 4.4,
+            {"emitter": emitter(rate=0, burstCount=16, burstTime=0.0, shape="hemisphere", radius=0.2,
+                                direction="outward", speedMin=3.0, speedMax=6.0, lifeMin=0.9, lifeMax=1.4,
+                                gravity=[0, -7, 0], drag=0.3, spinMin=-180, spinMax=180,
+                                sizeOverLife=keys((0, 0.25), (1, 0.08)), sizeRandom=0.3, colorOverLife=fire,
+                                flipMode="loop", flipFps=20, forceScale=0, collide=True, collisionRadius=0.05,
+                                seed=89, **flames)},
+            position=fly)
+    e.track("particles", "debris sparks", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=140, burstTime=0.0, shape="sphere", radius=0.15,
+                                direction="outward", speedMin=4.0, speedMax=10.0, lifeMin=0.7, lifeMax=1.5,
+                                gravity=[0, -9, 0], drag=0.5, sizeOverLife=keys((0, 0.07), (1, 0.0)),
+                                colorOverLife=sparks_col, orient="velocity", stretch=0.06, texture="spark",
+                                forceScale=0, collide=True, collisionRadius=0.02, seed=91)},
+            position=fly)
+    e.track("particles", "ground fire", 2.6, 4.6,
+            {"emitter": emitter(rate=keys((0, 0), (0.15, 60), (1.0, 40), (1.6, 0)), shape="ring", radius=0.7,
+                                coneAngle=90, direction="up", speedMin=0.4, speedMax=0.9, lifeMin=0.3, lifeMax=0.6,
+                                gravity=[0, 1.5, 0], drag=0.5, turbulence=1.5, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.28, "smooth"), (1, 0.08)), sizeRandom=0.4,
+                                colorOverLife=fire, flipMode="loop", flipFps=20, seed=93, **flames, **still)},
+            position=(fly[0], 0.05, 0))
+    e.track("particles", "drifting embers", 2.7, hit_end,
+            {"emitter": emitter(rate=keys((0, 90), (1.0, 30), (1.6, 0)), shape="sphere", radius=0.8, speedMin=0.2,
+                                speedMax=0.8, lifeMin=1.2, lifeMax=2.2, gravity=[0, 0.9, 0], drag=0.4,
+                                turbulence=2.5, sizeOverLife=keys((0, 0.045), (1, 0.0)), colorOverLife=embers_col,
+                                texture="spark", seed=95, **still)},
+            position=fly)
+
+    e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.35, "friction": 0.3})
+    e.track("sound", "ignite", 0.0, 1.0, {"file": "../sounds/fire_ignite.wav", "volume": 0.4})
+    # Rises without end while the cast is held; it carries a short tail into the release.
+    e.track("sound", "flame build-up", 0.15, 1.75, {"file": "../sounds/fire_charge.wav", "loop": True,
+                                                   "volume": keys((0, 0.15, "smooth"), (0.45, 0.42))},
+            fade=(0.3, 0.15))
+    # Sounds end before the flying loop, or each lap would play them again.
+    e.track("sound", "release", 1.6, 2.0, {"file": "../sounds/whoosh.wav", "volume": 0.5, "pitch": 2.2},
+            fade=(0.0, 0.12))
+    # Starts before the flying stage, so its fade-in is over when the laps begin.
+    e.track("sound", "torch in the wind", 1.85, 2.6, {"file": "../sounds/torch_wind.wav", "volume": 0.45, "loop": True},
+            fade=(0.15, 0.0))
+    e.track("sound", "explosion", 2.6, D, {"file": "../sounds/fire_explosion.wav", "volume": 1.0})
+    e.track("events", "gameplay", 0.0, D, {"events": [
+        {"time": 0.0, "name": "cast_begin", "payload": ""},
+        {"time": 1.6, "name": "launch", "payload": "speed=12"},
+        {"time": 2.6, "name": "impact", "payload": "damage=60;radius=2.0"}]})
+    e.save(os.path.join(dirpath, "fireball.fxeffect"))
+
 
 def main():
     for d in ("models", "sounds", "effects"):
@@ -595,6 +1110,10 @@ def main():
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))
     sparkle(os.path.join(ROOT, "sounds", "sparkle.wav"))
+    fire_ignite(os.path.join(ROOT, "sounds", "fire_ignite.wav"))
+    fire_charge(os.path.join(ROOT, "sounds", "fire_charge.wav"))
+    torch_wind(os.path.join(ROOT, "sounds", "torch_wind.wav"))
+    fire_explosion(os.path.join(ROOT, "sounds", "fire_explosion.wav"))
     effects(os.path.join(ROOT, "effects"))
     print("samples written to", os.path.abspath(ROOT))
 

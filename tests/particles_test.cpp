@@ -2,6 +2,7 @@
 
 #include <limits>
 
+#include "core/assets.h"
 #include "core/bake.h"
 #include "core/particles.h"
 
@@ -662,4 +663,85 @@ TEST_CASE("a bake runs with the effect's forces and colliders")
 	std::sort(dyn.begin(), dyn.end(), [](auto& a, auto& b) { return a.id < b.id; });
 	REQUIRE(dyn.size() == seen.size());
 	for (size_t i = 0; i < dyn.size(); ++i) CHECK(glm::distance(dyn[i].pos, seen[i].pos) < 1e-5f);
+}
+
+TEST_CASE("builtin particle textures have a shape, and the flame flipbook loops")
+{
+	for (const std::string& name : builtinParticleTextureNames()) {
+		CAPTURE(name);
+		const ModelImage img = builtinParticleTexture(name);
+		REQUIRE(img.width == img.height);
+		REQUIRE(img.rgba.size() == size_t(img.width * img.height * 4));
+		int clear = 0, solid = 0;
+		for (size_t i = 3; i < img.rgba.size(); i += 4) {
+			clear += img.rgba[i] < 8;
+			solid += img.rgba[i] > 128;
+		}
+		CHECK(clear > 0);
+		CHECK(solid > 0);
+	}
+	// The step from the last frame back to the first is no bigger than the
+	// steps between frames, so a looping flipbook has no seam.
+	const ModelImage f = builtinParticleTexture("flames");
+	const int tile = f.width / 4;
+	auto diff = [&](int a, int b) {
+		double sum = 0.0;
+		for (int y = 0; y < tile; ++y)
+			for (int x = 0; x < tile; ++x) {
+				auto at = [&](int frame) {
+					const int px = (frame % 4) * tile + x, py = (frame / 4) * tile + y;
+					return int(f.rgba[size_t(py * f.width + px) * 4 + 3]);
+				};
+				sum += std::abs(at(a) - at(b));
+			}
+		return sum;
+	};
+	double most = 0.0;
+	for (int i = 0; i + 1 < 16; ++i) most = std::max(most, diff(i, i + 1));
+	CHECK(diff(15, 0) <= most * 1.25);
+	CHECK(diff(0, 8) > most);	// and it does move
+}
+
+
+TEST_CASE("emission scales the rate, and a system can take over another's particles")
+{
+	EmitterParams p;
+	p.rate.constant = 100.f;
+	p.burstCount = 20;
+	p.burstTime = 0.f;
+	p.lifeMin.constant = p.lifeMax.constant = 10.f;
+	auto still = [](float) { return glm::mat4(1.f); };
+	auto none = [](float) { return static_cast<const SimEnvironment*>(nullptr); };
+	ParticleSystem plain, full, half, off;
+	plain.reset(1);
+	full.reset(1);
+	half.reset(1);
+	off.reset(1);
+	plain.simulateTo(p, 1.f, still);
+	full.simulateTo(p, 1.f, still, none, [](float) { return 1.f; });
+	half.simulateTo(p, 1.f, still, none, [](float) { return 0.5f; });
+	off.simulateTo(p, 1.f, still, none, [](float) { return 0.f; });
+	// A weight of 1 is the plain simulation, draw for draw.
+	REQUIRE(full.particles().size() == plain.particles().size());
+	CHECK(full.particles().back().pos == plain.particles().back().pos);
+	CHECK(full.particles().size() >= 118);
+	CHECK(full.particles().size() <= 121);
+	// Bursts fire whole; only the rate is scaled.
+	CHECK(off.particles().size() == 20);
+	CHECK(half.particles().size() >= 68);
+	CHECK(half.particles().size() <= 71);
+
+	// Another system numbered past the first takes over its particles.
+	ParticleSystem next;
+	next.reset(7, full.nextId() + 1000);
+	next.simulateTo(p, 0.5f, still);
+	CHECK(next.particles().front().id == full.nextId() + 1000);
+	const size_t mine = next.particles().size(), theirs = full.particles().size();
+	const uint32_t theirFirst = full.particles().front().id;
+	next.absorb(full);
+	CHECK(full.particles().empty());
+	REQUIRE(next.particles().size() == mine + theirs);
+	CHECK(next.particles()[mine].id == theirFirst);
+	next.simulateTo(p, 0.6f, still);	// they move on with the new system
+	CHECK(next.particles().size() > mine + theirs);
 }

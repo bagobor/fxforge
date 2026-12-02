@@ -137,7 +137,7 @@ struct EmitterParams {
 	ColorCurve colorOverLife{ glm::vec4(1.f) };	///< over normalised age
 	ParticleOrient orient = ParticleOrient::Camera;
 	float stretch = 0.f;				///< lengthens velocity-oriented sprites with their speed
-	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, puffs (a 4x4 atlas); or a file
+	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, glow, scorch, puffs, flames, billow (the last three 4x4 atlases); or a file
 	std::string mesh;					///< model drawn for every particle; empty = sprites
 
 	// material
@@ -268,12 +268,30 @@ struct Track {
 	bool operator==(const Track&) const = default;
 };
 
+/// A named part of the timeline, from `start` to the next stage's start or
+/// the effect's end. A looping stage repeats until the player is told to
+/// move on (EffectPlayer::nextStage), so one effect can hold, say, a spell's
+/// wind-up, its held charge, the release, the flight and the hit.
+/// A crossfade overlaps the loop's last seconds with its first: the end
+/// fades out as the start fades in, so a lap is that much shorter and joins
+/// up without a seam.
+struct Stage {
+	std::string name = "stage";
+	float start = 0.f;
+	bool loop = false;
+	float crossfade = 0.f;	///< seconds the end and start of a lap overlap; 0 = a plain jump
+
+	bool operator==(const Stage&) const = default;
+};
+
 struct Effect {
 	std::string name = "Untitled";
 	float duration = 3.f;
 	bool loop = true;
+	float loopCrossfade = 0.f;	///< seconds the effect's end overlaps its start when it loops; 0 = start over
 	glm::vec3 previewBackground{ 0.07f, 0.075f, 0.09f };
 	std::vector<Track> tracks;
+	std::vector<Stage> stages;	///< in start order; none = one plain timeline
 	uint32_t nextId = 1;
 
 	Track* find(uint32_t id);
@@ -287,6 +305,19 @@ struct Effect {
 	bool anySolo() const;
 	/// Whether the track plays, given enable and solo flags.
 	bool audible(const Track& t) const;
+
+	/// The stage playing at a time; -1 before the first or with none.
+	int stageAt(float time) const;
+	/// Where a stage ends: the next stage's start, or the effect's end.
+	float stageEnd(int index) const;
+	/// A looping stage's crossfade, at most half the stage; 0 when it does not loop.
+	float stageCrossfade(int index) const;
+	/// The effect's loop crossfade, at most half the effect; 0 when it does not loop.
+	float effectCrossfade() const;
+	/// Adds a stage starting at a time (kept in order); returns its index.
+	int addStage(float start, const std::string& name = {});
+	/// Puts the stages in start order, keeping each inside the effect.
+	void sortStages();
 
 	bool operator==(const Effect&) const = default;
 };

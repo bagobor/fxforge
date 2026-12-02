@@ -30,7 +30,8 @@ library the editor uses.
 ## Effect model
 
 ```
-Effect { name, duration, loop, tracks[] }
+Effect { name, duration, loop, loopCrossfade, tracks[], stages[] }
+Stage  { name, start, loop, crossfade }
 Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
          weight: Curve<float>, tint: Curve<vec4>, blend: BlendMode,
          transform: { position, rotation (Euler degrees), scale : Curve<vec3> },
@@ -46,6 +47,10 @@ spin, erosion) run on normalised age 0..1.
 A track is active while `start <= t < end`. Its *envelope* is
 `weight(local) * fadeIn ramp * fadeOut ramp`, and scales the alpha of what it draws and the volume
 of what it plays. When any track is soloed, only soloed tracks play.
+
+Stages are kept sorted by start. A stage runs to the next stage's start, or to the effect's end.
+The file stores them as an optional `stages` array, so effects without stages are unchanged.
+`crossfade` and `loopCrossfade` are written only when set; either is held to half its loop.
 
 ### Track kinds
 
@@ -98,6 +103,32 @@ acceleration; colliders run after the move, push the particle back to the surfac
 velocity. Emitter-space particles are taken to effect space for both. The player keeps a copy of
 the affector tracks its simulations ran with and re-simulates every particle track when one of
 them changes. A bake gets the same environment, so a baked track matches the live one.
+
+While playing inside a looping stage, `advance` fires events up to the stage's end, then jumps back
+to its start; `nextStage()` jumps to the next stage's start instead. The player records each jump
+(from, to). A particle track whose clip spans both points replays it: it simulates to `from`, then
+shifts its clock to `to` (`ParticleSystem::jumpTo`), so live particles carry on across a lap and
+bursts fire again. Sounds are stopped at a jump and start again when playback reaches them. The
+effect-level loop wrap without a crossfade resets every simulation.
+
+A loop with a crossfade X (a looping stage's, or the effect's `loopCrossfade`) overlaps its laps.
+When the time reaches `end - X` the player starts a fade, and until `end` the lap from the loop's
+start plays too, at `head = start + (time - (end - X))`. The weight `u` runs from 0 to 1 over the
+fade. Each particle track runs a second `ParticleSystem` for that lap (its own random sequence and
+ids). The ending lap's emission rate is scaled by `1 - u` and the new lap's by `u`, so the total
+rate stays level. Bursts are not scaled: each lap fires its own. Meshes and baked tracks are drawn
+at both times, with alpha scaled by `1 - u` and `u`. Sounds get a second voice with equal-power
+gains (`cos`/`sin` of `u * pi/2`). Events fire once a lap: the ending lap fires those it crosses,
+and the new lap fires those near its start. At `end` the player makes an overlapped jump to
+`start + X`. The new lap's simulation takes over the ending lap's particles
+(`ParticleSystem::absorb`) and goes on as the track's simulation. Its sound voices take over too,
+and the ending lap's stop. A lap of a crossfaded loop is therefore `length - X` long.
+`nextStage()` during a fade stops it, and the particles of both laps carry on.
+
+A looping sound track that spans a whole loop (`soundRunsThroughLoop`) is the exception: it keeps
+one voice through the seam, with or without a crossfade, and gets no second voice. Its file loops on
+its own, so a seamless file plays seamlessly however long the lap is. Otherwise each lap would
+restart it at the same point and only the lap's length of the file would ever be heard.
 
 Assets (models, textures, bake caches) load through an `AssetCache` that resolves relative paths
 against the effect's folder, then the search paths the host adds.

@@ -256,3 +256,311 @@ TEST_CASE("bakes from before particles had atlas tiles still play")
 	REQUIRE_FALSE(list.batches.empty());
 	for (const ParticleBatch& b : list.batches) CHECK(b.count > 0);
 }
+
+TEST_CASE("looping stages hold until the next stage is asked for")
+{
+	Effect e = eventsEffect();	// events a@0.5, b@1.5 over 2 s
+	e.loop = false;
+	e.stages = { { "intro", 0.f, false }, { "hold", 1.f, true }, { "out", 1.8f, false } };
+	CHECK(e.stageAt(0.5f) == 0);
+	CHECK(e.stageAt(1.f) == 1);
+	CHECK(e.stageEnd(1) == doctest::Approx(1.8f));
+	CHECK(e.stageEnd(2) == doctest::Approx(2.f));
+
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	std::vector<std::string> fired;
+	player.setEventHandler([&](const FiredEvent& f) { fired.push_back(f.name); });
+	player.play();
+	for (int i = 0; i < 200; ++i) player.advance(0.05f);	// 10 s: well past the effect's end
+	CHECK(player.playing());
+	CHECK(player.stage() == 1);
+	CHECK(player.time() >= 1.f);
+	CHECK(player.time() < 1.8f);
+	// "a" once, then "b" once per lap of the held stage (8 laps of 0.8 s, give or take one).
+	REQUIRE(fired.size() >= 9);
+	CHECK(fired[0] == "a");
+	CHECK(std::count(fired.begin(), fired.end(), "b") == long(fired.size()) - 1);
+
+	fired.clear();
+	CHECK(player.nextStage());
+	CHECK(player.stage() == 2);
+	CHECK(player.time() == doctest::Approx(1.8f));
+	CHECK_FALSE(player.nextStage());	// the last one
+	player.advance(1.f);
+	CHECK_FALSE(player.playing());	// not looping: it stops at its end
+	CHECK(fired.empty());
+
+	// Before the first stage, the next one is the first.
+	e.stages[0].start = 0.3f;
+	player.seek(0.1f);
+	CHECK(player.stage() == -1);
+	CHECK(player.nextStage());
+	CHECK(player.time() == doctest::Approx(0.3f));
+	player.seekStage(1);
+	CHECK(player.time() == doctest::Approx(1.f));
+}
+
+TEST_CASE("particles carry on when a looping stage goes round")
+{
+	Effect e;
+	e.duration = 3.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Particles);
+	t.start = 0.f;
+	t.end = 3.f;
+	auto* p = t.as<ParticleTrackData>();
+	p->emitter.rate = FloatCurve(40.f);
+	p->emitter.lifeMin = p->emitter.lifeMax = FloatCurve(2.f);
+	p->emitter.burstCount = 25;
+	p->emitter.burstTime = 0.5f;
+	e.stages = { { "start", 0.f, false }, { "hold", 0.5f, true }, { "end", 1.f, false } };
+
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.play();
+	RenderList list;
+	auto ids = [&] {
+		std::vector<uint32_t> out;
+		for (const ParticleVisual& v : list.particles) out.push_back(v.id);
+		return out;
+	};
+	for (int i = 0; i < 54; ++i) {	// 0.9 s: once round the held stage
+		player.advance(1.f / 60.f);
+		list.clear();
+		player.collect(list);
+	}
+	const std::vector<uint32_t> before = ids();
+	for (int i = 0; i < 12; ++i) {	// past 1.0: round again to 0.5
+		player.advance(1.f / 60.f);
+		list.clear();
+		player.collect(list);
+	}
+	CHECK(player.stage() == 1);
+	CHECK(player.time() < 0.75f);
+	// The particles from before the lap are still there, and the burst at the
+	// stage's start fired again: 2 bursts plus the rate.
+	const std::vector<uint32_t> after = ids();
+	size_t kept = 0;
+	for (uint32_t id : before) kept += std::find(after.begin(), after.end(), id) != after.end();
+	CHECK(kept == before.size());
+	CHECK(after.size() > before.size() + 25);
+
+	// Moving on keeps them too.
+	CHECK(player.nextStage());
+	list.clear();
+	player.collect(list);
+	const std::vector<uint32_t> moved = ids();
+	size_t still = 0;
+	for (uint32_t id : after) still += std::find(moved.begin(), moved.end(), id) != moved.end();
+	CHECK(still == after.size());
+}
+
+TEST_CASE("a crossfaded loop overlaps its laps, and events fire once a lap")
+{
+	Effect e;
+	e.duration = 3.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Events);
+	t.start = 0.f;
+	t.end = 3.f;
+	t.as<EventTrackData>()->events = { { 1.05f, "s", "" }, { 1.4f, "m", "" }, { 1.7f, "e", "" } };
+	e.stages = { { "intro", 0.f, false }, { "hold", 1.f, true }, { "out", 1.8f, false } };
+	e.stages[1].crossfade = 5.f;
+	CHECK(e.stageCrossfade(1) == doctest::Approx(0.4f));	// at most half a lap
+	e.stages[1].crossfade = 0.2f;
+	CHECK(e.stageCrossfade(1) == doctest::Approx(0.2f));
+	e.stages[0].crossfade = 0.2f;
+	CHECK(e.stageCrossfade(0) == 0.f);	// it does not loop
+	CHECK(e.effectCrossfade() == 0.f);
+
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	std::vector<std::string> fired;
+	player.setEventHandler([&](const FiredEvent& f) { fired.push_back(f.name); });
+	player.play();
+	int fading = 0;
+	for (int i = 0; i < 600; ++i) {	// 10 s
+		player.advance(1.f / 60.f);
+		if (player.crossfading()) {
+			++fading;
+			CHECK(player.time() >= 1.6f - 1e-4f);
+			CHECK(player.time() < 1.8f);
+			CHECK(player.crossfadeTime() == doctest::Approx(player.time() - 0.6f).epsilon(1e-4));
+		} else {
+			CHECK(player.time() < 1.6f + 1e-4f);
+		}
+	}
+	CHECK(fading > 100);	// a third of each 0.6 s lap
+	CHECK(player.stage() == 1);
+	// Laps of 0.8 - 0.2 s: each event once a lap, the ones in the overlap
+	// too (the start's from the lap fading in, the end's from the one ending).
+	const auto count = [&](const char* name) { return long(std::count(fired.begin(), fired.end(), name)); };
+	CHECK(count("m") >= 14);
+	CHECK(std::abs(count("s") - count("m")) <= 1);
+	CHECK(std::abs(count("e") - count("m")) <= 1);
+
+	// Moving on during the overlap ends it.
+	while (!player.crossfading()) player.advance(1.f / 60.f);
+	CHECK(player.nextStage());
+	CHECK_FALSE(player.crossfading());
+	CHECK(player.time() == doctest::Approx(1.8f));
+}
+
+TEST_CASE("particles hand over through a crossfaded loop")
+{
+	Effect e;
+	e.duration = 3.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Particles);
+	t.start = 0.f;
+	t.end = 3.f;
+	auto* p = t.as<ParticleTrackData>();
+	p->emitter.rate = FloatCurve(40.f);
+	p->emitter.lifeMin = p->emitter.lifeMax = FloatCurve(2.f);
+	p->emitter.burstCount = 25;
+	p->emitter.burstTime = 0.5f;
+	e.stages = { { "start", 0.f, false }, { "hold", 0.5f, true }, { "end", 1.f, false } };
+	e.stages[1].crossfade = 0.2f;
+
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.play();
+	RenderList list;
+	auto ids = [&] {
+		std::vector<uint32_t> out;
+		for (const ParticleVisual& v : list.particles) out.push_back(v.id);
+		return out;
+	};
+	auto frames = [&](int n) {
+		for (int i = 0; i < n; ++i) {
+			player.advance(1.f / 60.f);
+			list.clear();
+			player.collect(list);
+		}
+	};
+	frames(51);	// 0.85 s: 0.05 into the overlap
+	REQUIRE(player.crossfading());
+	REQUIRE(list.batches.size() == 2);	// the lap ending and the one starting
+	CHECK(list.batches[0].count > 25 + 10);
+	CHECK(list.batches[1].count >= 25);	// the new lap's burst, whole
+	CHECK(list.batches[1].count < 25 + 3);	// its rate has only begun
+	std::vector<uint32_t> mid = ids();
+	std::sort(mid.begin(), mid.end());
+	CHECK(std::adjacent_find(mid.begin(), mid.end()) == mid.end());	// no id twice
+
+	frames(12);	// past 1.0: the new lap carries on from 0.7
+	CHECK_FALSE(player.crossfading());
+	CHECK(player.stage() == 1);
+	CHECK(player.time() > 0.7f);
+	CHECK(player.time() < 0.8f);
+	REQUIRE(list.batches.size() == 1);
+	const std::vector<uint32_t> after = ids();
+	size_t kept = 0;
+	for (uint32_t id : mid) kept += std::find(after.begin(), after.end(), id) != after.end();
+	CHECK(kept == mid.size());
+	// Only one burst a lap: the one the new lap fired.
+	CHECK(after.size() < mid.size() + 25);
+
+	// Moving on in the middle of an overlap keeps both laps' particles.
+	frames(10);
+	while (!player.crossfading()) frames(1);
+	frames(3);
+	const std::vector<uint32_t> both = ids();
+	REQUIRE(player.nextStage());
+	list.clear();
+	player.collect(list);
+	REQUIRE(list.batches.size() == 1);
+	const std::vector<uint32_t> moved = ids();
+	size_t still = 0;
+	for (uint32_t id : both) still += std::find(moved.begin(), moved.end(), id) != moved.end();
+	CHECK(still == both.size());
+}
+
+TEST_CASE("a crossfaded effect loop keeps its particles and blends its meshes")
+{
+	const std::string samples = FXFORGE_SAMPLES_DIR;
+	Effect e;
+	std::string error;
+	REQUIRE_MESSAGE(loadEffect(samples + "/effects/arcane_burst.fxeffect", e, error), error);
+	REQUIRE(e.loop);
+	e.loopCrossfade = 0.3f;
+	CHECK(e.effectCrossfade() == doctest::Approx(0.3f));
+	AssetCache assets;
+	assets.setBaseDir(samples + "/effects");
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	player.seek(2.6f);
+	player.play();
+	RenderList list;
+	for (int i = 0; i < 15; ++i) {	// to 2.85: halfway through the overlap
+		player.advance(1.f / 60.f);
+		list.clear();
+		player.collect(list);
+	}
+	REQUIRE(player.crossfading());
+	CHECK(player.crossfadeTime() == doctest::Approx(0.15f).epsilon(1e-3));
+	// "crystals" runs the whole effect: drawn for both laps, half each.
+	std::vector<const MeshDraw*> crystals;
+	for (const MeshDraw& m : list.meshes)
+		if (m.trackId == e.tracks[0].id) crystals.push_back(&m);
+	REQUIRE(crystals.size() == 2);
+	const Track& c = e.tracks[0];
+	const float mainA = c.tint.eval(2.85f).a * c.envelope(2.85f);
+	const float headA = c.tint.eval(0.15f).a * c.envelope(0.15f);
+	CHECK(crystals[0]->tint.a == doctest::Approx(mainA * 0.5f).epsilon(0.02));
+	CHECK(crystals[1]->tint.a == doctest::Approx(headA * 0.5f).epsilon(0.02));
+	// "motes" runs the whole effect too.
+	const uint32_t motes = e.tracks[3].id;
+	auto moteIds = [&] {
+		std::vector<uint32_t> out;
+		for (const ParticleBatch& b : list.batches)
+			if (b.trackId == motes)
+				for (size_t i = b.first; i < b.first + b.count; ++i) out.push_back(list.particles[i].id);
+		return out;
+	};
+	const std::vector<uint32_t> before = moteIds();
+	REQUIRE(before.size() > 10);
+
+	for (int i = 0; i < 12; ++i) {	// past the end: the next lap carries on from 0.3
+		player.advance(1.f / 60.f);
+		list.clear();
+		player.collect(list);
+	}
+	CHECK_FALSE(player.crossfading());
+	CHECK(player.time() > 0.3f);
+	CHECK(player.time() < 0.4f);
+	// No fresh start: the motes in the air are still there (but for any that
+	// came to the end of their lives).
+	const std::vector<uint32_t> after = moteIds();
+	size_t kept = 0;
+	for (uint32_t id : before) kept += std::find(after.begin(), after.end(), id) != after.end();
+	CHECK(kept >= before.size() * 8 / 10);
+}
+
+TEST_CASE("a looping sound that spans a loop plays through its seam")
+{
+	Effect e;
+	e.duration = 3.f;
+	Track& t = e.addTrack(TrackType::Sound);
+	t.start = 0.2f;
+	t.end = 1.8f;
+	auto* snd = t.as<SoundTrackData>();
+	snd->file = "roar.wav";
+	snd->loop = true;
+	// it covers the loop from 0.5 to 1.5, or exactly 0.2 to 1.8
+	CHECK(soundRunsThroughLoop(t, 0.5f, 1.5f));
+	CHECK(soundRunsThroughLoop(t, 0.2f, 1.8f));
+	// it starts or ends inside the loop, so each lap starts it over
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.1f, 1.5f));
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.5f, 2.f));
+	CHECK_FALSE(soundRunsThroughLoop(t, 1.f, 1.f));
+	// a one-shot sound replays each lap
+	snd->loop = false;
+	CHECK_FALSE(soundRunsThroughLoop(t, 0.5f, 1.5f));
+	// only sound tracks have voices
+	Track& m = e.addTrack(TrackType::Events);
+	m.start = 0.f;
+	m.end = 3.f;
+	CHECK_FALSE(soundRunsThroughLoop(m, 0.5f, 1.5f));
+}

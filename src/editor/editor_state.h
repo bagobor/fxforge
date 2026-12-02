@@ -20,6 +20,7 @@ struct Selection {
 	std::string prop;		///< property id shown in the curve view
 	int key = -1;			///< key of that property's curve
 	int event = -1;			///< event of an event track
+	int stage = -1;			///< stage of the effect, with no track selected
 };
 
 /// Maps effect time to x in the timeline and curve views.

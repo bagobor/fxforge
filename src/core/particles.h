@@ -117,7 +117,8 @@ private:
 class ParticleSystem {
 public:
 	/// Clears all particles and restarts the random sequence from the seed.
-	void reset(uint32_t seed);
+	/// New particles are numbered from `firstId`.
+	void reset(uint32_t seed, uint32_t firstId = 1);
 
 	/// The surface the mesh shape emits from; none = the emitter's origin.
 	void setEmitSurface(std::shared_ptr<const EmitSurface> surface) { m_surface = std::move(surface); }
@@ -131,12 +132,27 @@ public:
 	template <class EmitterXform, class Environment>
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter, Environment&& environment)
 	{
+		simulateTo(p, trackTime, emitter, environment, [](float) { return 1.f; });
+	}
+	/// As above, with `emission(t)` in [0, 1] scaling the rate at a track
+	/// time: a loop crossfade fades one lap's emitter out and the next one's
+	/// in. Bursts are not scaled: each lap fires its own.
+	template <class EmitterXform, class Environment, class Emission>
+	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter, Environment&& environment,
+		Emission&& emission)
+	{
 		if (trackTime < m_time - 1e-6f) reset(p.seed);
-		while (float(m_steps + 1) * kParticleStep <= trackTime + 1e-6f) {
-			const float t = float(m_steps + 1) * kParticleStep;
-			step(p, emitter(t), environment(t));
+		while (float(m_steps + 1) * kParticleStep - m_shift <= trackTime + 1e-6f) {
+			const float t = float(m_steps + 1) * kParticleStep - m_shift;
+			step(p, emitter(t), environment(t), emission(t));
 		}
 	}
+
+	/// Moves the track time to `trackTime` without simulating the gap and
+	/// without touching the particles: playback jumped (a looping stage went
+	/// round), and what is in the air carries on. Bursts already due by then
+	/// count as fired.
+	void jumpTo(const EmitterParams& p, float trackTime);
 	template <class EmitterXform>
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter)
 	{
@@ -147,13 +163,18 @@ public:
 	/// from the over-life curves; `toEffect` places emitter-space particles.
 	void visuals(const EmitterParams& p, const glm::mat4& toEffect, std::vector<ParticleVisual>& out) const;
 
+	/// Takes over another system's particles (which keep their ids); `other`
+	/// is left empty. Its emitter stops: only what is in the air moves on.
+	void absorb(ParticleSystem& other);
+
 	const std::vector<Particle>& particles() const { return m_particles; }
+	uint32_t nextId() const { return m_nextId; }
 	float time() const { return m_time; }
 	uint64_t steps() const { return m_steps; }
 
 private:
 	struct Now;	// the track-time curves at one step
-	void step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env);
+	void step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env, float emission);
 	void emit(const EmitterParams& p, const Now& now, const glm::mat4& emitter, const glm::vec3& emitterVel, float frac);
 
 	std::vector<Particle> m_particles;
@@ -162,6 +183,7 @@ private:
 	float m_time = 0.f;
 	float m_emitCarry = 0.f;
 	uint64_t m_steps = 0;
+	float m_shift = 0.f;	///< steps * kParticleStep - track time, after jumps
 	uint32_t m_nextId = 1;
 	int m_bursts = 0;
 	bool m_haveLastXform = false;

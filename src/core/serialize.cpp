@@ -347,11 +347,22 @@ json toJson(const Effect& e)
 		jt["data"] = std::visit([](const auto& d) { return data(d); }, t.data);
 		tracks.push_back(std::move(jt));
 	}
-	return {
+	json out = {
 		{ "format", "fxforge.effect" }, { "version", kEffectFormatVersion },
 		{ "name", e.name }, { "duration", e.duration }, { "loop", e.loop },
 		{ "background", value(e.previewBackground) }, { "nextId", e.nextId }, { "tracks", tracks },
 	};
+	if (e.loopCrossfade > 0.f) out["loopCrossfade"] = e.loopCrossfade;
+	if (!e.stages.empty()) {
+		json stages = json::array();
+		for (const Stage& st : e.stages) {
+			json js = { { "name", st.name }, { "start", st.start }, { "loop", st.loop } };
+			if (st.crossfade > 0.f) js["crossfade"] = st.crossfade;
+			stages.push_back(std::move(js));
+		}
+		out["stages"] = std::move(stages);
+	}
+	return out;
 }
 
 bool fromJson(const json& j, Effect& out, std::string& error)
@@ -369,8 +380,10 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 	get(j, "name", e.name);
 	get(j, "duration", e.duration);
 	get(j, "loop", e.loop);
+	get(j, "loopCrossfade", e.loopCrossfade);
 	get(j, "background", e.previewBackground);
 	limit(e.duration, 0.05f, 600.f);
+	limit(e.loopCrossfade, 0.f, 600.f);
 	uint32_t maxId = 0;
 	if (auto it = j.find("tracks"); it != j.end() && it->is_array()) {
 		for (const json& jt : *it) {
@@ -405,6 +418,19 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 		bool clash = e.tracks[i].id == 0;
 		for (size_t k = 0; k < i && !clash; ++k) clash = e.tracks[k].id == e.tracks[i].id;
 		if (clash) e.tracks[i].id = ++maxId;
+	}
+	if (auto it = j.find("stages"); it != j.end() && it->is_array()) {
+		for (const json& js : *it) {
+			if (!js.is_object()) continue;
+			Stage st;
+			get(js, "name", st.name);
+			get(js, "start", st.start);
+			get(js, "loop", st.loop);
+			get(js, "crossfade", st.crossfade);
+			limit(st.crossfade, 0.f, 600.f);
+			e.stages.push_back(std::move(st));
+		}
+		e.sortStages();
 	}
 	get(j, "nextId", e.nextId);
 	e.nextId = std::max(e.nextId, maxId + 1);

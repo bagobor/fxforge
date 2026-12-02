@@ -681,8 +681,16 @@ void ViewportView::draw(Painter& p, const Box& area)
 
 	// top left: what and when
 	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, doc.effect.name + (doc.dirty() ? "  *" : ""), theme::text);
-	std::snprintf(buf, sizeof(buf), "%s  %.2f / %.2f s%s", m_app.playing() ? "playing" : "paused",
-		double(m_app.time()), double(doc.effect.duration), doc.effect.loop ? "  loop" : "");
+	std::string stage;
+	if (const int si = doc.effect.stageAt(m_app.time()); si >= 0) {
+		const Stage& s = doc.effect.stages[size_t(si)];
+		const bool more = si + 1 < int(doc.effect.stages.size());
+		stage = "   stage " + std::to_string(si + 1) + ": " + s.name;
+		if (s.loop) stage += more ? "  (looping, N: next)" : "  (looping)";
+	}
+	if (m_app.crossfadeTime() >= 0.f) stage += "  crossfading";
+	std::snprintf(buf, sizeof(buf), "%s  %.2f / %.2f s%s%s", m_app.playing() ? "playing" : "paused",
+		double(m_app.time()), double(doc.effect.duration), doc.effect.loop ? "  loop" : "", stage.c_str());
 	p.text({ inner.x0, inner.y0 + lh, inner.x1, inner.y0 + 2 * lh }, buf, theme::dim, Align::Left, true);
 
 	// top right: stats

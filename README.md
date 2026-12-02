@@ -16,6 +16,8 @@ A game effects editor. An effect is a set of tracks on one timeline:
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
 - **Colliders**: planes, spheres and boxes that particles bounce off.
 
+An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over. A looping sound that spans the whole loop plays straight through the seam instead of restarting each lap.
+
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
 It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device.
@@ -27,6 +29,8 @@ It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https:/
 ![Arcane burst: crystal mesh, shockwave, burst sparks with size over life, events](docs/arcane_burst.png)
 
 ![Gravity well: mesh particles, a vortex and an attractor, floor and sphere colliders, the emitter radius curve](docs/gravity_well.png)
+
+![Fireball: five stages (cast start, casting, cast out, flying, hit), two of them looping, here at the hit](docs/fireball.png)
 
 ## Particles
 
@@ -46,6 +50,7 @@ An emitter is set up in the inspector, section by section.
   - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
   - Emissive adds glow to lit and rim particles.
   - A texture can be an atlas of tiles, played over the particle's life, picked at random per particle, or looped at a frame rate.
+  - The builtin `flames` (churning fire that loops), `billow` (rolling smoke) and `puffs` textures are 4x4 atlases; `glow` is a soft halo and `scorch` a burn mark.
   - Erosion dissolves a particle from its faint parts, with a soft edge width.
 
 Any value with a ◇ diamond can be keyed. Click its label to edit the curve.
@@ -91,7 +96,7 @@ ninja -C build
 
 ### Panels
 
-- **Toolbar**: icon buttons for New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, Track (add one), Duplicate, Delete, Bake, Unbake. Buttons that can't run now are dimmed.
+- **Toolbar**: icon buttons for New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake. Buttons that can't run now are dimmed.
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.
@@ -107,6 +112,8 @@ ninja -C build
   - The overlay shows stats, track problems and the events as they fire.
 - **Timeline**:
   - Click or drag the ruler to scrub.
+  - The stage strip under the ruler shows the stages; looping ones are coloured. Double-click it to add a stage at that time, drag a stage's left edge to move it, click a stage to select it and jump to it, and right-click for loop, delete and add. The stage's name, start, loop and crossfade are also in the effect's inspector, beside the effect's loop crossfade. A crossfade shows as lighter ends on its stage, and while one plays a fainter second playhead marks the lap fading in.
+  - While playing, a looping stage repeats until N or Next stage moves on.
   - Drag a clip to move it, or drag its edges to trim it. Edits snap to 1/60 s; hold shift to turn snapping off.
   - E and S toggle a track's enable and solo.
   - Drag event markers to move them, and double-click an event track to add one.
@@ -128,6 +135,7 @@ ninja -C build
 |---|---|
 | Space | Play / pause |
 | Home | Stop |
+| N | Next stage |
 | ← / → | Step 1/30 s (shift: 0.25 s) |
 | Cmd+Z | Undo |
 | Shift+Cmd+Z | Redo |
@@ -136,7 +144,7 @@ ninja -C build
 | Cmd+N | New |
 | Cmd+D | Duplicate |
 | Cmd+B | Bake |
-| Delete | Remove the selected key, else the selected event, else the selected track |
+| Delete | Remove the selected key, else the selected event, else the selected stage, else the selected track |
 | W / E / R | Gizmo: move / rotate / scale |
 | X | Gizmo: world / local axes |
 | Cmd while dragging | Gizmo: flip snapping for this drag |
@@ -165,6 +173,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
 | `--width W --height H` | Window size |
+| `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
@@ -178,7 +187,7 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 | `src/render` | `fxrender`: Vulkan context, the 3D renderer (meshes, particles, lines) and shaders |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
-| `samples` | Four effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `tests` | doctest unit tests for `fxcore` |
 | `docs/DESIGN.md` | Design notes |
 

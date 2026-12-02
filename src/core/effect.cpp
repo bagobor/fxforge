@@ -144,6 +144,51 @@ bool Effect::remove(uint32_t id)
 	return true;
 }
 
+int Effect::stageAt(float time) const
+{
+	int found = -1;
+	for (size_t i = 0; i < stages.size(); ++i)
+		if (stages[i].start <= time) found = int(i);
+	return found;
+}
+
+float Effect::stageEnd(int index) const
+{
+	if (index < 0 || index >= int(stages.size())) return duration;
+	if (index + 1 < int(stages.size())) return std::min(stages[size_t(index) + 1].start, duration);
+	return duration;
+}
+
+float Effect::stageCrossfade(int index) const
+{
+	if (index < 0 || index >= int(stages.size()) || !stages[size_t(index)].loop) return 0.f;
+	const float len = stageEnd(index) - stages[size_t(index)].start;
+	return std::clamp(stages[size_t(index)].crossfade, 0.f, std::max(0.f, len * 0.5f));
+}
+
+float Effect::effectCrossfade() const
+{
+	return loop ? std::clamp(loopCrossfade, 0.f, std::max(0.f, duration * 0.5f)) : 0.f;
+}
+
+int Effect::addStage(float start, const std::string& name)
+{
+	Stage s;
+	s.start = std::clamp(start, 0.f, duration);
+	s.name = name.empty() ? "stage " + std::to_string(stages.size() + 1) : name;
+	stages.push_back(s);
+	sortStages();
+	for (size_t i = 0; i < stages.size(); ++i)
+		if (stages[i].start == s.start && stages[i].name == s.name) return int(i);
+	return int(stages.size()) - 1;
+}
+
+void Effect::sortStages()
+{
+	for (Stage& s : stages) s.start = std::clamp(s.start, 0.f, duration);
+	std::stable_sort(stages.begin(), stages.end(), [](const Stage& a, const Stage& b) { return a.start < b.start; });
+}
+
 bool Effect::anySolo() const
 {
 	return std::any_of(tracks.begin(), tracks.end(), [](const Track& t) { return t.solo && t.enabled; });
