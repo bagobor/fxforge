@@ -190,7 +190,7 @@ Gizmo::Frame Gizmo::frameOf(const Camera& cam, const Transform& t) const
 	Frame f;
 	f.o = t.position;
 	const glm::mat3 r = rotationMatrix(t.rotation);
-	const bool local = space == Space::Local || mode == Mode::Scale;	// scale is always local
+	const bool local = activeSpace() == Space::Local || activeMode() == Mode::Scale;	// scale is always local
 	for (int i = 0; i < 3; ++i) {
 		glm::vec3 e(0.f);
 		e[i] = 1.f;
@@ -227,7 +227,7 @@ Gizmo::Frame Gizmo::frameOf(const Camera& cam, const Transform& t) const
 		f.planeShown[i] = ok && std::abs(glm::dot(f.axis[i], f.toEye)) > 0.2f;
 	}
 
-	if (mode == Mode::Rotate) {
+	if (activeMode() == Mode::Rotate) {
 		for (int i = 0; i < 3; ++i) {
 			const glm::vec3 u = f.axis[(i + 1) % 3], v = f.axis[(i + 2) % 3];
 			const float rr = f.length * kRingRadius;
@@ -262,7 +262,7 @@ Part Gizmo::pick(const Camera& cam, const Transform& t, glm::vec2 m) const
 		}
 	};
 
-	switch (mode) {
+	switch (activeMode()) {
 	case Mode::Translate:
 		if (glm::distance(m, f.c) < 8.f)
 			return Part::MoveScreen;
@@ -304,6 +304,8 @@ bool Gizmo::begin(const Camera& cam, const Transform& t, glm::vec2 mouse)
 	if (p == Part::None)
 		return false;
 	const Frame f = frameOf(cam, t);
+	m_mode = mode;
+	m_space = space;
 	m_active = p;
 	m_start = t;
 	m_grabMouse = mouse;
@@ -383,7 +385,7 @@ Transform Gizmo::drag(const Camera& cam, glm::vec2 mouse, const Snap* snap)
 		} else if (isPlane(m_active)) {
 			// the two in-plane axes of the frame the drag began in
 			const glm::mat3 r = rotationMatrix(m_start.rotation);
-			const bool local = space == Space::Local;
+			const bool local = m_space == Space::Local;
 			glm::vec3 ua(0.f), ub(0.f);
 			const int a = (ai + 1) % 3, b = (ai + 2) % 3;
 			ua[a] = 1.f;
@@ -488,7 +490,7 @@ std::vector<Shape> Gizmo::shapes(const Camera& cam, const Transform& t) const
 	std::array<int, 3> order{ 0, 1, 2 };
 	std::sort(order.begin(), order.end(), [&](int a, int b) { return glm::dot(f.axis[a], f.toEye) < glm::dot(f.axis[b], f.toEye); });
 
-	switch (mode) {
+	switch (activeMode()) {
 	case Mode::Translate:
 		for (int i : order) {
 			if (!f.planeShown[i]) continue;

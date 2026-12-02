@@ -129,3 +129,14 @@ TEST_CASE("view tweens ease to the target and stop")
 	CHECK(end.pitch == doctest::Approx(40.f));
 	CHECK_FALSE(t.active());
 }
+
+TEST_CASE("a second click during the turn flips from where the turn ends")
+{
+	// the editor passes the tween's target while it runs
+	ViewTween t;
+	const OrbitAngles start{ 35.f, 22.f };
+	t.start(start, clickTarget(ViewAxis::PosX, start));
+	const OrbitAngles mid = t.step(0.1f);
+	CHECK(currentAxis(mid) == ViewAxis::None);
+	CHECK(currentAxis(clickTarget(ViewAxis::PosX, t.target())) == ViewAxis::NegX);
+}

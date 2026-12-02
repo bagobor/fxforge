@@ -868,7 +868,7 @@ void EditorApp::onKey(int key, int action, int mods)
 	case GLFW_KEY_W: if (!cmd) command("gizmo-move"); break;
 	case GLFW_KEY_E: if (!cmd) command("gizmo-rotate"); break;
 	case GLFW_KEY_R: if (!cmd) command("gizmo-scale"); break;
-	case GLFW_KEY_X: if (!cmd) command("gizmo-space"); break;
+	case GLFW_KEY_X: if (!cmd && action != GLFW_REPEAT) command("gizmo-space"); break;	// a toggle: no repeats
 	// numpad-style views, as in Blender; shift looks from the other side
 	case GLFW_KEY_1: if (!cmd) command(m_mods.shift ? "view-back" : "view-front"); break;
 	case GLFW_KEY_3: if (!cmd) command(m_mods.shift ? "view-left" : "view-right"); break;

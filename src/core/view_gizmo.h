@@ -77,6 +77,8 @@ public:
 	void start(OrbitAngles from, OrbitAngles to, float seconds = 0.3f);
 	void stop() { m_active = false; }
 	bool active() const { return m_active; }
+	/// Where the turn ends.
+	OrbitAngles target() const { return m_to; }
 	/// Advances by dt seconds and returns the angles for now.
 	OrbitAngles step(float dt);
 

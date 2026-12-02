@@ -92,6 +92,10 @@ private:
 	std::vector<Box> buttonBoxes() const;
 	void pressButton(int i);
 	gizmo::OrbitAngles orbitAngles() const { return { camera.yaw, camera.pitch }; }
+	/// Where the camera is headed: the turn's end while one runs, else now.
+	gizmo::OrbitAngles viewGoal() const;
+	/// The mode button under the mouse, or -1 (none without a transform track).
+	int pickModeButton(glm::vec2 mouse);
 	void turnTo(gizmo::OrbitAngles a);
 	/// The zoom (0) and pan (1) buttons under the view gizmo, as circles.
 	glm::vec2 viewButton(int i) const;

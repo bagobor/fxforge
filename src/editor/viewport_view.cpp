@@ -132,14 +132,15 @@ void ViewportView::setTransform(const gizmo::Transform& g)
 		return;
 	Document& doc = m_app.doc();
 	const gizmo::Transform now = transformOf(*t);
+	// only the group the drag changes: the others hold their values from
+	// the drag's start, which are stale once the playhead moves
+	const int i = int(gizmo.activeMode());
 	const glm::vec3 values[] = { g.position, g.rotation, g.scale };
 	const glm::vec3 current[] = { now.position, now.rotation, now.scale };
-	for (int i = 0; i < 3; ++i) {
-		if (values[i] == current[i])
-			continue;	// don't key what the drag didn't change
-		if (const Property* p = findProperty(doc.props, kTransformProps[i]))
-			setValue(*p, doc.propTime(*p, m_app.time()), glm::vec4(values[i], 0.f));
-	}
+	if (values[i] == current[i])
+		return;
+	if (const Property* p = findProperty(doc.props, kTransformProps[i]))
+		setValue(*p, doc.propTime(*p, m_app.time()), glm::vec4(values[i], 0.f));
 }
 
 std::vector<ViewportView::ShapeHandle> ViewportView::shapeHandles(Track& t)
@@ -301,7 +302,35 @@ void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color)
 	}
 }
 
+void drawShape(Painter& p, const gizmo::Shape& s)
+{
+	switch (s.kind) {
+	case gizmo::Shape::Line: p.line(s.a, s.b, s.color, s.width); break;
+	case gizmo::Shape::Triangle: p.triangle(s.a, s.b, s.c, s.color); break;
+	case gizmo::Shape::Label:
+		if (s.text)
+			p.text({ s.a.x - 14.f, s.a.y - 8.f, s.a.x + 14.f, s.a.y + 8.f }, s.text, s.color, Align::Center, true);
+		break;
+	}
+}
+
 } // namespace
+
+gizmo::OrbitAngles ViewportView::viewGoal() const
+{
+	return m_tween.active() ? m_tween.target() : orbitAngles();
+}
+
+int ViewportView::pickModeButton(glm::vec2 mouse)
+{
+	if (!transformTrack())
+		return -1;
+	const std::vector<Box> boxes = buttonBoxes();
+	for (size_t i = 0; i < boxes.size(); ++i)
+		if (boxes[i].contains(mouse))
+			return int(i);
+	return -1;
+}
 
 void ViewportView::update(float dt)
 {
@@ -319,7 +348,7 @@ void ViewportView::turnTo(gizmo::OrbitAngles a)
 
 void ViewportView::lookFrom(gizmo::ViewAxis axis)
 {
-	turnTo(gizmo::axisView(axis, orbitAngles()));
+	turnTo(gizmo::axisView(axis, viewGoal()));
 }
 
 glm::vec2 ViewportView::viewButton(int i) const
@@ -339,20 +368,13 @@ int ViewportView::pickViewButton(glm::vec2 mouse) const
 void ViewportView::drawViewGizmo(Painter& p)
 {
 	const glm::mat4 view = camera.view();
-	const bool idle = m_drag == Drag::None && m_area.contains(m_mouse);
+	const bool idle = m_drag == Drag::None && m_area.contains(m_mouse) && pickModeButton(m_mouse) < 0;
 	const gizmo::ViewGizmo::Pick hot = idle ? viewGizmo.pick(view, m_viewCenter, m_mouse)
 		: m_drag == Drag::ViewBall ? gizmo::ViewGizmo::Pick{ gizmo::ViewGizmo::Pick::Axis, m_pressAxis }
 		: gizmo::ViewGizmo::Pick{};
 	const bool hover = hot.hit != gizmo::ViewGizmo::Pick::None || m_drag == Drag::ViewOrbit;
-	for (const gizmo::Shape& s : viewGizmo.shapes(view, m_viewCenter, hot, hover)) {
-		switch (s.kind) {
-		case gizmo::Shape::Line: p.line(s.a, s.b, s.color, s.width); break;
-		case gizmo::Shape::Triangle: p.triangle(s.a, s.b, s.c, s.color); break;
-		case gizmo::Shape::Label:
-			p.text({ s.a.x - 14.f, s.a.y - 8.f, s.a.x + 14.f, s.a.y + 8.f }, s.text, s.color, Align::Center, true);
-			break;
-		}
-	}
+	for (const gizmo::Shape& s : viewGizmo.shapes(view, m_viewCenter, hot, hover))
+		drawShape(p, s);
 	const int hotButton = idle ? pickViewButton(m_mouse) : -1;
 	for (int i = 0; i < 2; ++i) {
 		const bool active = (i == 0 && m_drag == Drag::ViewZoom) || (i == 1 && m_drag == Drag::ViewPan);
@@ -422,6 +444,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 	// view gizmo in the top-right corner, under the stats
 	const float viewR = viewGizmo.radius + viewGizmo.ball + 4.f;
 	m_viewCenter = { inner.x1 - viewR, inner.y0 + lh + 6.f + viewR };
+	m_buttonRow = { inner.x0, inner.y0 + 2.f * lh + 8.f, inner.x0, inner.y0 + 2.f * lh + 28.f };
 	drawViewGizmo(p);
 
 	// fired events under it, newest at the bottom, fading out
@@ -448,7 +471,6 @@ void ViewportView::draw(Painter& p, const Box& area)
 	}
 
 	Track* t = transformTrack();
-	m_buttonRow = { inner.x0, inner.y0 + 2.f * lh + 8.f, inner.x0, inner.y0 + 2.f * lh + 28.f };
 	if (!t) {
 		gizmo.setHot(gizmo::Part::None);
 		return;
@@ -485,10 +507,8 @@ void ViewportView::draw(Painter& p, const Box& area)
 		gizmo.setHot(hotShape < 0 ? part : gizmo::Part::None);
 	}
 
-	for (const gizmo::Shape& s : gizmo.shapes(cam, tr)) {
-		if (s.kind == gizmo::Shape::Line) p.line(s.a, s.b, s.color, s.width);
-		else p.triangle(s.a, s.b, s.c, s.color);
-	}
+	for (const gizmo::Shape& s : gizmo.shapes(cam, tr))
+		drawShape(p, s);
 
 	const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
 	const auto handles = shapeHandles(*t);
@@ -529,7 +549,13 @@ void ViewportView::mouseDown(const MouseEvent& e)
 	m_mouse = e.pos;
 	m_drag = Drag::Camera;
 	if (e.button == 0) {
-		// the view gizmo and its buttons sit on top of everything
+		// the mode buttons are drawn over the view gizmo, which sits on
+		// top of everything else
+		if (const int b = pickModeButton(e.pos); b >= 0) {
+			pressButton(b);
+			m_drag = Drag::Button;
+			return;
+		}
 		if (const int b = pickViewButton(e.pos); b >= 0) {
 			m_drag = b == 0 ? Drag::ViewZoom : Drag::ViewPan;
 			return;
@@ -551,15 +577,6 @@ void ViewportView::mouseDown(const MouseEvent& e)
 	Track* t = transformTrack();
 	if (!t)
 		return;
-
-	const std::vector<Box> boxes = buttonBoxes();
-	for (size_t i = 0; i < boxes.size(); ++i) {
-		if (boxes[i].contains(e.pos)) {
-			pressButton(int(i));
-			m_drag = Drag::Button;
-			return;
-		}
-	}
 
 	Document& doc = m_app.doc();
 	const bool center = isCenter(gizmo.pick(gizmoCamera(), transformOf(*t), e.pos));
@@ -626,7 +643,7 @@ void ViewportView::mouseDrag(const MouseEvent& e)
 void ViewportView::mouseUp(const MouseEvent&)
 {
 	if (m_drag == Drag::ViewBall)
-		turnTo(gizmo::clickTarget(m_pressAxis, orbitAngles()));
+		turnTo(gizmo::clickTarget(m_pressAxis, viewGoal()));
 	gizmo.end();
 	m_drag = Drag::None;
 	m_dragButton = -1;

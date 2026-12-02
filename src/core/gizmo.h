@@ -89,6 +89,10 @@ public:
 
 	bool dragging() const { return m_active != Part::None; }
 	Part active() const { return m_active; }
+	/// The mode and space in effect: the ones a drag began with while it
+	/// lasts (switching mid-drag takes effect after it), else the fields.
+	Mode activeMode() const { return dragging() ? m_mode : mode; }
+	Space activeSpace() const { return dragging() ? m_space : space; }
 	/// Highlights a handle (the one under the mouse when not dragging).
 	void setHot(Part p) { m_hot = p; }
 
@@ -104,6 +108,8 @@ private:
 
 	Part m_active = Part::None;
 	Part m_hot = Part::None;
+	Mode m_mode = Mode::Translate;	///< at begin()
+	Space m_space = Space::World;
 	Transform m_start;
 	glm::vec3 m_grab{ 0.f };		///< world point grabbed
 	glm::vec2 m_grabMouse{ 0.f };

@@ -136,6 +136,28 @@ TEST_CASE("dragging a plane square moves in that plane only")
 	CHECK(near(moved.position, { 0.5f, 0.f, -0.25f }, 1e-3f));
 }
 
+TEST_CASE("switching mode or space mid-drag waits for the drag to end")
+{
+	const Camera cam = makeCamera({ 4.f, 6.f, 5.f });
+	Gizmo g;
+	Transform t{};
+	t.rotation = { 0.f, 45.f, 0.f };
+	const float len = g.size * cam.worldPerUnit(t.position);
+	const glm::vec3 inSquare{ len * 0.3f, 0.f, len * 0.3f };
+	const glm::vec2 grab = screenOf(cam, inSquare);
+	REQUIRE(g.pick(cam, t, grab) == Part::MoveZX);
+	REQUIRE(g.begin(cam, t, grab));
+	g.space = Space::Local;
+	g.mode = Mode::Rotate;
+	CHECK(g.activeMode() == Mode::Translate);
+	CHECK(g.activeSpace() == Space::World);
+	const Transform moved = g.drag(cam, screenOf(cam, inSquare + glm::vec3(0.5f, 0.f, -0.25f)));
+	CHECK(near(moved.position, { 0.5f, 0.f, -0.25f }, 1e-3f));
+	g.end();
+	CHECK(g.activeMode() == Mode::Rotate);
+	CHECK(g.activeSpace() == Space::Local);
+}
+
 TEST_CASE("dragging the y ring rotates around y")
 {
 	const Camera cam = makeCamera({ 0.f, 6.f, 6.f });
