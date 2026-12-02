@@ -60,13 +60,17 @@ struct Snap {
 	float scale = 0.1f;		///< factor steps
 };
 
-/// 2D shapes to draw, in screen units.
+/// 2D shapes to draw, in screen units, in order (back to front).
 struct Shape {
-	enum Kind { Line, Triangle } kind = Line;
-	glm::vec2 a{ 0.f }, b{ 0.f }, c{ 0.f };
+	enum Kind { Line, Triangle, Label } kind = Line;
+	glm::vec2 a{ 0.f }, b{ 0.f }, c{ 0.f };	///< a Label is centred on a
 	glm::vec4 color{ 1.f };
 	float width = 1.f;
+	const char* text = nullptr;		///< a Label's text (a string literal)
 };
+
+/// The colour of world axis i (x red, y green, z blue).
+glm::vec4 axisColor(int i);
 
 class Gizmo {
 public:

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -24,6 +25,13 @@ namespace fs = std::filesystem;
 namespace fx {
 
 namespace {
+
+/// "view-<name>" commands: where the camera looks from.
+const std::map<std::string, gizmo::ViewAxis> kViewNames = {
+	{ "front", gizmo::ViewAxis::PosZ }, { "back", gizmo::ViewAxis::NegZ },
+	{ "right", gizmo::ViewAxis::PosX }, { "left", gizmo::ViewAxis::NegX },
+	{ "top", gizmo::ViewAxis::PosY }, { "bottom", gizmo::ViewAxis::NegY },
+};
 
 EditorApp* appOf(GLFWwindow* w) { return static_cast<EditorApp*>(glfwGetWindowUserPointer(w)); }
 
@@ -323,6 +331,7 @@ void EditorApp::frame(float dt, bool capture)
 	(void)bg;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
 	const Box vp = m_gui.area("Viewport");
+	m_viewport.update(dt);
 	m_r3d.prepare(m_list, m_assets, m_viewport.camera, vp.w() / std::max(vp.h(), 1.f), m_viewport.gizmos(), m_viewport.showGrid);
 	m_gui.update(dt);
 	record3D(vp.x0, vp.y0, vp.x1, vp.y1);
@@ -597,6 +606,8 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		auto& s = m_viewport.gizmo.space;
 		s = s == gizmo::Space::World ? gizmo::Space::Local : gizmo::Space::World;
 		status(s == gizmo::Space::World ? "Gizmo in world space" : "Gizmo in local space");
+	} else if (name.rfind("view-", 0) == 0 && kViewNames.count(name.substr(5))) {
+		m_viewport.lookFrom(kViewNames.at(name.substr(5)));
 	} else if (name == "gizmo-snap") {
 		m_viewport.snap = !m_viewport.snap;
 		status(m_viewport.snap ? "Snapping on" : "Snapping off");
@@ -858,6 +869,10 @@ void EditorApp::onKey(int key, int action, int mods)
 	case GLFW_KEY_E: if (!cmd) command("gizmo-rotate"); break;
 	case GLFW_KEY_R: if (!cmd) command("gizmo-scale"); break;
 	case GLFW_KEY_X: if (!cmd) command("gizmo-space"); break;
+	// numpad-style views, as in Blender; shift looks from the other side
+	case GLFW_KEY_1: if (!cmd) command(m_mods.shift ? "view-back" : "view-front"); break;
+	case GLFW_KEY_3: if (!cmd) command(m_mods.shift ? "view-left" : "view-right"); break;
+	case GLFW_KEY_7: if (!cmd) command(m_mods.shift ? "view-bottom" : "view-top"); break;
 	case GLFW_KEY_B:
 		if (cmd) command("bake");
 		break;

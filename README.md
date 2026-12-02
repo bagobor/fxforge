@@ -54,6 +54,10 @@ ninja -C build
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.
+  - A view gizmo in the top-right corner shows the world axes, in the style of [ImViewGuizmo](https://github.com/Ka1serM/ImViewGuizmo).
+    - Click an axis ball to look from that side; clicking the ball you already look from flips to the opposite side.
+    - Drag the widget to orbit.
+    - Drag the buttons under it to zoom or pan, which helps on a trackpad.
   - A transform gizmo sits on the selected track, in the style of [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo). It has arrows, plane squares and a centre handle for moving; rings for rotating; and boxes and a centre handle for scaling. It stays the same size on screen.
   - The buttons in the corner pick Move, Rotate or Scale, World or Local axes, and Snap. Snap steps are 0.1 units, 15° and 0.1×. Holding cmd while dragging flips snapping for that drag.
   - Dragging a handle edits the track's position, rotation or scale. If the property is animated, the drag keys it at the playhead. One drag is one undo step.
@@ -94,6 +98,7 @@ ninja -C build
 | W / E / R | Gizmo: move / rotate / scale |
 | X | Gizmo: world / local axes |
 | Cmd while dragging | Gizmo: flip snapping for this drag |
+| 1 / 3 / 7 | View from the front / right / top (shift: back / left / bottom) |
 
 ### Baking
 
@@ -113,7 +118,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--play` | Start playing |
 | `--select N` | Select track N |
 | `--curve ID` | Show property ID in the curve editor |
-| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space` or `gizmo-snap`. Repeatable. |
+| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). Repeatable. |
 | `--frames N` | Quit after N frames |
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |

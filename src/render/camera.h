@@ -35,7 +35,7 @@ struct OrbitCamera {
 	void orbit(float dx, float dy)
 	{
 		yaw -= dx * 0.4f;
-		pitch = std::clamp(pitch + dy * 0.4f, -89.f, 89.f);
+		pitch = std::clamp(pitch + dy * 0.4f, -89.9f, 89.9f);	// gizmo::kMaxPitch
 	}
 	void pan(float dx, float dy, float viewHeightPx)
 	{

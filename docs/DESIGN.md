@@ -22,7 +22,7 @@ library the editor uses.
 
 | Module | Depends on | Contents |
 | --- | --- | --- |
-| `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio, transform gizmo maths |
+| `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio, transform and view gizmo maths |
 | `fxrender` | fxcore, Vulkan | Vulkan context helpers, 3D renderer for meshes, particles and the grid |
 | `fxforge` (app) | fxrender, gamegui (guilib + Vulkan device), GLFW | The editor |
 | `fxcore_tests` | fxcore, doctest | Headless unit tests |
@@ -129,6 +129,17 @@ gamegui.
     (`findProperty` + `setValue`). An animated property gets a key at the playhead.
   - Emitter shape handles (radius, cone angle, box size) are diamonds that the viewport
     projects itself.
+- **View gizmo**: an ImViewGuizmo-style orientation widget (`src/core/view_gizmo.*`, tested in
+  `tests/view_gizmo_test.cpp`).
+  - The world axes are balls placed by the view matrix's rotation only, drawn back to front,
+    with the nearest one picked first.
+  - Clicking a ball turns the camera to look from that axis, and clicking it again flips to the
+    other side. The turn is a short eased move of the orbit camera's yaw and pitch, stepped by
+    the frame's dt, so timed runs stay deterministic.
+  - The yaw takes the short way round. Top and bottom keep the nearest quarter-turn yaw and stop
+    at ±89.9° pitch, because the orbit camera keeps +Y as up.
+  - Dragging the widget orbits. The zoom and pan buttons under it drag like the wheel and the
+    right mouse button.
 - **Undo / redo**: snapshots of the effect JSON, one per finished gesture (up to 200).
 
 Command line: `fxforge [effect] [--time t] [--play] [--select n] [--curve id] [--cmd name]...

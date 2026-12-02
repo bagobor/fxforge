@@ -71,6 +71,8 @@ glm::vec3 anyPerpendicular(const glm::vec3& v)
 
 } // namespace
 
+glm::vec4 axisColor(int i) { return kAxisColor[std::clamp(i, 0, 2)]; }
+
 // ---- camera -------------------------------------------------------------------
 
 glm::vec3 Camera::eye() const { return glm::vec3(glm::inverse(view)[3]); }

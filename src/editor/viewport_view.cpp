@@ -260,6 +260,110 @@ void ViewportView::pressButton(int i)
 	}
 }
 
+// ---- view gizmo ----------------------------------------------------------------
+
+namespace {
+
+constexpr float kViewButtonRadius = 11.f;
+
+void fillCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color)
+{
+	const int n = 16;
+	for (int i = 0; i < n; ++i) {
+		const float a0 = float(i) / float(n) * glm::two_pi<float>(), a1 = float(i + 1) / float(n) * glm::two_pi<float>();
+		p.triangle(c, c + glm::vec2(std::cos(a0), std::sin(a0)) * r, c + glm::vec2(std::cos(a1), std::sin(a1)) * r, color);
+	}
+}
+
+void strokeCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color, float width = 1.f)
+{
+	const int n = 16;
+	for (int i = 0; i < n; ++i) {
+		const float a0 = float(i) / float(n) * glm::two_pi<float>(), a1 = float(i + 1) / float(n) * glm::two_pi<float>();
+		p.line(c + glm::vec2(std::cos(a0), std::sin(a0)) * r, c + glm::vec2(std::cos(a1), std::sin(a1)) * r, color, width);
+	}
+}
+
+/// A magnifier (zoom) or four arrows (pan), centred on c.
+void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color)
+{
+	if (icon == 0) {
+		strokeCircle(p, c + glm::vec2(-1.5f), 4.f, color, 1.5f);
+		p.line(c + glm::vec2(1.5f), c + glm::vec2(5.5f), color, 2.f);
+		return;
+	}
+	const float l = 6.f, h = 2.5f;
+	p.line(c - glm::vec2(l - 1.f, 0.f), c + glm::vec2(l - 1.f, 0.f), color, 1.5f);
+	p.line(c - glm::vec2(0.f, l - 1.f), c + glm::vec2(0.f, l - 1.f), color, 1.5f);
+	for (glm::vec2 d : { glm::vec2(1.f, 0.f), glm::vec2(-1.f, 0.f), glm::vec2(0.f, 1.f), glm::vec2(0.f, -1.f) }) {
+		const glm::vec2 side(-d.y, d.x);
+		p.triangle(c + d * (l + 1.f), c + d * (l - h) + side * h, c + d * (l - h) - side * h, color);
+	}
+}
+
+} // namespace
+
+void ViewportView::update(float dt)
+{
+	if (!m_tween.active())
+		return;
+	const gizmo::OrbitAngles a = m_tween.step(dt);
+	camera.yaw = a.yaw;
+	camera.pitch = a.pitch;
+}
+
+void ViewportView::turnTo(gizmo::OrbitAngles a)
+{
+	m_tween.start(orbitAngles(), a);
+}
+
+void ViewportView::lookFrom(gizmo::ViewAxis axis)
+{
+	turnTo(gizmo::axisView(axis, orbitAngles()));
+}
+
+glm::vec2 ViewportView::viewButton(int i) const
+{
+	const float below = viewGizmo.radius + viewGizmo.ball + 4.f + kViewButtonRadius + 6.f;
+	return m_viewCenter + glm::vec2(i == 0 ? -(kViewButtonRadius + 3.f) : kViewButtonRadius + 3.f, below);
+}
+
+int ViewportView::pickViewButton(glm::vec2 mouse) const
+{
+	for (int i = 0; i < 2; ++i)
+		if (glm::distance(viewButton(i), mouse) <= kViewButtonRadius + 1.f)
+			return i;
+	return -1;
+}
+
+void ViewportView::drawViewGizmo(Painter& p)
+{
+	const glm::mat4 view = camera.view();
+	const bool idle = m_drag == Drag::None && m_area.contains(m_mouse);
+	const gizmo::ViewGizmo::Pick hot = idle ? viewGizmo.pick(view, m_viewCenter, m_mouse)
+		: m_drag == Drag::ViewBall ? gizmo::ViewGizmo::Pick{ gizmo::ViewGizmo::Pick::Axis, m_pressAxis }
+		: gizmo::ViewGizmo::Pick{};
+	const bool hover = hot.hit != gizmo::ViewGizmo::Pick::None || m_drag == Drag::ViewOrbit;
+	for (const gizmo::Shape& s : viewGizmo.shapes(view, m_viewCenter, hot, hover)) {
+		switch (s.kind) {
+		case gizmo::Shape::Line: p.line(s.a, s.b, s.color, s.width); break;
+		case gizmo::Shape::Triangle: p.triangle(s.a, s.b, s.c, s.color); break;
+		case gizmo::Shape::Label:
+			p.text({ s.a.x - 14.f, s.a.y - 8.f, s.a.x + 14.f, s.a.y + 8.f }, s.text, s.color, Align::Center, true);
+			break;
+		}
+	}
+	const int hotButton = idle ? pickViewButton(m_mouse) : -1;
+	for (int i = 0; i < 2; ++i) {
+		const bool active = (i == 0 && m_drag == Drag::ViewZoom) || (i == 1 && m_drag == Drag::ViewPan);
+		const glm::vec2 c = viewButton(i);
+		fillCircle(p, c, kViewButtonRadius, active ? theme::select
+			: i == hotButton ? glm::vec4(0.22f, 0.23f, 0.27f, 1.f) : glm::vec4(0.12f, 0.125f, 0.14f, 1.f));
+		strokeCircle(p, c, kViewButtonRadius, theme::border);
+		drawViewIcon(p, i, c, active || i == hotButton ? theme::text : theme::dim);
+	}
+}
+
 void ViewportView::frame(const RenderList& list)
 {
 	glm::vec3 mn(1e30f), mx(-1e30f);
@@ -315,8 +419,13 @@ void ViewportView::draw(Painter& p, const Box& area)
 	std::snprintf(buf, sizeof(buf), "%.0f fps   %zu particles   %zu draws", double(stats.fps), stats.particles, stats.drawCalls);
 	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, buf, theme::dim, Align::Right, true);
 
-	// fired events, newest at the bottom, fading out
-	float y = inner.y0 + lh + 6.f;
+	// view gizmo in the top-right corner, under the stats
+	const float viewR = viewGizmo.radius + viewGizmo.ball + 4.f;
+	m_viewCenter = { inner.x1 - viewR, inner.y0 + lh + 6.f + viewR };
+	drawViewGizmo(p);
+
+	// fired events under it, newest at the bottom, fading out
+	float y = viewButton(0).y + kViewButtonRadius + 8.f;
 	for (const LoggedEvent& le : m_events) {
 		const float age = float(m_now - le.wall);
 		const float a = std::clamp(1.f - (age - 1.5f) / 1.5f, 0.f, 1.f);
@@ -331,7 +440,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 	// bottom: problems, then the controls hint
 	float by = inner.y1 - lh;
 	p.text({ inner.x0, by, inner.x1, by + lh },
-		"drag: orbit   right/middle drag: pan   wheel: zoom   F: frame   G: grid   W/E/R: move/rotate/scale   X: world/local   cmd: snap",
+		"drag: orbit   right/middle drag: pan   wheel: zoom   F: frame   G: grid   W/E/R: move/rotate/scale   X: world/local   cmd: snap   1/3/7: front/right/top",
 		theme::withAlpha(theme::dim, 0.7f), Align::Left, true);
 	for (auto it = stats.problems.rbegin(); it != stats.problems.rend(); ++it) {
 		by -= lh;
@@ -368,7 +477,9 @@ void ViewportView::draw(Painter& p, const Box& area)
 	const gizmo::Transform tr = transformOf(*t);
 	int hotShape = -1;
 	if (m_drag == Drag::None) {
-		const bool over = m_area.contains(m_mouse) && hoverButton < 0;
+		const bool overView = viewGizmo.pick(camera.view(), m_viewCenter, m_mouse).hit != gizmo::ViewGizmo::Pick::None
+			|| pickViewButton(m_mouse) >= 0;
+		const bool over = m_area.contains(m_mouse) && hoverButton < 0 && !overView;
 		const gizmo::Part part = over ? gizmo.pick(cam, tr, m_mouse) : gizmo::Part::None;
 		hotShape = over && !isCenter(part) ? pickShape(*t, m_mouse) : -1;
 		gizmo.setHot(hotShape < 0 ? part : gizmo::Part::None);
@@ -417,6 +528,24 @@ void ViewportView::mouseDown(const MouseEvent& e)
 	m_last = e.pos;
 	m_mouse = e.pos;
 	m_drag = Drag::Camera;
+	if (e.button == 0) {
+		// the view gizmo and its buttons sit on top of everything
+		if (const int b = pickViewButton(e.pos); b >= 0) {
+			m_drag = b == 0 ? Drag::ViewZoom : Drag::ViewPan;
+			return;
+		}
+		const gizmo::ViewGizmo::Pick v = viewGizmo.pick(camera.view(), m_viewCenter, e.pos);
+		if (v.hit == gizmo::ViewGizmo::Pick::Axis) {
+			m_drag = Drag::ViewBall;	// a click snaps, a drag orbits
+			m_pressAxis = v.axis;
+			m_pressPos = e.pos;
+			return;
+		}
+		if (v.hit == gizmo::ViewGizmo::Pick::Body) {
+			m_drag = Drag::ViewOrbit;
+			return;
+		}
+	}
 	if (e.button != 0 || e.mods.shift)
 		return;
 	Track* t = transformTrack();
@@ -469,15 +598,35 @@ void ViewportView::mouseDrag(const MouseEvent& e)
 		return;
 	case Drag::Button:
 		return;
+	case Drag::ViewBall:
+		if (glm::distance(e.pos, m_pressPos) <= 3.f)
+			return;
+		m_drag = Drag::ViewOrbit;
+		m_tween.stop();
+		camera.orbit(e.pos.x - m_pressPos.x, e.pos.y - m_pressPos.y);
+		return;
+	case Drag::ViewOrbit:
+		m_tween.stop();
+		camera.orbit(d.x, d.y);
+		return;
+	case Drag::ViewZoom:
+		camera.zoom(-d.y * 0.05f);	// drag up to zoom in
+		return;
+	case Drag::ViewPan:
+		camera.pan(d.x, d.y, m_area.h());
+		return;
 	default:
 		break;
 	}
+	m_tween.stop();
 	if (m_dragButton == 0 && !e.mods.shift) camera.orbit(d.x, d.y);
 	else camera.pan(d.x, d.y, m_area.h());
 }
 
 void ViewportView::mouseUp(const MouseEvent&)
 {
+	if (m_drag == Drag::ViewBall)
+		turnTo(gizmo::clickTarget(m_pressAxis, orbitAngles()));
 	gizmo.end();
 	m_drag = Drag::None;
 	m_dragButton = -1;

@@ -1,12 +1,14 @@
 #pragma once
 
-// The 3D preview: an orbit camera driven by the mouse, the selected track's
-// transform gizmo (move / rotate / scale handles) and emitter shape handles,
-// and the overlay of stats, problems and fired events. The 3D itself is
+// The 3D preview: an orbit camera driven by the mouse, the view gizmo
+// (axis balls that snap the view, zoom and pan buttons), the selected
+// track's transform gizmo (move / rotate / scale handles) and emitter
+// shape handles, and the overlay of stats, problems and fired events. The 3D itself is
 // recorded by the app in the Viewport window's after-render callback; the
 // gizmo is drawn in the overlay, over the 3D.
 
 #include "core/gizmo.h"
+#include "core/view_gizmo.h"
 #include "core/player.h"
 #include "editor/view.h"
 #include "render/camera.h"
@@ -40,6 +42,12 @@ public:
 	/// The mouse position, for hover highlights.
 	void setMouse(glm::vec2 pos) { m_mouse = pos; }
 
+	/// Advances the view gizmo's camera turn.
+	void update(float dt);
+	/// Turns the camera to look from an axis (eased).
+	void lookFrom(gizmo::ViewAxis axis);
+
+	gizmo::ViewGizmo viewGizmo;
 	gizmo::Gizmo gizmo;
 	/// Snap moves, angles and scale while dragging (holding cmd/ctrl flips it).
 	bool snap = false;
@@ -70,7 +78,7 @@ private:
 		float base = 0.f;
 		float scale = 1.f;		///< value = param * scale (lengths)
 	};
-	enum class Drag { None, Camera, Gizmo, Shape, Button };
+	enum class Drag { None, Camera, Gizmo, Shape, Button, ViewBall, ViewOrbit, ViewZoom, ViewPan };
 
 	gizmo::Camera gizmoCamera() const;
 	/// The selected track, if it has a transform.
@@ -83,6 +91,12 @@ private:
 	/// Mode buttons in the overlay: Move, Rotate, Scale, World/Local, Snap.
 	std::vector<Box> buttonBoxes() const;
 	void pressButton(int i);
+	gizmo::OrbitAngles orbitAngles() const { return { camera.yaw, camera.pitch }; }
+	void turnTo(gizmo::OrbitAngles a);
+	/// The zoom (0) and pan (1) buttons under the view gizmo, as circles.
+	glm::vec2 viewButton(int i) const;
+	int pickViewButton(glm::vec2 mouse) const;
+	void drawViewGizmo(Painter& p);
 
 	double m_now = 0.0;
 	int m_dragButton = -1;
@@ -92,6 +106,10 @@ private:
 	ShapeHandle m_shape;		///< being dragged
 	float m_shapeGrab = 0.f;	///< line parameter grabbed
 	Box m_buttonRow;			///< laid out by draw()
+	glm::vec2 m_viewCenter{ -1e6f };	///< laid out by draw()
+	gizmo::ViewTween m_tween;
+	gizmo::ViewAxis m_pressAxis = gizmo::ViewAxis::None;
+	glm::vec2 m_pressPos{ 0.f };
 };
 
 } // namespace fx
