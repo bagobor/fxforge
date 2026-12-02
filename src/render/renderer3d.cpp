@@ -11,6 +11,8 @@
 #include "mesh_frag.h"
 #include "mesh_vert.h"
 #include "particle_frag.h"
+#include "particle_mesh_frag.h"
+#include "particle_mesh_vert.h"
 #include "particle_vert.h"
 
 namespace fx {
@@ -29,16 +31,29 @@ struct MeshPush {
 	glm::ivec4 info;
 };
 
+// PARTICLE_BATCH in common.glsl. 128 bytes: the push constant space every
+// Vulkan device has.
 struct ParticlePush {
 	glm::vec4 tint;
-	glm::vec4 params;
+	glm::vec4 params;	// x: stretch, y: blend mode, z: orientation, w: shading
+	glm::vec4 up;		// xyz: the emitter's up axis, w: emissive
+	glm::vec4 atlas;	// x, y: tiles, z: erosion edge width
+	glm::vec4 base;		// mesh particles: material base colour
+	glm::vec4 node[3];	// mesh particles: rows of the node's matrix
 };
+static_assert(sizeof(ParticlePush) == 128, "particle push constants must fit the guaranteed 128 bytes");
 
 struct ParticleInstance {
 	glm::vec4 posSize;
 	glm::vec4 color;
-	glm::vec4 velRot;
+	glm::vec4 velRot;	// sprites: velocity and rotation in degrees; mesh particles: a quaternion
+	glm::vec4 extra;	// x: atlas tile, y: erosion, z: a random number per particle
 };
+
+bool writesDepth(BlendMode blend)
+{
+	return blend == BlendMode::Cutout;
+}
 
 constexpr uint32_t kMaxTextureSets = 512;
 
@@ -187,7 +202,7 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	cb.colorBlendOp = cb.alphaBlendOp = VK_BLEND_OP_ADD;
 	cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
 	cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-	if (blend >= 0) {
+	if (blend >= 0 && BlendMode(blend) != BlendMode::Cutout) {
 		cb.blendEnable = VK_TRUE;
 		switch (BlendMode(blend)) {
 		case BlendMode::Alpha:
@@ -209,6 +224,19 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 			cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
 			cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
 			break;
+		case BlendMode::Screen:
+			// the shaders output colour times alpha
+			cb.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+			cb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+			break;
+		case BlendMode::Subtract:
+			cb.colorBlendOp = VK_BLEND_OP_REVERSE_SUBTRACT;
+			cb.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+			cb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+			cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+			cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+			break;
+		case BlendMode::Cutout: break;
 		}
 	}
 	VkPipelineColorBlendStateCreateInfo cbs{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
@@ -263,6 +291,8 @@ bool Renderer3D::createPipelines(std::string& error)
 	VkShaderModule meshFS = vk::createShader(m_dev.device, mesh_frag_spv, sizeof(mesh_frag_spv));
 	VkShaderModule partVS = vk::createShader(m_dev.device, particle_vert_spv, sizeof(particle_vert_spv));
 	VkShaderModule partFS = vk::createShader(m_dev.device, particle_frag_spv, sizeof(particle_frag_spv));
+	VkShaderModule partMeshVS = vk::createShader(m_dev.device, particle_mesh_vert_spv, sizeof(particle_mesh_vert_spv));
+	VkShaderModule partMeshFS = vk::createShader(m_dev.device, particle_mesh_frag_spv, sizeof(particle_mesh_frag_spv));
 
 	// lines
 	{
@@ -294,32 +324,60 @@ bool Renderer3D::createPipelines(std::string& error)
 		in.vertexAttributeDescriptionCount = 5;
 		in.pVertexAttributeDescriptions = a;
 		m_meshOpaque = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, -1, true);
-		for (int i = 0; i < 4; ++i)
-			m_meshPipe[i] = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i, false);
+		for (int i = 0; i < kBlendModeCount; ++i)
+			m_meshPipe[i] = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
+				writesDepth(BlendMode(i)));
 	}
 	// particles
 	{
 		VkVertexInputBindingDescription b{ 0, sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE };
-		VkVertexInputAttributeDescription a[3] = {
+		VkVertexInputAttributeDescription a[4] = {
 			{ 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, posSize) },
 			{ 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, color) },
 			{ 2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, velRot) },
+			{ 3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, extra) },
 		};
 		VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
 		in.vertexBindingDescriptionCount = 1;
 		in.pVertexBindingDescriptions = &b;
-		in.vertexAttributeDescriptionCount = 3;
+		in.vertexAttributeDescriptionCount = 4;
 		in.pVertexAttributeDescriptions = a;
-		for (int i = 0; i < 4; ++i)
-			m_particlePipe[i] = makePipeline(partVS, partFS, m_particleLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i, false);
+		for (int i = 0; i < kBlendModeCount; ++i)
+			m_particlePipe[i] = makePipeline(partVS, partFS, m_particleLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
+				writesDepth(BlendMode(i)));
+	}
+	// mesh particles: a model's vertices, with the particles as instances
+	{
+		VkVertexInputBindingDescription b[2] = {
+			{ 0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
+			{ 1, sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
+		};
+		VkVertexInputAttributeDescription a[7] = {
+			{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, pos) },
+			{ 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, normal) },
+			{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ModelVertex, uv) },
+			{ 3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, posSize) },
+			{ 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, color) },
+			{ 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, velRot) },
+			{ 6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, extra) },
+		};
+		VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+		in.vertexBindingDescriptionCount = 2;
+		in.pVertexBindingDescriptions = b;
+		in.vertexAttributeDescriptionCount = 7;
+		in.pVertexAttributeDescriptions = a;
+		// Solid models hide each other by depth; the see-through modes only test it.
+		for (int i = 0; i < kBlendModeCount; ++i)
+			m_particleMeshPipe[i] = makePipeline(partMeshVS, partMeshFS, m_particleLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
+				writesDepth(BlendMode(i)) || BlendMode(i) == BlendMode::Alpha);
 	}
 
-	for (VkShaderModule m : { lineVS, lineFS, meshVS, meshFS, partVS, partFS })
+	for (VkShaderModule m : { lineVS, lineFS, meshVS, meshFS, partVS, partFS, partMeshVS, partMeshFS })
 		vkDestroyShaderModule(m_dev.device, m, nullptr);
 
 	bool ok = m_linePipe && m_meshOpaque;
-	for (int i = 0; i < 4; ++i)
-		ok = ok && m_meshPipe[i] && m_particlePipe[i];
+	for (int i = 0; i < kBlendModeCount; ++i)
+		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
 	if (!ok)
 		error = "pipeline creation failed";
 	return ok;
@@ -399,6 +457,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 	FrameData& f = m_frames[m_frame];
 	m_meshCmds.clear();
 	m_particleCmds.clear();
+	m_particleParts.clear();
 	m_drawCalls = 0;
 
 	// Files changed on disk: drop what was uploaded from them.
@@ -478,7 +537,8 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 				c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
 				c.jointCount = c.jointOffset >= 0 ? nd.jointCount : 0;
 				c.blend = md.blend;
-				c.opaque = md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend);
+				c.opaque = md.blend == BlendMode::Cutout
+					|| (md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend));
 				c.texture = m_white->set;
 				if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(g->images.size()) && g->images[mat->baseColorImage])
 					c.texture = g->images[mat->baseColorImage]->set;
@@ -504,6 +564,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 	ParticleInstance* inst = static_cast<ParticleInstance*>(f.instances.mapped);
 	std::vector<uint32_t> order;
 	std::vector<float> depth;
+	std::vector<glm::mat4> globals;
 	uint32_t written = 0;
 	for (const ParticleBatch& b : list.batches) {
 		if (b.count == 0 || b.first + b.count > list.particles.size())
@@ -520,11 +581,48 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 		pc.texture = particleTexture(b.texture, assets)->set;
 		pc.blend = b.blend;
 		pc.tint = b.tint;
-		pc.stretch = b.stretch;
+		pc.params = glm::vec4(b.stretch, float(int(b.blend)), float(int(b.orient)), float(int(b.shading)));
+		pc.up = glm::vec4(b.up, b.emissive);
+		pc.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
 		pc.first = written;
+		pc.partFirst = uint32_t(m_particleParts.size());
+		if (b.mesh && (pc.model = model(b.mesh)) != nullptr && pc.model->vertices) {
+			const Model& m = *b.mesh;
+			m.globals(m.restPose(), globals);
+			for (size_t n = 0; n < m.nodes.size(); ++n) {
+				const ModelNode& node = m.nodes[n];
+				if (node.mesh < 0 || size_t(node.mesh) >= m.meshes.size())
+					continue;
+				// rows, so three vec4 carry it; skinned meshes are drawn as modelled
+				const glm::mat4 rows = glm::transpose(node.skin >= 0 ? glm::mat4(1.f) : globals[n]);
+				for (const ModelPrimitive& p : m.meshes[size_t(node.mesh)].primitives) {
+					const ModelMaterial* mat = p.material >= 0 && p.material < int(m.materials.size()) ? &m.materials[p.material] : nullptr;
+					ParticlePart part{};
+					part.prim = &p;
+					part.base = mat ? mat->baseColor : glm::vec4(1.f);
+					part.node[0] = rows[0];
+					part.node[1] = rows[1];
+					part.node[2] = rows[2];
+					part.texture = m_white->set;
+					if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(pc.model->images.size())
+						&& pc.model->images[mat->baseColorImage])
+						part.texture = pc.model->images[mat->baseColorImage]->set;
+					m_particleParts.push_back(part);
+				}
+			}
+		} else {
+			pc.model = nullptr;
+		}
+		pc.partCount = uint32_t(m_particleParts.size()) - pc.partFirst;
 		for (uint32_t i : order) {
 			const ParticleVisual& v = list.particles[i];
-			inst[written++] = { glm::vec4(v.pos, v.size), v.color, glm::vec4(v.vel, v.rotation) };
+			glm::vec4 turn(v.vel, v.rotation);
+			if (pc.model) {
+				const glm::quat q = meshParticleRotation(b.orient, v.vel, v.rotation, v.id, b.up);
+				turn = glm::vec4(q.x, q.y, q.z, q.w);
+			}
+			inst[written++] = { glm::vec4(v.pos, v.size), v.color, turn,
+				glm::vec4(v.frame, v.erosion, particleRandom(v.id), 0.f) };
 		}
 		pc.count = written - pc.first;
 		m_particleCmds.push_back(pc);
@@ -592,7 +690,7 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
 	for (const MeshCmd& c : m_meshCmds) {
-		VkPipeline p = c.opaque ? m_meshOpaque : m_meshPipe[int(c.blend)];
+		VkPipeline p = c.opaque && c.blend != BlendMode::Cutout ? m_meshOpaque : m_meshPipe[int(c.blend)];
 		if (p != bound) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 0, 1, &f.set, 0, nullptr);
@@ -612,21 +710,50 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	}
 
 	bound = VK_NULL_HANDLE;
+	boundModel = nullptr;
+	const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	for (const ParticleCmd& c : m_particleCmds) {
-		if (!c.count)
+		if (!c.count || (c.model && !c.partCount))
 			continue;
-		VkPipeline p = m_particlePipe[int(c.blend)];
+		VkPipeline p = c.model ? m_particleMeshPipe[int(c.blend)] : m_particlePipe[int(c.blend)];
 		if (p != bound) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 0, 1, &f.set, 0, nullptr);
-			vkCmdBindVertexBuffers(cmd, 0, 1, &f.instances.buffer, &zero);
+			if (c.model)
+				vkCmdBindVertexBuffers(cmd, 1, 1, &f.instances.buffer, &zero);
+			else
+				vkCmdBindVertexBuffers(cmd, 0, 1, &f.instances.buffer, &zero);
 			bound = p;
+			boundModel = nullptr;
 		}
-		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 1, 1, &c.texture, 0, nullptr);
-		ParticlePush push{ c.tint, glm::vec4(c.stretch, float(int(c.blend)), 0.f, 0.f) };
-		vkCmdPushConstants(cmd, m_particleLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-		vkCmdDraw(cmd, 6, c.count, 0, c.first);
-		++m_drawCalls;
+		ParticlePush push{};
+		push.tint = c.tint;
+		push.params = c.params;
+		push.up = c.up;
+		push.atlas = c.atlas;
+		if (!c.model) {
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 1, 1, &c.texture, 0, nullptr);
+			vkCmdPushConstants(cmd, m_particleLayout, stages, 0, sizeof(push), &push);
+			vkCmdDraw(cmd, 6, c.count, 0, c.first);
+			++m_drawCalls;
+			continue;
+		}
+		if (c.model != boundModel) {
+			vkCmdBindVertexBuffers(cmd, 0, 1, &c.model->vertices.buffer, &zero);
+			vkCmdBindIndexBuffer(cmd, c.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+			boundModel = c.model;
+		}
+		for (uint32_t i = 0; i < c.partCount; ++i) {
+			const ParticlePart& part = m_particleParts[c.partFirst + i];
+			push.base = part.base;
+			push.node[0] = part.node[0];
+			push.node[1] = part.node[1];
+			push.node[2] = part.node[2];
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 1, 1, &part.texture, 0, nullptr);
+			vkCmdPushConstants(cmd, m_particleLayout, stages, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cmd, part.prim->indexCount, c.count, part.prim->firstIndex, part.prim->vertexOffset, c.first);
+			++m_drawCalls;
+		}
 	}
 }
 
@@ -656,10 +783,9 @@ void Renderer3D::shutdown()
 	}
 	for (VkPipeline p : { m_linePipe, m_meshOpaque })
 		if (p) vkDestroyPipeline(m_dev.device, p, nullptr);
-	for (int i = 0; i < 4; ++i) {
-		if (m_meshPipe[i]) vkDestroyPipeline(m_dev.device, m_meshPipe[i], nullptr);
-		if (m_particlePipe[i]) vkDestroyPipeline(m_dev.device, m_particlePipe[i], nullptr);
-	}
+	for (int i = 0; i < kBlendModeCount; ++i)
+		for (VkPipeline p : { m_meshPipe[i], m_particlePipe[i], m_particleMeshPipe[i] })
+			if (p) vkDestroyPipeline(m_dev.device, p, nullptr);
 	for (VkPipelineLayout l : { m_lineLayout, m_meshLayout, m_particleLayout })
 		if (l) vkDestroyPipelineLayout(m_dev.device, l, nullptr);
 	if (m_sampler) vkDestroySampler(m_dev.device, m_sampler, nullptr);

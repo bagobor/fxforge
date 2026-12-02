@@ -11,8 +11,9 @@ namespace fx {
 
 namespace {
 	const char kMagic[4] = { 'F', 'X', 'B', 'K' };
-	const uint32_t kVersion = 1;
+	const uint32_t kVersion = 2;	// 2 added the atlas frame and the erosion
 
+	// Version 1 records end after `rotation`.
 	struct Record {
 		uint32_t id;
 		float pos[3];
@@ -20,24 +21,35 @@ namespace {
 		float color[4];
 		float vel[3];
 		float rotation;
+		float frame;
+		float erosion;
 	};
-	static_assert(sizeof(Record) == 4 * 13, "packed record");
+	static_assert(sizeof(Record) == 4 * 15, "packed record");
+	const size_t kRecordSizeV1 = 4 * 13;
 
 	bool sortById(const ParticleVisual& a, const ParticleVisual& b) { return a.id < b.id; }
 }
 
-BakeCache BakeCache::bake(const EmitterParams& emitter, const TransformCurves& transform, float duration, float fps)
+BakeCache BakeCache::bake(const EmitterParams& emitter, const TransformCurves& transform, float duration, float fps,
+	const Environment& environment, std::shared_ptr<const EmitSurface> surface)
 {
 	BakeCache cache;
 	cache.m_fps = std::max(1.f, fps);
 	const int frames = std::max(1, int(std::ceil(duration * cache.m_fps - 1e-4f))) + 1;
 	ParticleSystem sim;
 	sim.reset(emitter.seed);
+	sim.setEmitSurface(std::move(surface));
 	auto xform = [&](float t) { return transform.eval(t); };
+	SimEnvironment env;
+	auto envAt = [&](float t) -> const SimEnvironment* {
+		if (!environment) return nullptr;
+		environment(t, env);
+		return &env;
+	};
 	cache.m_frames.resize(size_t(frames));
 	for (int i = 0; i < frames; ++i) {
 		const float t = float(i) / cache.m_fps;
-		sim.simulateTo(emitter, t, xform);
+		sim.simulateTo(emitter, t, xform, envAt);
 		auto& out = cache.m_frames[size_t(i)];
 		sim.visuals(emitter, transform.eval(t), out);
 		std::sort(out.begin(), out.end(), sortById);
@@ -88,6 +100,8 @@ void BakeCache::sample(float t, bool loop, std::vector<ParticleVisual>& out) con
 			v.color = glm::mix(a[i].color, b[j].color, s);
 			v.vel = glm::mix(a[i].vel, b[j].vel, s);
 			v.rotation = glm::mix(a[i].rotation, b[j].rotation, s);
+			v.frame = a[i].frame;	// a tile, not a quantity: no blending
+			v.erosion = glm::mix(a[i].erosion, b[j].erosion, s);
 			out.push_back(v);
 			++i;
 			++j;
@@ -121,6 +135,8 @@ bool BakeCache::save(const std::string& path, std::string& error) const
 			std::memcpy(r.color, &v.color, sizeof r.color);
 			std::memcpy(r.vel, &v.vel, sizeof r.vel);
 			r.rotation = v.rotation;
+			r.frame = v.frame;
+			r.erosion = v.erosion;
 		}
 		ok = std::fwrite(&n, 4, 1, fp) == 1 && (n == 0 || std::fwrite(records.data(), sizeof(Record), n, fp) == n);
 	}
@@ -140,22 +156,24 @@ bool BakeCache::load(const std::string& path, std::string& error)
 	uint32_t version = 0, frames = 0;
 	float fps = 0.f;
 	bool ok = std::fread(magic, 4, 1, fp) == 1 && std::memcmp(magic, kMagic, 4) == 0
-		&& std::fread(&version, 4, 1, fp) == 1 && version == kVersion
+		&& std::fread(&version, 4, 1, fp) == 1 && version >= 1 && version <= kVersion
 		&& std::fread(&fps, 4, 1, fp) == 1 && fps > 0.f
 		&& std::fread(&frames, 4, 1, fp) == 1 && frames < 1000000;
 	std::vector<std::vector<ParticleVisual>> data;
 	if (ok) data.resize(frames);
-	std::vector<Record> records;
+	const size_t recordSize = version == 1 ? kRecordSizeV1 : sizeof(Record);
+	std::vector<uint8_t> bytes;
 	for (uint32_t i = 0; ok && i < frames; ++i) {
 		uint32_t n = 0;
 		ok = std::fread(&n, 4, 1, fp) == 1 && n < 10000000;
 		if (!ok) break;
-		records.resize(n);
-		ok = n == 0 || std::fread(records.data(), sizeof(Record), n, fp) == n;
+		bytes.resize(size_t(n) * recordSize);
+		ok = n == 0 || std::fread(bytes.data(), recordSize, n, fp) == n;
 		auto& out = data[i];
 		out.resize(n);
 		for (uint32_t k = 0; ok && k < n; ++k) {
-			const Record& r = records[k];
+			Record r{};
+			std::memcpy(&r, bytes.data() + size_t(k) * recordSize, recordSize);
 			ParticleVisual& v = out[k];
 			v.id = r.id;
 			std::memcpy(&v.pos, r.pos, sizeof r.pos);
@@ -163,6 +181,8 @@ bool BakeCache::load(const std::string& path, std::string& error)
 			std::memcpy(&v.color, r.color, sizeof r.color);
 			std::memcpy(&v.vel, r.vel, sizeof r.vel);
 			v.rotation = r.rotation;
+			v.frame = r.frame;
+			v.erosion = r.erosion;
 		}
 	}
 	std::fclose(fp);

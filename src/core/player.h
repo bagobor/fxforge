@@ -35,12 +35,20 @@ struct MeshDraw {
 	bool unlit = false;
 };
 
+/// The particles of one track, with everything a renderer needs to draw them.
 struct ParticleBatch {
 	uint32_t trackId = 0;
 	std::string texture;
-	float stretch = 0.f;
+	std::shared_ptr<const Model> mesh;	///< drawn per particle; null = sprites
 	BlendMode blend = BlendMode::Additive;
 	glm::vec4 tint{ 1.f };	///< alpha includes the track envelope
+	ParticleOrient orient = ParticleOrient::Camera;
+	float stretch = 0.f;
+	glm::vec3 up{ 0.f, 1.f, 0.f };	///< the emitter's +Y, for horizontal and vertical particles
+	ParticleShading shading = ParticleShading::Unlit;
+	float emissive = 0.f;
+	int tilesX = 1, tilesY = 1;
+	float softEdge = 0.1f;
 	size_t first = 0, count = 0;	///< into RenderList::particles
 };
 
@@ -103,6 +111,8 @@ public:
 private:
 	struct TrackState;
 	TrackState& state(const Track& t);
+	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
+		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
 	void fireEvents(float from, float to);
 	void updateSounds();
 	void stopSounds();
@@ -116,12 +126,17 @@ private:
 	size_t m_particleCount = 0;
 	std::map<uint32_t, std::unique_ptr<TrackState>> m_states;
 	std::map<uint32_t, std::string> m_problems;
+	std::vector<Track> m_affectors;	///< the force and collider tracks the simulations ran with
+	SimEnvironment m_env;
 };
 
 /// Bakes a particle track (or re-bakes a baked one from its source) into
 /// `cachePath`, and turns the track into a baked track that plays it.
 /// `cacheName` is what the track stores (usually relative to the effect).
-bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error);
+/// With `effect`, its force and collider tracks shape the bake as they do the
+/// live simulation; `assets` finds the model of a mesh-shaped emitter.
+bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error,
+	const Effect* effect = nullptr, AssetCache* assets = nullptr);
 
 /// Turns a baked track back into a dynamic one from its source emitter.
 bool unbakeTrack(Track& track);

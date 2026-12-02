@@ -40,7 +40,7 @@ namespace {
 
 const std::vector<std::string>& builtinParticleTextureNames()
 {
-	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star" };
+	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs" };
 	return names;
 }
 
@@ -50,8 +50,40 @@ bool isBuiltinParticleTexture(const std::string& name)
 	return std::find(n.begin(), n.end(), name) != n.end();
 }
 
+namespace {
+	// A 4x4 atlas: one puff of smoke that swells, thins and breaks up from
+	// the first tile to the last.
+	ModelImage puffAtlas()
+	{
+		const int tiles = 4, size = kTex * tiles;
+		ModelImage img;
+		img.width = img.height = size;
+		img.rgba.assign(size_t(size * size * 4), 255);
+		for (int y = 0; y < size; ++y) {
+			for (int x = 0; x < size; ++x) {
+				const int tile = (y / kTex) * tiles + x / kTex;
+				const float k = float(tile) / float(tiles * tiles - 1);
+				const float u = (float(x % kTex) + 0.5f) / kTex * 2.f - 1.f;
+				const float v = (float(y % kTex) + 0.5f) / kTex * 2.f - 1.f;
+				const float r = std::sqrt(u * u + v * v);
+				// the noise drifts up and loosens as the puff ages
+				float n = 0.f, amp = 0.5f, f = 2.5f;
+				for (int o = 0; o < 4; ++o, amp *= 0.5f, f *= 2.f)
+					n += amp * valueNoise(u * f + 11.f, v * f + 5.f + k * 1.5f);
+				const float reach = 0.45f + 0.5f * k;
+				float a = (1.f - smoothstep(reach * 0.35f, reach, r)) * (0.5f + 0.9f * n);
+				a *= smoothstep(k * 0.75f - 0.15f, k * 0.75f + 0.2f, n * 1.6f);	// holes open up
+				a *= 1.f - smoothstep(0.92f, 1.f, r);
+				img.rgba[size_t(y * size + x) * 4 + 3] = uint8_t(std::clamp(a, 0.f, 1.f) * 255.f + 0.5f);
+			}
+		}
+		return img;
+	}
+}
+
 ModelImage builtinParticleTexture(const std::string& name)
 {
+	if (name == "puffs") return puffAtlas();
 	ModelImage img;
 	img.width = img.height = kTex;
 	img.rgba.assign(size_t(kTex * kTex * 4), 255);
@@ -70,6 +102,10 @@ ModelImage builtinParticleTexture(const std::string& name)
 				a = (1.f - smoothstep(0.35f, 1.f, r)) * (0.45f + 0.75f * n);
 			} else if (name == "ring") {
 				a = std::exp(-std::pow((r - 0.7f) / 0.1f, 2.f)) * (1.f - smoothstep(0.95f, 1.f, r));
+			} else if (name == "shard") {
+				// a hard-edged splinter, for cutout and lit sprites
+				const float d = std::abs(u) * 2.6f + std::abs(v + 0.25f * u) * 1.1f;
+				a = 1.f - smoothstep(0.92f, 1.f, d);
 			} else if (name == "star") {
 				const float ang = std::atan2(v, u);
 				const float arms = std::pow(std::abs(std::cos(ang * 2.f)), 12.f);
@@ -148,6 +184,48 @@ std::shared_ptr<const Model> AssetCache::model(const std::string& name, std::str
 	return get(m_models, name, error, [](const std::string& path, Model& m, std::string& err) { return m.load(path, err); });
 }
 
+std::shared_ptr<const EmitSurface> buildEmitSurface(const Model& model)
+{
+	auto surface = std::make_shared<EmitSurface>();
+	std::vector<glm::mat4> globals;
+	model.globals(model.restPose(), globals);
+	for (size_t n = 0; n < model.nodes.size(); ++n) {
+		const ModelNode& node = model.nodes[n];
+		if (node.mesh < 0 || size_t(node.mesh) >= model.meshes.size()) continue;
+		const glm::mat4 m = node.skin >= 0 ? glm::mat4(1.f) : globals[n];
+		for (const ModelPrimitive& prim : model.meshes[size_t(node.mesh)].primitives) {
+			for (uint32_t i = 0; i + 2 < prim.indexCount; i += 3) {
+				glm::vec3 corner[3];
+				bool ok = true;
+				for (uint32_t k = 0; k < 3 && ok; ++k) {
+					const size_t index = size_t(prim.firstIndex) + i + k;
+					ok = index < model.indices.size();
+					if (!ok) break;
+					const int64_t vertex = int64_t(prim.vertexOffset) + int64_t(model.indices[index]);
+					ok = vertex >= 0 && size_t(vertex) < model.vertices.size();
+					if (ok) corner[k] = glm::vec3(m * glm::vec4(model.vertices[size_t(vertex)].pos, 1.f));
+				}
+				if (ok) surface->add(corner[0], corner[1], corner[2]);
+			}
+		}
+	}
+	surface->finish();
+	return surface;
+}
+
+std::shared_ptr<const EmitSurface> AssetCache::emitSurface(const std::string& name, std::string* error)
+{
+	const auto m = model(name, error);
+	if (!m) return nullptr;
+	auto& surface = m_surfaces[m.get()];
+	if (!surface) surface = buildEmitSurface(*m);
+	if (surface->empty()) {
+		if (error) *error = "no triangles in " + name;
+		return nullptr;
+	}
+	return surface;
+}
+
 std::shared_ptr<const BakeCache> AssetCache::bake(const std::string& name, std::string* error)
 {
 	return get(m_bakes, name, error, [](const std::string& path, BakeCache& b, std::string& err) { return b.load(path, err); });
@@ -180,6 +258,7 @@ std::shared_ptr<const ModelImage> AssetCache::texture(const std::string& name, s
 void AssetCache::invalidate(const std::string& name)
 {
 	const std::string path = resolve(name);
+	if (auto it = m_models.find(path); it != m_models.end()) m_surfaces.erase(it->second.get());
 	m_models.erase(path);
 	m_bakes.erase(path);
 	m_textures.erase(path);
@@ -189,6 +268,7 @@ void AssetCache::invalidate(const std::string& name)
 
 void AssetCache::clear()
 {
+	m_surfaces.clear();
 	m_models.clear();
 	m_bakes.clear();
 	m_textures.clear();

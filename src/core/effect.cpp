@@ -4,32 +4,45 @@
 #include <glm/gtx/euler_angles.hpp>
 
 #include <algorithm>
+#include <iterator>
 
 namespace fx {
 
 namespace {
-	template <class E, size_t N>
-	bool parseEnum(const std::string& s, E& out, const char* const (&names)[N])
+	template <class E>
+	bool parseEnum(const std::string& s, E& out)
 	{
-		for (size_t i = 0; i < N; ++i)
-			if (s == names[i]) { out = E(i); return true; }
+		size_t i = 0;
+		for (const char* name : EnumNames<E>::names) {
+			if (s == name) { out = E(i); return true; }
+			++i;
+		}
 		return false;
 	}
 
-	const char* const kBlendNames[] = { "alpha", "additive", "premultiplied", "multiply" };
-	const char* const kTrackNames[] = { "particles", "baked", "mesh", "sound", "events" };
-	const char* const kShapeNames[] = { "point", "sphere", "cone", "box", "ring" };
-	const char* const kInterpNames[] = { "step", "linear", "smooth" };
+	template <class E>
+	const char* enumName(E v)
+	{
+		const size_t i = size_t(v);
+		return i < std::size(EnumNames<E>::names) ? EnumNames<E>::names[i] : "";
+	}
 }
 
-const char* toString(BlendMode m) { return kBlendNames[size_t(m)]; }
-const char* toString(TrackType t) { return kTrackNames[size_t(t)]; }
-const char* toString(EmitterShape s) { return kShapeNames[size_t(s)]; }
-const char* toString(Interp i) { return kInterpNames[size_t(i)]; }
-bool parse(const std::string& s, BlendMode& out) { return parseEnum(s, out, kBlendNames); }
-bool parse(const std::string& s, TrackType& out) { return parseEnum(s, out, kTrackNames); }
-bool parse(const std::string& s, EmitterShape& out) { return parseEnum(s, out, kShapeNames); }
-bool parse(const std::string& s, Interp& out) { return parseEnum(s, out, kInterpNames); }
+#define FX_ENUM_IO(E) \
+	const char* toString(E v) { return enumName(v); } \
+	bool parse(const std::string& s, E& out) { return parseEnum(s, out); }
+FX_ENUM_IO(BlendMode)
+FX_ENUM_IO(TrackType)
+FX_ENUM_IO(EmitterShape)
+FX_ENUM_IO(EmitDirection)
+FX_ENUM_IO(ParticleOrient)
+FX_ENUM_IO(ParticleShading)
+FX_ENUM_IO(FlipbookMode)
+FX_ENUM_IO(ForceKind)
+FX_ENUM_IO(ForceFalloff)
+FX_ENUM_IO(ColliderShape)
+FX_ENUM_IO(Interp)
+#undef FX_ENUM_IO
 
 glm::mat4 TransformCurves::eval(float t) const
 {
@@ -92,6 +105,8 @@ TrackData defaultTrackData(TrackType type)
 		d.events.push_back({ 0.f, "start", "" });
 		return d;
 	}
+	case TrackType::Force: return ForceTrackData{};
+	case TrackType::Collider: return ColliderTrackData{};
 	}
 	return ParticleTrackData{};
 }

@@ -6,44 +6,79 @@
 layout(location = 0) in vec4 inPosSize;		// xyz, size
 layout(location = 1) in vec4 inColor;
 layout(location = 2) in vec4 inVelRot;		// velocity, rotation in degrees
+layout(location = 3) in vec4 inExtra;		// x: atlas tile, y: erosion, z: a random number
 
-layout(push_constant) uniform Batch {
-	vec4 tint;
-	vec4 params;	// x: stretch, y: blend mode
-} pc;
+PARTICLE_BATCH;
 
-layout(location = 0) out vec2 vUV;
+layout(location = 0) out vec2 vUV;			// within the tile, v down
 layout(location = 1) out vec4 vColor;
+layout(location = 2) out vec4 vTile;		// xy: the tile's corner, zw: its size, in texture space
+layout(location = 3) out float vErosion;
+layout(location = 4) out vec3 vRight;		// the quad's axes and where it is, for lit sprites
+layout(location = 5) out vec3 vUp;
+layout(location = 6) out vec3 vWorld;
+
+vec2 turned(vec2 c, float degrees)
+{
+	float a = radians(degrees);
+	float s = sin(a), co = cos(a);
+	return vec2(c.x * co - c.y * s, c.x * s + c.y * co);
+}
 
 void main()
 {
 	// two triangles from the vertex index
 	const vec2 corners[6] = vec2[](vec2(-1, -1), vec2(1, -1), vec2(1, 1), vec2(-1, -1), vec2(1, 1), vec2(-1, 1));
 	vec2 c = corners[gl_VertexIndex];
-	vUV = c * 0.5 + 0.5;
+	vUV = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);	// the texture's top is the quad's up
 	vColor = inColor * pc.tint;
+	vErosion = inExtra.y;
+	vec2 tiles = max(pc.atlas.xy, vec2(1.0));
+	float tile = floor(inExtra.x + 0.5);
+	vTile = vec4(vec2(mod(tile, tiles.x), floor(tile / tiles.x)) / tiles, 1.0 / tiles);
 
 	vec3 pos = inPosSize.xyz;
 	float size = inPosSize.w * 0.5;
-	vec3 right = cam.camRight.xyz;
-	vec3 up = cam.camUp.xyz;
 	vec3 vel = inVelRot.xyz;
-	float stretch = pc.params.x;
-
+	int orient = int(pc.params.z + 0.5);
 	vec3 viewDir = normalize(pos - cam.camPos.xyz);
-	vec3 along = vel - dot(vel, viewDir) * viewDir;
-	float speed = length(along);
-	if (stretch > 0.0 && speed > 1e-4) {
+
+	// The quad's two axes, with their lengths.
+	vec3 right = cam.camRight.xyz * size;
+	vec3 up = cam.camUp.xyz * size;
+	vec2 r = c;
+	if (orient == ORIENT_VELOCITY) {
 		// the quad's long side follows the motion on screen
-		vec3 axis = along / speed;
-		vec3 side = normalize(cross(axis, viewDir));
-		float len = size * (1.0 + stretch * length(vel));
-		pos += side * c.x * size + axis * c.y * len;
+		vec3 along = vel - dot(vel, viewDir) * viewDir;
+		float speed = length(along);
+		if (speed > 1e-4) {
+			vec3 axis = along / speed;
+			right = normalize(cross(axis, viewDir)) * size;
+			up = axis * size * (1.0 + pc.params.x * length(vel));
+		} else {
+			r = turned(c, inVelRot.w);
+		}
+	} else if (orient == ORIENT_HORIZONTAL) {
+		// flat on the emitter's ground plane
+		vec3 n = pc.up.xyz;
+		vec3 ref = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+		vec3 side = normalize(cross(ref, n));
+		right = side * size;
+		up = cross(n, side) * size;
+		r = turned(c, inVelRot.w);
+	} else if (orient == ORIENT_VERTICAL) {
+		// upright, turning about the up axis to face the camera
+		vec3 axis = pc.up.xyz;
+		vec3 side = cross(axis, viewDir);
+		float len = length(side);
+		right = (len > 1e-4 ? side / len : cam.camRight.xyz) * size;
+		up = axis * size;
 	} else {
-		float a = radians(inVelRot.w);
-		float s = sin(a), co = cos(a);
-		vec2 r = vec2(c.x * co - c.y * s, c.x * s + c.y * co);
-		pos += (right * r.x + up * r.y) * size;
+		r = turned(c, inVelRot.w);
 	}
+	pos += right * r.x + up * r.y;
+	vRight = right;
+	vUp = up;
+	vWorld = pos;
 	gl_Position = cam.viewProj * vec4(pos, 1.0);
 }

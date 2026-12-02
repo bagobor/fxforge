@@ -8,10 +8,10 @@ library the editor uses.
 ## Goals
 
 - Tracks of several kinds on one timeline: dynamic particles, prebaked particles, glTF meshes with
-  their animations, sounds and events.
+  their animations, sounds, events, and the forces and colliders that act on particles.
 - Blending at every level: per-track opacity (weight curve plus fade in / fade out), render blend
-  modes (alpha, additive, premultiplied, multiply) and, on mesh tracks, blending between two
-  animation clips over time.
+  modes (alpha, additive, premultiplied, multiply, screen, subtract, cutout) and, on mesh tracks,
+  blending between two animation clips over time.
 - Events keyed on the timeline that the runtime reports to the game (and the editor logs).
 - Deterministic playback: the same effect at the same time gives the same frame, so scrubbing,
   baking and screenshots are repeatable.
@@ -34,13 +34,14 @@ Effect { name, duration, loop, tracks[] }
 Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
          weight: Curve<float>, tint: Curve<vec4>, blend: BlendMode,
          transform: { position, rotation (Euler degrees), scale : Curve<vec3> },
-         data: variant<Particles, BakedParticles, Mesh, Sound, Events> }
+         data: variant<Particles, BakedParticles, Mesh, Sound, Events, Force, Collider> }
 ```
 
 Every curve is a list of keys (time, value, interpolation: step / linear / smooth). A curve with no
-keys returns its constant value. Track curves (weight, tint, transform, rate, volume, clip blend)
-run on the track's local time, `effectTime - start`. Over-life curves of particles (size, colour)
-run on normalised age 0..1.
+keys returns its constant value. Track curves (weight, tint, transform, volume, clip blend, force
+strength, and an emitter's rate, shape sizes, lifetime, speed, gravity, drag and turbulence) run on
+the track's local time, `effectTime - start`. Over-life curves of particles (size, colour, speed,
+spin, erosion) run on normalised age 0..1.
 
 A track is active while `start <= t < end`. Its *envelope* is
 `weight(local) * fadeIn ramp * fadeOut ramp`, and scales the alpha of what it draws and the volume
@@ -48,14 +49,22 @@ of what it plays. When any track is soloed, only soloed tracks play.
 
 ### Track kinds
 
-- **Particles** — a CPU emitter: rate (with a rate curve), one optional burst, a shape (point,
-  sphere, cone, box, ring), lifetime / speed / spin ranges, gravity, drag, turbulence, size and
-  colour over life, velocity stretch, world or local space, a texture and a random seed. The
-  simulation steps at a fixed 1/60 s, so a given time always gives the same particles.
+- **Particles** — a CPU emitter. The simulation steps at a fixed 1/60 s, so a given time always
+  gives the same particles.
+  - Emission: a rate and a rate scale (curves), and a burst that can repeat at an interval.
+  - Shape: point, sphere, hemisphere, cone, box, ring, torus, line or the surface of a model
+    (`EmitSurface`: its triangles, picked in proportion to their area). Radius, cone angle, arc
+    and box size are curves. A direction mode can replace the shape's own heading.
+  - Motion: lifetime / speed ranges, gravity, drag and turbulence (curves), spin, speed and spin
+    over life, world or local space, a random seed.
+  - Look: size, colour and erosion over life, a texture or a model per particle, an orientation
+    (camera, velocity with stretch, horizontal, vertical), a shading mode (unlit, lit, rim), an
+    emissive share and an atlas (tiles played over life, at random, or looped).
 - **Baked particles** — the frames of a particle simulation stored at a fixed rate (position,
-  size, rotation, colour, velocity per particle, matched by particle id). Playback interpolates
-  between frames. A particle track becomes a baked one with *Bake*; the cache is a binary
-  `.fxbake` file next to the effect.
+  size, rotation, colour, velocity, atlas tile and erosion per particle, matched by particle id).
+  Playback interpolates between frames. A particle track becomes a baked one with *Bake*; the
+  cache is a binary `.fxbake` file next to the effect. Version 1 caches, from before tiles and
+  erosion, still load. The look stays the source emitter's, so it can change without a re-bake.
 - **Mesh** — a glTF 2.0 model (`.gltf` / `.glb`) with node hierarchy, TRS animation and skinning.
   The track plays clip A, optionally blended with clip B by a blend curve, at a speed, looped or
   held. Base colour factor and texture, emissive strength.
@@ -63,6 +72,16 @@ of what it plays. When any track is soloed, only soloed tracks play.
   editor plays sounds while the effect plays (not while scrubbing).
 - **Events** — named keys with a payload string. The player calls the game's handler when playback
   crosses a key; the editor writes them to its event log.
+- **Force** — an attractor, repulser, vortex (about the track's +Y) or wind (along its +X), with a
+  strength curve, a radius (0 = everywhere), a falloff (constant, linear, inverse square) and an
+  absorb radius that removes particles near the centre.
+- **Collider** — a plane (solid below its local XZ plane), sphere or box, placed by the track's
+  transform, with bounce, friction, a lifetime cost per hit, and an inside mode that keeps
+  particles in.
+
+Force and collider tracks draw nothing. While their clip plays they act on the particles of every
+particle track, whatever is soloed. An emitter chooses how much it feels the forces (`forceScale`),
+whether it collides, and its collision radius.
 
 ## Runtime
 
@@ -70,7 +89,15 @@ of what it plays. When any track is soloed, only soloed tracks play.
 time). `advance(dt)` plays forward and fires events; `seek(t)` jumps (re-simulating particles from
 the track start at the fixed step) without firing events or sounds. `collect(RenderList&)` fills
 draw lists the renderer consumes: mesh draws (node matrices, joint palettes, tint, blend) and
-particle batches (billboards with colour, size, rotation, velocity).
+particle batches (per particle: colour, size, rotation, velocity, atlas tile and erosion; per
+batch: texture or model, blend, orientation, shading).
+
+Each simulation step gets a `SimEnvironment`: the force fields and collision shapes of the
+effect's affector tracks at that step's time, in effect space (`buildEnvironment`). Forces add an
+acceleration; colliders run after the move, push the particle back to the surface and reflect its
+velocity. Emitter-space particles are taken to effect space for both. The player keeps a copy of
+the affector tracks its simulations ran with and re-simulates every particle track when one of
+them changes. A bake gets the same environment, so a baked track matches the live one.
 
 Assets (models, textures, bake caches) load through an `AssetCache` that resolves relative paths
 against the effect's folder, then the search paths the host adds.
@@ -83,8 +110,13 @@ after-render callback that sets its own viewport and scissor, clears depth (and 
 window's rectangle and draws the scene there, so the 3D view composes with the GUI in z-order.
 
 Pipelines: grid lines, meshes (one vertex layout with joints and weights; skinning from a storage
-buffer palette) and particles (instanced camera-facing or velocity-stretched quads), each with
-the four blend modes. Shaders are GLSL compiled to SPIR-V at build time with `glslangValidator`.
+buffer palette), sprite particles (instanced quads) and mesh particles (a model's primitives
+drawn instanced, each instance turned by a quaternion), each with the seven blend modes. Screen
+is `ONE, ONE_MINUS_SRC_COLOR` on premultiplied output, subtract is a reverse-subtract, and cutout
+writes depth without blending and discards below half alpha. Sprite orientation, atlas tiles,
+erosion and the lit / rim shading are done in the particle shaders from one 128-byte push
+constant block per batch. Shaders are GLSL compiled to SPIR-V at build time with
+`glslangValidator`.
 
 ## Editor
 
@@ -127,8 +159,9 @@ gamegui.
       keep counting past ±180.
   - The editor writes only the components the drag changed, through the property reflection
     (`findProperty` + `setValue`). An animated property gets a key at the playhead.
-  - Emitter shape handles (radius, cone angle, box size) are diamonds that the viewport
-    projects itself.
+  - Shape handles are diamonds that the viewport projects itself: an emitter's radius, cone
+    angle, box size and line length, a force's radius, and a collider's radius or box size.
+    Forces and colliders are drawn as line outlines whether selected or not.
 - **View gizmo**: an ImViewGuizmo-style orientation widget (`src/core/view_gizmo.*`, tested in
   `tests/view_gizmo_test.cpp`).
   - The world axes are balls placed by the view matrix's rotation only, drawn back to front,

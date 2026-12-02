@@ -159,23 +159,43 @@ void EffectPlayer::stopSounds()
 }
 
 namespace {
-	void addParticles(RenderList& out, const Track& t, std::vector<ParticleVisual>& scratch,
-		const std::string& texture, float stretch, const glm::vec4& tint)
-	{
-		ParticleBatch b;
-		b.trackId = t.id;
-		b.texture = texture;
-		b.stretch = stretch;
-		b.blend = t.blend;
-		b.tint = tint;
-		b.first = out.particles.size();
-		b.count = scratch.size();
-		out.particles.insert(out.particles.end(), scratch.begin(), scratch.end());
-		if (b.count) out.batches.push_back(std::move(b));
-	}
-
 	glm::vec3 transformPoint(const glm::mat4& m, const glm::vec3& p) { return glm::vec3(m * glm::vec4(p, 1.f)); }
 	glm::vec3 transformDir(const glm::mat4& m, const glm::vec3& d) { return glm::vec3(m * glm::vec4(d, 0.f)); }
+
+	glm::vec3 upOf(const glm::mat4& m)
+	{
+		const glm::vec3 up = transformDir(m, glm::vec3(0.f, 1.f, 0.f));
+		const float len = glm::length(up);
+		return len > 1e-6f ? up / len : glm::vec3(0.f, 1.f, 0.f);
+	}
+}
+
+void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
+	const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up)
+{
+	if (particles.empty()) return;
+	ParticleBatch b;
+	b.trackId = t.id;
+	b.texture = texture;
+	if (!look.mesh.empty() && m_assets) {
+		std::string err;
+		b.mesh = m_assets->model(look.mesh, &err);
+		if (!b.mesh) m_problems[t.id] = err;	// and draw sprites instead
+	}
+	b.blend = t.blend;
+	b.tint = tint;
+	b.orient = look.orient;
+	b.stretch = stretch;
+	b.up = up;
+	b.shading = look.shading;
+	b.emissive = look.emissive;
+	b.tilesX = std::clamp(look.tilesX, 1, 64);
+	b.tilesY = std::clamp(look.tilesY, 1, 64);
+	b.softEdge = look.softEdge;
+	b.first = out.particles.size();
+	b.count = particles.size();
+	out.particles.insert(out.particles.end(), particles.begin(), particles.end());
+	out.batches.push_back(std::move(b));
 }
 
 void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
@@ -193,6 +213,25 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	}
 	m_problems.clear();
 
+	// Simulations depend on the force and collider tracks: start them over
+	// when one of those changes.
+	{
+		size_t n = 0;
+		bool same = true;
+		for (const Track& t : m_effect->tracks) {
+			if (!t.affector() || !t.enabled) continue;
+			same = same && n < m_affectors.size() && m_affectors[n] == t;
+			++n;
+		}
+		if (!same || n != m_affectors.size()) {
+			m_affectors.clear();
+			for (const Track& t : m_effect->tracks)
+				if (t.affector() && t.enabled) m_affectors.push_back(t);
+			for (auto& [id, s] : m_states) s->simValid = false;
+		}
+	}
+	const bool affected = !m_affectors.empty();
+
 	std::vector<ParticleVisual> scratch;
 	for (const Track& t : m_effect->tracks) {
 		if (!m_effect->audible(t) || !t.contains(m_time)) continue;
@@ -204,13 +243,26 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 
 		if (const auto* p = t.as<ParticleTrackData>()) {
 			TrackState& s = state(t);
-			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)) {
+			std::shared_ptr<const EmitSurface> surface;
+			if (p->emitter.shape == EmitterShape::Mesh) {
+				std::string err;
+				if (m_assets) surface = m_assets->emitSurface(p->emitter.shapeMesh, &err);
+				if (!surface) m_problems[t.id] = p->emitter.shapeMesh.empty() ? "no mesh to emit from" : err;
+			}
+			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)
+				|| s.sim.emitSurface() != surface) {
 				s.sim.reset(p->emitter.seed);
+				s.sim.setEmitSurface(surface);
 				s.simParams = p->emitter;
 				s.simTransform = t.transform;
 				s.simValid = true;
 			}
-			s.sim.simulateTo(p->emitter, local, [&](float tt) { return t.transform.eval(tt); });
+			s.sim.simulateTo(p->emitter, local, [&](float tt) { return t.transform.eval(tt); },
+				[&](float tt) -> const SimEnvironment* {
+					if (!affected) return nullptr;
+					buildEnvironment(*m_effect, t.start + tt, m_env);
+					return &m_env;
+				});
 			scratch.clear();
 			s.sim.visuals(p->emitter, t.transform.eval(local), scratch);
 			if (world != glm::mat4(1.f)) {
@@ -220,7 +272,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				}
 			}
 			m_particleCount += scratch.size();
-			addParticles(out, t, scratch, p->emitter.texture, p->emitter.stretch, tint);
+			addParticles(out, t, scratch, p->emitter, p->emitter.texture, p->emitter.stretch, tint, upOf(xform));
 		} else if (const auto* b = t.as<BakedParticleTrackData>()) {
 			if (!m_assets) continue;
 			std::string err;
@@ -236,7 +288,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				v.vel = transformDir(xform, v.vel);
 			}
 			m_particleCount += scratch.size();
-			addParticles(out, t, scratch, b->texture, b->stretch, tint);
+			addParticles(out, t, scratch, b->source, b->texture, b->stretch, tint,
+				upOf(xform * b->sourceTransform.eval(local)));
 		} else if (const auto* m = t.as<MeshTrackData>()) {
 			if (!m_assets) continue;
 			std::string err;
@@ -302,7 +355,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	}
 }
 
-bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error)
+bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error,
+	const Effect* effect, AssetCache* assets)
 {
 	EmitterParams source;
 	TransformCurves sourceTransform;
@@ -318,7 +372,14 @@ bool bakeTrack(Track& track, const std::string& cachePath, const std::string& ca
 		error = "only particle tracks can be baked";
 		return false;
 	}
-	const BakeCache cache = BakeCache::bake(source, sourceTransform, track.length(), baked.fps);
+	std::shared_ptr<const EmitSurface> surface;
+	if (source.shape == EmitterShape::Mesh && assets) surface = assets->emitSurface(source.shapeMesh);
+	BakeCache::Environment environment;
+	if (effect) {
+		const float start = track.start;
+		environment = [effect, start](float t, SimEnvironment& out) { buildEnvironment(*effect, start + t, out); };
+	}
+	const BakeCache cache = BakeCache::bake(source, sourceTransform, track.length(), baked.fps, environment, surface);
 	if (!cache.save(cachePath, error)) return false;
 	// The cache holds effect-space positions, so a converted track's own
 	// transform starts as identity.

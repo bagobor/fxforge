@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include "core/player.h"
 #include "core/serialize.h"
 
@@ -116,4 +118,96 @@ TEST_CASE("collect: particles, meshes and baked caches")
 	REQUIRE(unbakeTrack(sparks));
 	CHECK((sparks.type() == TrackType::Particles));
 	std::remove(path.c_str());
+}
+
+TEST_CASE("forces and colliders shape the particles of every track")
+{
+	const std::string samples = FXFORGE_SAMPLES_DIR;
+	Effect e;
+	std::string error;
+	REQUIRE_MESSAGE(loadEffect(samples + "/effects/gravity_well.fxeffect", e, error), error);
+	AssetCache assets;
+	assets.setBaseDir(samples + "/effects");
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	player.seek(3.f);
+	RenderList list;
+	player.collect(list);
+	CHECK(player.problems().empty());
+	CHECK(list.meshes.size() == 1);	// forces and colliders draw nothing
+	REQUIRE(list.batches.size() == 6);
+	CHECK(player.particleCount() > 300);
+
+	// The first particle track draws a model per particle; the rest are sprites.
+	const ParticleBatch& shards = list.batches[0];
+	REQUIRE(shards.mesh);
+	CHECK(shards.count > 10);
+	for (size_t i = 1; i < list.batches.size(); ++i) CHECK_FALSE(list.batches[i].mesh);
+	auto lowest = [&](const RenderList& l) {
+		float y = 100.f;
+		for (size_t i = 0; i < l.batches[0].count; ++i) y = std::min(y, l.particles[l.batches[0].first + i].pos.y);
+		return y;
+	};
+	CHECK(lowest(list) >= 0.f);	// they land on the floor collider
+
+	// Each batch carries its track's look.
+	bool atlas = false, upright = false, cutout = false, rim = false;
+	for (const ParticleBatch& b : list.batches) {
+		atlas = atlas || b.tilesX * b.tilesY > 1;
+		upright = upright || b.orient == ParticleOrient::Vertical;
+		cutout = cutout || b.blend == BlendMode::Cutout;
+		rim = rim || b.shading == ParticleShading::Rim;
+	}
+	CHECK(atlas);
+	CHECK(upright);
+	CHECK(cutout);
+	CHECK(rim);
+
+	// Editing a collider re-runs the simulations: without the floor they fall through.
+	Track* floor = nullptr;
+	for (Track& t : e.tracks)
+		if (const auto* c = t.as<ColliderTrackData>(); c && c->shape == ColliderShape::Plane) floor = &t;
+	REQUIRE(floor);
+	floor->enabled = false;
+	RenderList fallen;
+	player.collect(fallen);
+	REQUIRE(fallen.batches.size() == 6);
+	CHECK(lowest(fallen) < -0.5f);
+	floor->enabled = true;
+
+	// A bake made with the effect meets the same floor, and plays back the
+	// same number of particles.
+	Track& track = e.tracks[1];
+	REQUIRE((track.type() == TrackType::Particles));
+	const std::string path = (std::filesystem::temp_directory_path() / "fxforge_well.fxbake").string();
+	REQUIRE(bakeTrack(track, path, path, error, &e, &assets));
+	RenderList baked;
+	player.collect(baked);
+	CHECK(player.problems().empty());
+	REQUIRE(baked.batches.size() == 6);
+	CHECK(baked.batches[0].count == shards.count);
+	CHECK(baked.batches[0].mesh);	// the look still comes from the source emitter
+	CHECK(lowest(baked) >= 0.f);
+	std::remove(path.c_str());
+}
+
+TEST_CASE("bakes from before particles had atlas tiles still play")
+{
+	const std::string samples = FXFORGE_SAMPLES_DIR;
+	Effect e;
+	std::string error;
+	REQUIRE_MESSAGE(loadEffect(samples + "/effects/fire_fountain.fxeffect", e, error), error);
+	AssetCache assets;
+	assets.setBaseDir(samples + "/effects");
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	player.seek(0.8f);
+	RenderList list;
+	player.collect(list);
+	CHECK(player.problems().empty());
+	bool baked = false;
+	for (const Track& t : e.tracks) baked = baked || t.type() == TrackType::BakedParticles;
+	CHECK(baked);
+	REQUIRE_FALSE(list.batches.empty());
+	for (const ParticleBatch& b : list.batches) CHECK(b.count > 0);
 }

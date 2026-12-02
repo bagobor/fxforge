@@ -203,6 +203,46 @@ def shockwave(path):
     g.save(path)
 
 
+def shard(path):
+    """A small stretched octahedron, about one unit long: a mesh to use as a particle."""
+    g = Gltf()
+    r, h = 0.3, 0.5
+    top, bottom = (0, h, 0), (0, -h, 0)
+    ring = [(r * math.cos(math.pi * k / 2), 0.0, r * math.sin(math.pi * k / 2)) for k in range(4)]
+    tris = []
+    for k in range(4):
+        a, b = ring[k], ring[(k + 1) % 4]
+        tris += [(a, top, b), (b, bottom, a)]
+    pos, nrm, uv, idx = flat_mesh(tris)
+    mat = g.material("shard", (0.95, 0.72, 0.4, 1.0))
+    g.node("shard", mesh=g.mesh("shard", pos, nrm, uv, idx, mat))
+    g.save(path)
+
+
+def orb(path):
+    """A sphere of radius 0.5 with smooth normals."""
+    g = Gltf()
+    seg, rings, r = 32, 16, 0.5
+    pos, nrm, uv, idx = [], [], [], []
+    for j in range(rings + 1):
+        v = j / rings
+        phi = math.pi * v
+        for k in range(seg + 1):
+            u = k / seg
+            theta = 2 * math.pi * u
+            n = (math.sin(phi) * math.cos(theta), math.cos(phi), math.sin(phi) * math.sin(theta))
+            pos.append((n[0] * r, n[1] * r, n[2] * r))
+            nrm.append(n)
+            uv.append((u, v))
+    for j in range(rings):
+        for k in range(seg):
+            i = j * (seg + 1) + k
+            idx += [i, i + 1, i + seg + 2, i, i + seg + 2, i + seg + 1]
+    mat = g.material("orb", (0.16, 0.2, 0.34, 1.0), emissive=(0.02, 0.05, 0.12))
+    g.node("orb", mesh=g.mesh("orb", pos, nrm, uv, idx, mat))
+    g.save(path)
+
+
 def tentacle(path):
     g = Gltf()
     joints_n, height, rings, sides = 5, 2.0, 24, 10
@@ -463,12 +503,95 @@ def effects(dirpath):
     e.save(os.path.join(dirpath, "fire_fountain.fxeffect"))
 
 
+    # 4. Gravity well: the emitter shapes, looks, forces and colliders together.
+    e = EffectBuilder("Gravity well", 6.0)
+    centre = (0, 0.7, 0)
+    e.track("mesh", "orb", 0.0, 6.0, {"model": "../models/orb.glb", "loop": True, "emissive": 0.4},
+            blend="alpha", fade=(0.3, 0.3), position=centre, scale=(0.9, 0.9, 0.9))
+    # Models as particles: they rain from a box, bounce off the orb and settle on the floor.
+    e.track("particles", "shards (mesh)", 0.0, 6.0,
+            {"emitter": emitter(rate=keys((0, 26), (3.5, 26), (4.2, 0)), shape="box", boxSize=[1.3, 0.1, 1.3],
+                                direction="random", speedMin=0.2, speedMax=0.9, lifeMin=2.2, lifeMax=3.0,
+                                gravity=[0, -7, 0], drag=0.1, spinMin=-240, spinMax=240,
+                                spinOverLife=keys((0, 1), (1, 0.15)),
+                                sizeOverLife=keys((0, 0.0), (0.06, 0.16), (0.85, 0.16), (1, 0.0)), sizeRandom=0.4,
+                                colorOverLife=keys((0, (1, 0.9, 0.7, 1)), (1, (1, 0.45, 0.2, 1))),
+                                mesh="../models/shard.glb", shading="lit", emissive=0.25,
+                                forceScale=0, collide=True, collisionRadius=0.06, seed=21)},
+            blend="alpha", position=(0, 3.0, 0))
+    # Sprites along their velocity: a torus of dust that the vortex and the attractor wind into the orb.
+    e.track("particles", "dust (velocity)", 0.0, 6.0,
+            {"emitter": emitter(rate=160, shape="torus", radius=keys((0, 1.5, "smooth"), (3, 2.0, "smooth"), (6, 1.5)),
+                                tubeRadius=0.12, direction="random", speedMin=0.1, speedMax=0.4,
+                                lifeMin=2.0, lifeMax=3.2, gravity=[0, 0, 0], drag=0.5,
+                                sizeOverLife=keys((0, 0.0), (0.15, 0.07), (1, 0.03)),
+                                colorOverLife=keys((0, (0.5, 0.8, 1, 0)), (0.15, (0.5, 0.8, 1, 1)), (1, (0.8, 0.5, 1, 0.6))),
+                                orient="velocity", stretch=0.35, texture="spark", collide=False, seed=5)},
+            fade=(0.2, 0.4), position=centre)
+    # An atlas of puffs, lit, dissolving by erosion; the wind carries it.
+    e.track("particles", "steam (atlas)", 0.0, 6.0,
+            {"emitter": emitter(rate=keys((0, 14), (2, 30), (4, 14)), shape="line", length=2.0, direction="up",
+                                speedMin=0.4, speedMax=0.9, lifeMin=1.8, lifeMax=2.6, gravity=[0, 0.5, 0], drag=0.6,
+                                turbulence=0.8, spinMin=-25, spinMax=25,
+                                sizeOverLife=keys((0, 0.25, "smooth"), (1, 0.95)), sizeRandom=0.3,
+                                colorOverLife=keys((0, (0.8, 0.85, 0.95, 0)), (0.15, (0.8, 0.85, 0.95, 0.55)),
+                                                   (1, (0.6, 0.65, 0.8, 0.35))),
+                                texture="puffs", tilesX=4, tilesY=4, flipMode="life", shading="lit",
+                                erosionOverLife=keys((0, 0), (0.5, 0.1), (1, 1)), softEdge=0.25,
+                                collide=False, seed=31)},
+            blend="alpha", fade=(0.3, 0.5), position=(0, 0.05, -3.0))
+    # Flat on the ground: a ring every 0.8 s, drawn with screen blending.
+    e.track("particles", "ripples (horizontal)", 0.0, 6.0,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, burstInterval=0.8, shape="point",
+                                speedMin=0, speedMax=0, lifeMin=1.6, lifeMax=1.6, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.6, "smooth"), (1, 4.6)),
+                                colorOverLife=keys((0, (0.35, 0.7, 1, 0.9)), (1, (0.5, 0.3, 1, 0))),
+                                orient="horizontal", texture="ring", forceScale=0, collide=False, seed=2)},
+            blend="screen", position=(0, 0.02, 0))
+    # Upright cards with hard edges: cutout blending, eaten away by erosion.
+    e.track("particles", "blades (vertical)", 0.0, 6.0,
+            {"emitter": emitter(rate=9, shape="ring", radius=2.3, arc=keys((0, 90), (2.5, 360)), direction="up",
+                                speedMin=0.15, speedMax=0.4, lifeMin=1.6, lifeMax=2.2, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.0, "smooth"), (0.2, 0.5, "smooth"), (1, 0.6)),
+                                colorOverLife=keys((0, (0.3, 1, 0.8, 1)), (1, (0.2, 0.5, 1, 1))),
+                                orient="vertical", texture="shard", emissive=0.5,
+                                erosionOverLife=keys((0, 0), (0.6, 0), (1, 1)), softEdge=0.02,
+                                forceScale=0, collide=False, seed=13)},
+            blend="cutout", position=(0, 0.3, 0))
+    # Bubbles with a rim: brightest at their silhouette.
+    e.track("particles", "bubbles (rim)", 0.0, 6.0,
+            {"emitter": emitter(rate=10, shape="hemisphere", radius=1.2, emitFromSurface=True, direction="outward",
+                                speedMin=0.1, speedMax=0.3, lifeMin=2.0, lifeMax=3.0, gravity=[0, 0.35, 0], drag=0.4,
+                                sizeOverLife=keys((0, 0.0, "smooth"), (0.2, 0.14, "smooth"), (0.95, 0.18), (1, 0.0)),
+                                sizeRandom=0.5, colorOverLife=keys((0, (0.45, 0.85, 1, 0.8)), (1, (0.8, 0.55, 1, 0.8))),
+                                texture="dot", shading="rim", emissive=0.0, forceScale=0.15, seed=17)},
+            blend="alpha", position=(0, 0.1, 0))
+    e.track("force", "vortex", 0.0, 6.0, {"kind": "vortex", "strength": 5.0, "radius": 3.2, "falloff": "linear"},
+            fade=(0.4, 0.4), position=centre)
+    e.track("force", "attractor", 0.0, 6.0,
+            {"kind": "attractor", "strength": keys((0, 2.0, "smooth"), (3, 4.5, "smooth"), (6, 2.0)), "radius": 3.2,
+             "falloff": "linear", "absorbRadius": 0.5},
+            position=centre)
+    e.track("force", "wind", 0.0, 6.0,
+            {"kind": "wind", "strength": keys((0, 0.0, "smooth"), (2, 3.0, "smooth"), (4, 0.5, "smooth"), (6, 0.0)),
+             "radius": 1.3, "falloff": "constant"},
+            position=(0, 1.0, -3.3))
+    e.track("collider", "floor", 0.0, 6.0, {"shape": "plane", "bounce": 0.35, "friction": 0.45})
+    e.track("collider", "orb", 0.0, 6.0, {"shape": "sphere", "radius": 0.45, "bounce": 0.55, "friction": 0.1},
+            position=centre)
+    e.track("events", "gameplay", 0.0, 6.0, {"events": [{"time": 0.0, "name": "open", "payload": ""},
+                                                        {"time": 4.2, "name": "close", "payload": ""}]})
+    e.save(os.path.join(dirpath, "gravity_well.fxeffect"))
+
+
 def main():
     for d in ("models", "sounds", "effects"):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     crystal(os.path.join(ROOT, "models", "crystal.glb"))
     shockwave(os.path.join(ROOT, "models", "shockwave.glb"))
     tentacle(os.path.join(ROOT, "models", "tentacle.glb"))
+    shard(os.path.join(ROOT, "models", "shard.glb"))
+    orb(os.path.join(ROOT, "models", "orb.glb"))
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))
     sparkle(os.path.join(ROOT, "sounds", "sparkle.wav"))

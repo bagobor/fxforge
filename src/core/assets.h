@@ -14,11 +14,16 @@
 
 namespace fx {
 
-/// Builtin particle textures: dot, spark, smoke, ring, star (64x64 RGBA,
-/// white with the shape in alpha). Unknown names give the dot.
+/// Builtin particle textures: dot, spark, smoke, ring, star, shard (64x64
+/// RGBA, white with the shape in alpha) and puffs, a 4x4 atlas of a puff of
+/// smoke coming apart (256x256). Unknown names give the dot.
 ModelImage builtinParticleTexture(const std::string& name);
 bool isBuiltinParticleTexture(const std::string& name);
 const std::vector<std::string>& builtinParticleTextureNames();
+
+/// The triangles of a model in its rest pose, for emitting particles from
+/// its surface. Skinned meshes are taken as modelled.
+std::shared_ptr<const EmitSurface> buildEmitSurface(const Model& model);
 
 /// The folder part of a path, with a trailing slash ("" for a bare name).
 std::string directoryOf(const std::string& path);
@@ -35,6 +40,8 @@ public:
 
 	std::shared_ptr<const Model> model(const std::string& name, std::string* error = nullptr);
 	std::shared_ptr<const BakeCache> bake(const std::string& name, std::string* error = nullptr);
+	/// The surface of a model to emit particles from.
+	std::shared_ptr<const EmitSurface> emitSurface(const std::string& name, std::string* error = nullptr);
 	/// A file texture, or a builtin particle texture by name.
 	std::shared_ptr<const ModelImage> texture(const std::string& name, std::string* error = nullptr);
 
@@ -54,6 +61,7 @@ private:
 	std::map<std::string, std::shared_ptr<const Model>> m_models;
 	std::map<std::string, std::shared_ptr<const BakeCache>> m_bakes;
 	std::map<std::string, std::shared_ptr<const ModelImage>> m_textures;
+	std::map<const Model*, std::shared_ptr<const EmitSurface>> m_surfaces;
 	std::map<std::string, std::string> m_failed;	///< resolved path -> error, so a missing file is not retried every frame
 	uint64_t m_generation = 1;
 };

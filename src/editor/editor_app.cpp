@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -549,7 +550,7 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 	} else if (name == "stop") {
 		m_player.stop();
 	} else if (name == "add") {
-		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events" });
+		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider" });
 	} else if (name == "duplicate") {
 		if (!track) { status("Select a track first", true); return; }
 		if (Track* copy = m_doc.effect.duplicate(track->id)) {
@@ -640,7 +641,7 @@ void EditorApp::bake()
 	const std::string cachePath = directoryOf(m_doc.path) + cacheName;
 	std::string error;
 	const double t0 = glfwGetTime();
-	if (!bakeTrack(*track, cachePath, cacheName, error)) {
+	if (!bakeTrack(*track, cachePath, cacheName, error, &m_doc.effect, &m_assets)) {
 		status("Bake failed: " + error, true);
 		return;
 	}
@@ -657,8 +658,9 @@ void EditorApp::menuChosen(const std::string& id, int index)
 		if (index >= 0 && index < int(m_openChoices.size()) && confirmDiscard("open"))
 			openEffect(m_openChoices[size_t(index)]);
 	} else if (id == "app.add") {
-		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events };
-		if (index < 0 || index >= 4) return;
+		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events,
+			TrackType::Force, TrackType::Collider };
+		if (index < 0 || index >= int(std::size(types))) return;
 		Track& t = m_doc.effect.addTrack(types[index]);
 		const uint32_t newId = t.id;
 		m_doc.refresh();

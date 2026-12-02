@@ -38,6 +38,8 @@ const char* typeLetter(TrackType t)
 	case TrackType::Mesh: return "M";
 	case TrackType::Sound: return "S";
 	case TrackType::Events: return "E";
+	case TrackType::Force: return "F";
+	case TrackType::Collider: return "C";
 	}
 	return "?";
 }

@@ -8,13 +8,15 @@
 
 A game effects editor. An effect is a set of tracks on one timeline:
 
-- **Particles**: CPU emitters with point, sphere, ring, cone and box shapes, plus curves for rate, size and colour over life.
+- **Particles**: CPU emitters, described under [Particles](#particles) below.
 - **Baked particles**: a particle simulation recorded to a `.fxbake` cache and played back frame by frame.
 - **Meshes**: glTF 2.0 models with node animation and skinning, blending two clips.
 - **Sounds**: WAV, MP3 or FLAC files with a volume curve.
 - **Events**: named keys with a payload string, reported to the game when playback crosses them.
+- **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
+- **Colliders**: planes, spheres and boxes that particles bounce off.
 
-Every track has a weight curve, fade in and fade out, a tint, a render blend mode (alpha, additive, premultiplied, multiply) and an animated transform.
+Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
 It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device.
 
@@ -23,6 +25,45 @@ It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https:/
 ![Tentacle summon: skinned glTF tentacles blending two clips, the clip blend curve](docs/tentacle_summon.png)
 
 ![Arcane burst: crystal mesh, shockwave, burst sparks with size over life, events](docs/arcane_burst.png)
+
+![Gravity well: mesh particles, a vortex and an attractor, floor and sphere colliders, the emitter radius curve](docs/gravity_well.png)
+
+## Particles
+
+An emitter is set up in the inspector, section by section.
+
+- **Emission**: a rate and a rate scale, both curves over the track's time, plus a burst that can repeat at an interval.
+- **Shape**: point, sphere, hemisphere, cone, box, ring, torus, line, or the surface of a glTF model.
+  - Radius, cone angle, arc and box size are curves over the track's time, so the shape can grow, open or sweep.
+  - Sphere, hemisphere, box and torus can emit from their surface only.
+  - Direction says where new particles head: as the shape says, outward, inward, up, or anywhere.
+- **Motion**: lifetime, speed, gravity, drag and turbulence are curves over the track's time. Speed and spin also have curves over each particle's life.
+- **Forces and collisions**: how strongly force tracks push these particles, whether they collide, and their collision radius.
+- **Look**: size, colour and erosion over life, and a texture, which is a builtin one or an image file.
+  - Mesh: a glTF model drawn for every particle instead of a sprite.
+  - Orientation: facing the camera, along the velocity (with stretch), horizontal, or vertical. Mesh particles tumble, point along their velocity, or stay upright.
+- **Material**:
+  - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
+  - Emissive adds glow to lit and rim particles.
+  - A texture can be an atlas of tiles, played over the particle's life, picked at random per particle, or looped at a frame rate.
+  - Erosion dissolves a particle from its faint parts, with a soft edge width.
+
+Any value with a ◇ diamond can be keyed. Click its label to edit the curve.
+
+### Forces and colliders
+
+Forces and colliders are tracks, so they have a clip on the timeline, an animated transform and a weight. They act on the particles of every particle track while their clip plays. Solo does not switch them off.
+
+- **Force**: attractor, repulser, vortex (around the track's Y axis) or wind (along its X axis).
+  - Strength is a curve, scaled by the track's weight and fades.
+  - Radius limits the reach; 0 means everywhere. Falloff is constant, linear or inverse square.
+  - Absorb radius removes particles that come that close to the centre.
+- **Collider**: a plane (solid below its local XZ plane), a sphere or a box.
+  - Bounce and friction set how a particle leaves the surface.
+  - Life loss takes a share of a particle's lifetime per hit; 1 kills it on contact.
+  - Keep inside turns a sphere or box into a container, and flips the plane.
+
+Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
@@ -61,7 +102,8 @@ ninja -C build
   - A transform gizmo sits on the selected track, in the style of [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo). It has arrows, plane squares and a centre handle for moving; rings for rotating; and boxes and a centre handle for scaling. It stays the same size on screen.
   - The buttons in the corner pick Move, Rotate or Scale, World or Local axes, and Snap. Snap steps are 0.1 units, 15° and 0.1×. Holding cmd while dragging flips snapping for that drag.
   - Dragging a handle edits the track's position, rotation or scale. If the property is animated, the drag keys it at the playhead. One drag is one undo step.
-  - On particle emitters, diamond handles drag the shape's radius, cone angle and box size.
+  - Diamond handles drag the selected emitter's radius, cone angle, box size and line length, a force's radius, and a collider's radius or box size.
+  - Forces and colliders are drawn as outlines; the selected one is brighter.
   - The overlay shows stats, track problems and the events as they fire.
 - **Timeline**:
   - Click or drag the ruler to scrub.
@@ -136,7 +178,7 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 | `src/render` | `fxrender`: Vulkan context, the 3D renderer (meshes, particles, lines) and shaders |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
-| `samples` | Three effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `samples` | Four effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `tests` | doctest unit tests for `fxcore` |
 | `docs/DESIGN.md` | Design notes |
 
@@ -144,6 +186,9 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
 - Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
+- Particles do not collide with each other or with mesh tracks, only with collider tracks.
+- Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
+- Mesh particles are drawn in their rest pose: no clips and no skinning.
 - Meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
 - No HDR. Over-bright colours are compressed per mesh, and additive particles clip.

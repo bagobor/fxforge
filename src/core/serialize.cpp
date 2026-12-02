@@ -82,6 +82,12 @@ namespace {
 		v = std::clamp(v, lo, hi);
 	}
 
+	void limit(FloatCurve& c, float lo, float hi)
+	{
+		limit(c.constant, lo, hi);
+		for (auto& k : c.keys) limit(k.value, lo, hi);
+	}
+
 	template <class T>
 	void get(const json& j, const char* key, T& out)
 	{
@@ -143,6 +149,21 @@ namespace {
 		return { { "events", events } };
 	}
 
+	json data(const ForceTrackData& d)
+	{
+		return {
+			{ "kind", toString(d.kind) }, { "strength", curve(d.strength) }, { "radius", d.radius },
+			{ "falloff", toString(d.falloff) }, { "absorbRadius", d.absorbRadius },
+		};
+	}
+	json data(const ColliderTrackData& d)
+	{
+		return {
+			{ "shape", toString(d.shape) }, { "radius", d.radius }, { "size", value(d.size) }, { "inside", d.inside },
+			{ "bounce", d.bounce }, { "friction", d.friction }, { "lifeLoss", d.lifeLoss },
+		};
+	}
+
 	void readData(const json& j, ParticleTrackData& d)
 	{
 		if (auto it = j.find("emitter"); it != j.end()) fromJson(*it, d.emitter);
@@ -155,7 +176,12 @@ namespace {
 		get(j, "texture", d.texture);
 		get(j, "stretch", d.stretch);
 		get(j, "loopCache", d.loopCache);
-		if (auto it = j.find("source"); it != j.end()) fromJson(*it, d.source);
+		if (auto it = j.find("source"); it != j.end()) {
+			fromJson(*it, d.source);
+			// An old file: the track's own stretch says how its sprites face.
+			if (it->is_object() && !it->contains("orient"))
+				d.source.orient = d.stretch > 0.f ? ParticleOrient::Velocity : ParticleOrient::Camera;
+		}
 		if (auto it = j.find("sourceTransform"); it != j.end()) readTransform(*it, d.sourceTransform);
 	}
 	void readData(const json& j, MeshTrackData& d)
@@ -177,6 +203,30 @@ namespace {
 		get(j, "pitch", d.pitch);
 		get(j, "loop", d.loop);
 	}
+	void readData(const json& j, ForceTrackData& d)
+	{
+		get(j, "kind", d.kind);
+		get(j, "strength", d.strength);
+		get(j, "radius", d.radius);
+		get(j, "falloff", d.falloff);
+		get(j, "absorbRadius", d.absorbRadius);
+		limit(d.radius, 0.f, 1000.f);
+		limit(d.absorbRadius, 0.f, 1000.f);
+	}
+	void readData(const json& j, ColliderTrackData& d)
+	{
+		get(j, "shape", d.shape);
+		get(j, "radius", d.radius);
+		get(j, "size", d.size);
+		get(j, "inside", d.inside);
+		get(j, "bounce", d.bounce);
+		get(j, "friction", d.friction);
+		get(j, "lifeLoss", d.lifeLoss);
+		limit(d.radius, 0.f, 1000.f);
+		limit(d.bounce, 0.f, 1.f);
+		limit(d.friction, 0.f, 1.f);
+		limit(d.lifeLoss, 0.f, 1.f);
+	}
 	void readData(const json& j, EventTrackData& d)
 	{
 		d.events.clear();
@@ -197,32 +247,49 @@ namespace {
 json toJson(const EmitterParams& p)
 {
 	return {
-		{ "rate", p.rate }, { "rateScale", curve(p.rateScale) }, { "burstCount", p.burstCount }, { "burstTime", p.burstTime },
+		{ "rate", curve(p.rate) }, { "rateScale", curve(p.rateScale) }, { "burstCount", p.burstCount },
+		{ "burstTime", p.burstTime }, { "burstInterval", p.burstInterval },
 		{ "maxParticles", p.maxParticles }, { "seed", p.seed },
-		{ "shape", toString(p.shape) }, { "radius", p.radius }, { "coneAngle", p.coneAngle }, { "boxSize", value(p.boxSize) },
-		{ "emitFromSurface", p.emitFromSurface },
-		{ "lifeMin", p.lifeMin }, { "lifeMax", p.lifeMax }, { "speedMin", p.speedMin }, { "speedMax", p.speedMax },
-		{ "gravity", value(p.gravity) }, { "drag", p.drag }, { "turbulence", p.turbulence },
-		{ "spinMin", p.spinMin }, { "spinMax", p.spinMax }, { "worldSpace", p.worldSpace }, { "inheritVelocity", p.inheritVelocity },
+		{ "shape", toString(p.shape) }, { "radius", curve(p.radius) }, { "coneAngle", curve(p.coneAngle) },
+		{ "arc", curve(p.arc) }, { "boxSize", curve(p.boxSize) }, { "tubeRadius", p.tubeRadius }, { "length", p.length },
+		{ "emitFromSurface", p.emitFromSurface }, { "direction", toString(p.direction) }, { "shapeMesh", p.shapeMesh },
+		{ "lifeMin", curve(p.lifeMin) }, { "lifeMax", curve(p.lifeMax) },
+		{ "speedMin", curve(p.speedMin) }, { "speedMax", curve(p.speedMax) },
+		{ "gravity", curve(p.gravity) }, { "drag", curve(p.drag) }, { "turbulence", curve(p.turbulence) },
+		{ "speedOverLife", curve(p.speedOverLife) },
+		{ "spinMin", p.spinMin }, { "spinMax", p.spinMax }, { "spinOverLife", curve(p.spinOverLife) },
+		{ "worldSpace", p.worldSpace }, { "inheritVelocity", p.inheritVelocity },
+		{ "forceScale", p.forceScale }, { "collide", p.collide }, { "collisionRadius", p.collisionRadius },
 		{ "sizeOverLife", curve(p.sizeOverLife) }, { "sizeRandom", p.sizeRandom }, { "colorOverLife", curve(p.colorOverLife) },
-		{ "stretch", p.stretch }, { "texture", p.texture },
+		{ "orient", toString(p.orient) }, { "stretch", p.stretch }, { "texture", p.texture }, { "mesh", p.mesh },
+		{ "shading", toString(p.shading) }, { "emissive", p.emissive },
+		{ "tilesX", p.tilesX }, { "tilesY", p.tilesY }, { "flipMode", toString(p.flipMode) }, { "flipFps", p.flipFps },
+		{ "erosionOverLife", curve(p.erosionOverLife) }, { "softEdge", p.softEdge },
 	};
 }
 
 void fromJson(const json& j, EmitterParams& p)
 {
 	if (!j.is_object()) return;
+	// Plain numbers and curves read the same way, so files written before a
+	// field became a curve still load.
 	get(j, "rate", p.rate);
 	get(j, "rateScale", p.rateScale);
 	get(j, "burstCount", p.burstCount);
 	get(j, "burstTime", p.burstTime);
+	get(j, "burstInterval", p.burstInterval);
 	get(j, "maxParticles", p.maxParticles);
 	get(j, "seed", p.seed);
 	get(j, "shape", p.shape);
 	get(j, "radius", p.radius);
 	get(j, "coneAngle", p.coneAngle);
+	get(j, "arc", p.arc);
 	get(j, "boxSize", p.boxSize);
+	get(j, "tubeRadius", p.tubeRadius);
+	get(j, "length", p.length);
 	get(j, "emitFromSurface", p.emitFromSurface);
+	get(j, "direction", p.direction);
+	get(j, "shapeMesh", p.shapeMesh);
 	get(j, "lifeMin", p.lifeMin);
 	get(j, "lifeMax", p.lifeMax);
 	get(j, "speedMin", p.speedMin);
@@ -230,18 +297,41 @@ void fromJson(const json& j, EmitterParams& p)
 	get(j, "gravity", p.gravity);
 	get(j, "drag", p.drag);
 	get(j, "turbulence", p.turbulence);
+	get(j, "speedOverLife", p.speedOverLife);
 	get(j, "spinMin", p.spinMin);
 	get(j, "spinMax", p.spinMax);
+	get(j, "spinOverLife", p.spinOverLife);
 	get(j, "worldSpace", p.worldSpace);
 	get(j, "inheritVelocity", p.inheritVelocity);
+	get(j, "forceScale", p.forceScale);
+	get(j, "collide", p.collide);
+	get(j, "collisionRadius", p.collisionRadius);
 	get(j, "sizeOverLife", p.sizeOverLife);
 	get(j, "sizeRandom", p.sizeRandom);
 	get(j, "colorOverLife", p.colorOverLife);
 	get(j, "stretch", p.stretch);
+	// Before sprites had an orientation, a stretch meant "along the velocity".
+	if (j.contains("orient")) get(j, "orient", p.orient);
+	else if (j.contains("stretch")) p.orient = p.stretch > 0.f ? ParticleOrient::Velocity : ParticleOrient::Camera;
 	get(j, "texture", p.texture);
+	get(j, "mesh", p.mesh);
+	get(j, "shading", p.shading);
+	get(j, "emissive", p.emissive);
+	get(j, "tilesX", p.tilesX);
+	get(j, "tilesY", p.tilesY);
+	get(j, "flipMode", p.flipMode);
+	get(j, "flipFps", p.flipFps);
+	get(j, "erosionOverLife", p.erosionOverLife);
+	get(j, "softEdge", p.softEdge);
 	limit(p.rate, 0.f, 10000.f);
 	limit(p.burstCount, 0, 100000);
+	limit(p.burstInterval, 0.f, 1000.f);
 	limit(p.maxParticles, 0, 200000);
+	limit(p.tilesX, 1, 64);
+	limit(p.tilesY, 1, 64);
+	limit(p.flipFps, 0.f, 240.f);
+	limit(p.collisionRadius, 0.f, 1000.f);
+	limit(p.softEdge, 0.f, 1.f);
 }
 
 json toJson(const Effect& e)

@@ -14,18 +14,69 @@
 
 namespace fx {
 
-enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied, Multiply };
-enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events };
-enum class EmitterShape : uint8_t { Point, Sphere, Cone, Box, Ring };
+// New values go at the end of each enum: files store the names, but the
+// track type is also the index of its data in the TrackData variant.
+/// Cutout draws opaque texels only (alpha test) and writes depth.
+enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied, Multiply, Screen, Subtract, Cutout };
+enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events, Force, Collider };
+/// Mesh emits from the surface of a model.
+enum class EmitterShape : uint8_t { Point, Sphere, Cone, Box, Ring, Hemisphere, Line, Torus, Mesh };
+/// Where new particles head: as the shape says, away from or towards the
+/// emitter's centre, along its +Y, or anywhere.
+enum class EmitDirection : uint8_t { Shape, Outward, Inward, Up, Random };
+/// How a particle faces. Sprites: towards the camera, along their velocity,
+/// flat on the emitter's ground plane, or upright turning to the camera.
+/// Mesh particles: tumbling, nose along the velocity, or upright (both).
+enum class ParticleOrient : uint8_t { Camera, Velocity, Horizontal, Vertical };
+enum class ParticleShading : uint8_t { Unlit, Lit, Rim };
+/// Which tile of a texture atlas a particle shows.
+enum class FlipbookMode : uint8_t { OverLife, Random, Loop };
+/// Vortex swirls about the track's Y axis; wind blows along its X axis.
+enum class ForceKind : uint8_t { Attractor, Repulser, Vortex, Wind };
+enum class ForceFalloff : uint8_t { Constant, Linear, InverseSquare };
+enum class ColliderShape : uint8_t { Plane, Sphere, Box };
+
+inline constexpr int kBlendModeCount = 7;
 
 const char* toString(BlendMode m);
 const char* toString(TrackType t);
 const char* toString(EmitterShape s);
+const char* toString(EmitDirection d);
+const char* toString(ParticleOrient o);
+const char* toString(ParticleShading s);
+const char* toString(FlipbookMode m);
+const char* toString(ForceKind k);
+const char* toString(ForceFalloff f);
+const char* toString(ColliderShape s);
 const char* toString(Interp i);
 bool parse(const std::string& s, BlendMode& out);
 bool parse(const std::string& s, TrackType& out);
 bool parse(const std::string& s, EmitterShape& out);
+bool parse(const std::string& s, EmitDirection& out);
+bool parse(const std::string& s, ParticleOrient& out);
+bool parse(const std::string& s, ParticleShading& out);
+bool parse(const std::string& s, FlipbookMode& out);
+bool parse(const std::string& s, ForceKind& out);
+bool parse(const std::string& s, ForceFalloff& out);
+bool parse(const std::string& s, ColliderShape& out);
 bool parse(const std::string& s, Interp& out);
+
+/// The names files and the inspector use, in enum order.
+template <class E> struct EnumNames;
+#define FX_ENUM_NAMES(E, ...) \
+	template <> struct EnumNames<E> { static constexpr const char* const names[] = { __VA_ARGS__ }; }
+FX_ENUM_NAMES(BlendMode, "alpha", "additive", "premultiplied", "multiply", "screen", "subtract", "cutout");
+FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force", "collider");
+FX_ENUM_NAMES(EmitterShape, "point", "sphere", "cone", "box", "ring", "hemisphere", "line", "torus", "mesh");
+FX_ENUM_NAMES(EmitDirection, "shape", "outward", "inward", "up", "random");
+FX_ENUM_NAMES(ParticleOrient, "camera", "velocity", "horizontal", "vertical");
+FX_ENUM_NAMES(ParticleShading, "unlit", "lit", "rim");
+FX_ENUM_NAMES(FlipbookMode, "life", "random", "loop");
+FX_ENUM_NAMES(ForceKind, "attractor", "repulser", "vortex", "wind");
+FX_ENUM_NAMES(ForceFalloff, "constant", "linear", "inverse");
+FX_ENUM_NAMES(ColliderShape, "plane", "sphere", "box");
+FX_ENUM_NAMES(Interp, "step", "linear", "smooth");
+#undef FX_ENUM_NAMES
 
 /// Position, rotation (Euler angles in degrees, as glm::eulerAngleYXZ) and
 /// scale, each animated over the track's local time.
@@ -38,39 +89,65 @@ struct TransformCurves {
 	bool operator==(const TransformCurves&) const = default;
 };
 
-/// Everything that drives a particle emitter.
+/// Everything that drives a particle emitter. Curves marked "track time" run
+/// over the track's local seconds; the over-life ones over a particle's
+/// normalised age, 0 at birth and 1 at death.
 struct EmitterParams {
 	// emission
-	float rate = 40.f;					///< particles per second
+	FloatCurve rate{ 40.f };			///< particles per second, over track time
 	FloatCurve rateScale{ 1.f };		///< multiplies the rate, over track time
 	int burstCount = 0;					///< particles emitted at once ...
-	float burstTime = 0.f;				///< ... at this track time
+	float burstTime = 0.f;				///< ... at this track time ...
+	float burstInterval = 0.f;			///< ... and again every so many seconds; 0 = once
 	int maxParticles = 4000;
 	uint32_t seed = 1;
 
-	// shape
+	// shape (sizes and angles over track time)
 	EmitterShape shape = EmitterShape::Cone;
-	float radius = 0.2f;				///< sphere / ring / cone base radius
-	float coneAngle = 25.f;				///< degrees from +Y
-	glm::vec3 boxSize{ 1.f };
-	bool emitFromSurface = false;		///< sphere: shell only
+	FloatCurve radius{ 0.2f };			///< sphere / hemisphere / ring / torus / cone base radius
+	FloatCurve coneAngle{ 25.f };		///< degrees from +Y; the ring's upward tilt
+	FloatCurve arc{ 360.f };			///< degrees of the circle used by cone, ring, torus and hemisphere
+	Vec3Curve boxSize{ glm::vec3(1.f) };
+	float tubeRadius = 0.08f;			///< torus: radius of the tube
+	float length = 1.f;					///< line: its length along X
+	bool emitFromSurface = false;		///< only the shell of the sphere, hemisphere, box and torus
+	EmitDirection direction = EmitDirection::Shape;
+	std::string shapeMesh;				///< model to emit from, for the mesh shape
 
-	// motion
-	float lifeMin = 0.8f, lifeMax = 1.6f;
-	float speedMin = 1.5f, speedMax = 3.f;
-	glm::vec3 gravity{ 0.f, -2.f, 0.f };
-	float drag = 0.4f;
-	float turbulence = 0.f;				///< strength of a smooth swirl
+	// motion (over track time unless noted)
+	FloatCurve lifeMin{ 0.8f }, lifeMax{ 1.6f };
+	FloatCurve speedMin{ 1.5f }, speedMax{ 3.f };
+	Vec3Curve gravity{ glm::vec3(0.f, -2.f, 0.f) };
+	FloatCurve drag{ 0.4f };
+	FloatCurve turbulence{ 0.f };		///< strength of a smooth swirl
+	FloatCurve speedOverLife{ 1.f };	///< multiplies a particle's speed, over normalised age
 	float spinMin = -90.f, spinMax = 90.f;	///< degrees per second
+	FloatCurve spinOverLife{ 1.f };		///< multiplies the spin, over normalised age
 	bool worldSpace = true;				///< particles stay where they were emitted
 	float inheritVelocity = 0.f;		///< share of the emitter's motion
+
+	// forces and colliders (the effect's force and collider tracks)
+	float forceScale = 1.f;				///< how strongly force tracks push these particles; 0 = not at all
+	bool collide = true;				///< bounce off collider tracks
+	float collisionRadius = 0.03f;		///< the particle's size for collisions
 
 	// look
 	FloatCurve sizeOverLife{ 0.2f };	///< over normalised age
 	float sizeRandom = 0.25f;			///< +- share of the size
 	ColorCurve colorOverLife{ glm::vec4(1.f) };	///< over normalised age
-	float stretch = 0.f;				///< velocity stretch; 0 = round billboards
-	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star; or a file
+	ParticleOrient orient = ParticleOrient::Camera;
+	float stretch = 0.f;				///< lengthens velocity-oriented sprites with their speed
+	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, puffs (a 4x4 atlas); or a file
+	std::string mesh;					///< model drawn for every particle; empty = sprites
+
+	// material
+	ParticleShading shading = ParticleShading::Unlit;
+	float emissive = 0.f;				///< lit and rim shading: share of the colour that glows by itself
+	int tilesX = 1, tilesY = 1;			///< the texture is an atlas of this many tiles
+	FlipbookMode flipMode = FlipbookMode::OverLife;
+	float flipFps = 12.f;				///< tiles per second in loop mode
+	FloatCurve erosionOverLife{ 0.f };	///< dissolves the texture from its faint parts; 0 none, 1 gone; over normalised age
+	float softEdge = 0.1f;				///< width of the dissolving edge
 
 	bool operator==(const EmitterParams&) const = default;
 };
@@ -86,7 +163,7 @@ struct BakedParticleTrackData {
 	EmitterParams source;				///< the emitter it was baked from
 	TransformCurves sourceTransform;	///< ... and that emitter's motion
 	std::string texture = "dot";
-	float stretch = 0.f;
+	float stretch = 0.f;				///< the rest of the look comes from `source`
 	bool loopCache = false;				///< repeat the cache over a longer clip
 
 	bool operator==(const BakedParticleTrackData& o) const
@@ -131,7 +208,34 @@ struct EventTrackData {
 	bool operator==(const EventTrackData&) const = default;
 };
 
-using TrackData = std::variant<ParticleTrackData, BakedParticleTrackData, MeshTrackData, SoundTrackData, EventTrackData>;
+/// Pushes the particles of every emitter in the effect while its clip plays.
+/// The track's transform places it; its weight and fades scale the strength.
+struct ForceTrackData {
+	ForceKind kind = ForceKind::Attractor;
+	FloatCurve strength{ 6.f };			///< acceleration in units/s^2, over track time
+	float radius = 3.f;					///< reach; 0 = everywhere
+	ForceFalloff falloff = ForceFalloff::Linear;	///< how the push fades with distance
+	float absorbRadius = 0.f;			///< particles this close to the centre die
+
+	bool operator==(const ForceTrackData&) const = default;
+};
+
+/// A surface particles bounce off while its clip plays, placed by the track's
+/// transform: the local XZ plane (solid below), a sphere or a box.
+struct ColliderTrackData {
+	ColliderShape shape = ColliderShape::Plane;
+	float radius = 1.f;					///< sphere
+	glm::vec3 size{ 2.f };				///< box
+	bool inside = false;				///< keep particles in instead of out (the plane flips)
+	float bounce = 0.45f;				///< share of the speed kept along the normal
+	float friction = 0.2f;				///< share of the speed lost along the surface
+	float lifeLoss = 0.f;				///< share of the lifetime a hit costs; 1 = dies on contact
+
+	bool operator==(const ColliderTrackData&) const = default;
+};
+
+using TrackData = std::variant<ParticleTrackData, BakedParticleTrackData, MeshTrackData, SoundTrackData, EventTrackData,
+	ForceTrackData, ColliderTrackData>;
 
 struct Track {
 	uint32_t id = 0;
@@ -154,6 +258,9 @@ struct Track {
 	float localTime(float effectTime) const { return effectTime - start; }
 	/// Weight times the fade ramps, at track-local time.
 	float envelope(float local) const;
+
+	/// Force and collider tracks act on particles; they draw nothing.
+	bool affector() const { return type() == TrackType::Force || type() == TrackType::Collider; }
 
 	template <class T> T* as() { return std::get_if<T>(&data); }
 	template <class T> const T* as() const { return std::get_if<T>(&data); }

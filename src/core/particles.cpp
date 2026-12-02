@@ -7,17 +7,226 @@
 
 namespace fx {
 
-void ParticleSystem::reset(uint32_t seed)
+namespace {
+	const glm::vec3 kUp(0.f, 1.f, 0.f);
+	/// Hits slower than this cost no lifetime, so particles can rest on a floor.
+	const float kImpactSpeed = 0.3f;
+
+	bool isOne(const FloatCurve& c) { return !c.animated() && c.constant == 1.f; }
+	bool isZero(const FloatCurve& c) { return !c.animated() && c.constant == 0.f; }
+
+	glm::vec3 point(const glm::mat4& m, const glm::vec3& p) { return glm::vec3(m * glm::vec4(p, 1.f)); }
+	glm::vec3 dir(const glm::mat4& m, const glm::vec3& d) { return glm::vec3(m * glm::vec4(d, 0.f)); }
+
+	/// The rotation that takes +Y to the unit vector d.
+	glm::quat fromUp(const glm::vec3& d)
+	{
+		if (d.y < -0.9999f) return glm::angleAxis(glm::pi<float>(), glm::vec3(1.f, 0.f, 0.f));
+		return glm::normalize(glm::quat(1.f + d.y, d.z, 0.f, -d.x));
+	}
+}
+
+// ---------------------------------------------------------------------------
+// forces and colliders
+// ---------------------------------------------------------------------------
+
+glm::vec3 ForceField::at(const glm::vec3& p) const
 {
-	m_particles.clear();
-	m_rng.reseed(seed);
-	m_time = 0.f;
-	m_emitCarry = 0.f;
-	m_steps = 0;
-	m_nextId = 1;
-	m_burstDone = false;
-	m_haveLastXform = false;
-	m_lastXform = glm::mat4(1.f);
+	glm::vec3 to = pos - p;
+	// A vortex works on the distance from its axis, the others from the centre.
+	if (kind == ForceKind::Vortex) to -= axis * glm::dot(to, axis);
+	const float dist = glm::length(to);
+	if (radius > 0.f && dist >= radius) return glm::vec3(0.f);
+	float f = strength;
+	switch (falloff) {
+	case ForceFalloff::Constant: break;
+	case ForceFalloff::Linear:
+		if (radius > 0.f) f *= 1.f - dist / radius;
+		break;
+	case ForceFalloff::InverseSquare: f /= 1.f + dist * dist; break;
+	}
+	switch (kind) {
+	case ForceKind::Attractor: return dist > 1e-5f ? to * (f / dist) : glm::vec3(0.f);
+	case ForceKind::Repulser: return dist > 1e-5f ? to * (-f / dist) : glm::vec3(0.f);
+	case ForceKind::Vortex: return dist > 1e-5f ? glm::cross(axis, to) * (-f / dist) : glm::vec3(0.f);
+	case ForceKind::Wind: return axis * f;
+	}
+	return glm::vec3(0.f);
+}
+
+float CollisionShape::distance(const glm::vec3& p, glm::vec3& normal) const
+{
+	const glm::vec3 l = point(toLocal, p);
+	glm::vec3 n = kUp;
+	float d = 0.f;
+	switch (shape) {
+	case ColliderShape::Plane:
+		d = l.y;
+		break;
+	case ColliderShape::Sphere: {
+		const float len = glm::length(l);
+		if (len > 1e-6f) n = l / len;
+		d = len - radius;
+		break;
+	}
+	case ColliderShape::Box: {
+		const glm::vec3 q = glm::abs(l) - half;
+		const glm::vec3 sign(l.x < 0.f ? -1.f : 1.f, l.y < 0.f ? -1.f : 1.f, l.z < 0.f ? -1.f : 1.f);
+		const int axis = q.x > q.y ? (q.x > q.z ? 0 : 2) : (q.y > q.z ? 1 : 2);
+		const glm::vec3 out = glm::max(q, glm::vec3(0.f));
+		if (inside || q[axis] <= 0.f) {
+			// within the box, or kept in it: the nearest wall decides
+			n = glm::vec3(0.f);
+			n[axis] = sign[axis];
+			d = q[axis];
+		} else {
+			d = glm::length(out);
+			n = out / d * sign;
+		}
+		break;
+	}
+	}
+	if (inside) {
+		d = -d;
+		n = -n;
+	}
+	// Normals go back with the inverse transpose; the distance shrinks with it.
+	const glm::vec3 nw = glm::transpose(glm::mat3(toLocal)) * n;
+	const float k = glm::length(nw);
+	if (k < 1e-12f) {
+		normal = kUp;
+		return d;
+	}
+	normal = nw / k;
+	return d / k;
+}
+
+float CollisionShape::collide(glm::vec3& pos, glm::vec3& vel, float r) const
+{
+	glm::vec3 n;
+	const float d = distance(pos, n);
+	if (d >= r) return 0.f;
+	pos += n * (r - d);
+	const float vn = glm::dot(vel, n);
+	if (vn >= 0.f) return 0.f;
+	const glm::vec3 vt = vel - n * vn;
+	vel = vt * (1.f - friction) - n * (vn * bounce);
+	return -vn;
+}
+
+void buildEnvironment(const Effect& effect, float effectTime, SimEnvironment& out)
+{
+	out.clear();
+	for (const Track& t : effect.tracks) {
+		if (!t.affector() || !t.enabled || !t.contains(effectTime)) continue;
+		const float local = t.localTime(effectTime);
+		const glm::mat4 m = t.transform.eval(local);
+		if (const auto* f = t.as<ForceTrackData>()) {
+			const float strength = f->strength.eval(local) * t.envelope(local);
+			if (strength == 0.f && f->absorbRadius <= 0.f) continue;
+			const glm::vec3 axis = dir(m, f->kind == ForceKind::Wind ? glm::vec3(1.f, 0.f, 0.f) : kUp);
+			const float axisLen = glm::length(axis);
+			const float scale = std::max({ glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])) });
+			ForceField ff;
+			ff.kind = f->kind;
+			ff.falloff = f->falloff;
+			ff.pos = glm::vec3(m[3]);
+			ff.axis = axisLen > 1e-6f ? axis / axisLen : kUp;
+			ff.strength = strength;
+			ff.radius = std::max(0.f, f->radius) * scale;
+			ff.absorbRadius = std::max(0.f, f->absorbRadius) * scale;
+			out.forces.push_back(ff);
+		} else if (const auto* c = t.as<ColliderTrackData>()) {
+			if (std::abs(glm::determinant(m)) < 1e-12f) continue;	// squashed flat: nothing to hit
+			CollisionShape cs;
+			cs.shape = c->shape;
+			cs.toLocal = glm::inverse(m);
+			cs.radius = std::max(0.f, c->radius);
+			cs.half = glm::max(c->size, glm::vec3(0.f)) * 0.5f;
+			cs.inside = c->inside;
+			cs.bounce = std::clamp(c->bounce, 0.f, 1.f);
+			cs.friction = std::clamp(c->friction, 0.f, 1.f);
+			cs.lifeLoss = std::clamp(c->lifeLoss, 0.f, 1.f);
+			out.colliders.push_back(cs);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// emitting from a mesh
+// ---------------------------------------------------------------------------
+
+void EmitSurface::add(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c)
+{
+	const glm::vec3 n = glm::cross(b - a, c - a);
+	const float len = glm::length(n);
+	if (!(len > 1e-12f)) return;	// no area, or not a number
+	triangles.push_back({ a, b - a, c - a, n / len });
+	m_areas.push_back(len * 0.5f);
+}
+
+void EmitSurface::finish()
+{
+	double total = 0.0;
+	for (float a : m_areas) total += double(a);
+	cdf.resize(m_areas.size());
+	double sum = 0.0;
+	for (size_t i = 0; i < m_areas.size(); ++i) {
+		sum += double(m_areas[i]);
+		cdf[i] = float(sum / total);
+	}
+	if (!cdf.empty()) cdf.back() = 1.f;
+	m_areas.clear();
+	m_areas.shrink_to_fit();
+}
+
+void EmitSurface::sample(float pick, float u, float v, glm::vec3& pos, glm::vec3& normal) const
+{
+	if (triangles.empty() || cdf.size() != triangles.size()) return;
+	const size_t i = std::min(size_t(std::upper_bound(cdf.begin(), cdf.end(), pick) - cdf.begin()), triangles.size() - 1);
+	if (u + v > 1.f) {
+		u = 1.f - u;
+		v = 1.f - v;
+	}
+	const Triangle& t = triangles[i];
+	pos = t.a + t.ab * u + t.ac * v;
+	normal = t.normal;
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+float particleRandom(uint32_t id, uint32_t channel)
+{
+	uint32_t h = id * 0x9E3779B1u + channel * 0x85EBCA77u + 0x165667B1u;
+	h ^= h >> 15;
+	h *= 0x2C1B3C6Du;
+	h ^= h >> 12;
+	h *= 0x297A2D39u;
+	h ^= h >> 15;
+	return float(h >> 8) * (1.f / 16777216.f);
+}
+
+glm::quat meshParticleRotation(ParticleOrient orient, const glm::vec3& vel, float rotationDeg, uint32_t id,
+	const glm::vec3& up)
+{
+	const float angle = glm::radians(rotationDeg);
+	switch (orient) {
+	case ParticleOrient::Camera: {
+		const float y = particleRandom(id, 1) * 2.f - 1.f;
+		const float a = particleRandom(id, 2) * glm::two_pi<float>();
+		const float r = std::sqrt(std::max(0.f, 1.f - y * y));
+		return glm::angleAxis(angle, glm::vec3(r * std::cos(a), y, r * std::sin(a)));
+	}
+	case ParticleOrient::Velocity: {
+		const float speed = glm::length(vel);
+		return fromUp(speed > 1e-5f ? vel / speed : up) * glm::angleAxis(angle, kUp);
+	}
+	case ParticleOrient::Horizontal:
+	case ParticleOrient::Vertical: break;
+	}
+	return fromUp(up) * glm::angleAxis(angle, kUp);
 }
 
 glm::vec3 turbulenceField(const glm::vec3& p, float t)
@@ -31,56 +240,135 @@ glm::vec3 turbulenceField(const glm::vec3& p, float t)
 	};
 }
 
-void ParticleSystem::emit(const EmitterParams& p, const glm::mat4& emitter, const glm::vec3& emitterVel, float frac)
+// ---------------------------------------------------------------------------
+// the simulation
+// ---------------------------------------------------------------------------
+
+struct ParticleSystem::Now {
+	float radius, coneAngle, arc;
+	glm::vec3 boxSize;
+	float lifeMin, lifeMax, speedMin, speedMax;
+};
+
+void ParticleSystem::reset(uint32_t seed)
+{
+	m_particles.clear();
+	m_rng.reseed(seed);
+	m_time = 0.f;
+	m_emitCarry = 0.f;
+	m_steps = 0;
+	m_nextId = 1;
+	m_bursts = 0;
+	m_haveLastXform = false;
+	m_lastXform = glm::mat4(1.f);
+}
+
+// The order of the random draws below is part of the file format: changing
+// it changes what every saved effect looks like.
+void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat4& emitter, const glm::vec3& emitterVel,
+	float frac)
 {
 	if (int(m_particles.size()) >= p.maxParticles) return;
 	Particle pt;
 	pt.id = m_nextId++;
 
-	glm::vec3 pos(0.f), dir(0.f, 1.f, 0.f);
+	const float arc = glm::radians(now.arc);
+	glm::vec3 pos(0.f), heading(0.f, 1.f, 0.f);
 	switch (p.shape) {
 	case EmitterShape::Point:
-		dir = m_rng.direction();
+		heading = m_rng.direction();
 		break;
 	case EmitterShape::Sphere: {
-		dir = m_rng.direction();
-		const float r = p.emitFromSurface ? p.radius : p.radius * std::cbrt(m_rng.unit());
-		pos = dir * r;
+		heading = m_rng.direction();
+		const float r = p.emitFromSurface ? now.radius : now.radius * std::cbrt(m_rng.unit());
+		pos = heading * r;
 		break;
 	}
 	case EmitterShape::Cone: {
-		const float a = glm::radians(p.coneAngle) * std::sqrt(m_rng.unit());
-		const float phi = m_rng.range(0.f, glm::two_pi<float>());
-		dir = { std::sin(a) * std::cos(phi), std::cos(a), std::sin(a) * std::sin(phi) };
-		const float r = p.radius * std::sqrt(m_rng.unit());
+		const float a = glm::radians(now.coneAngle) * std::sqrt(m_rng.unit());
+		const float phi = m_rng.range(0.f, arc);
+		heading = { std::sin(a) * std::cos(phi), std::cos(a), std::sin(a) * std::sin(phi) };
+		const float r = now.radius * std::sqrt(m_rng.unit());
 		pos = { r * std::cos(phi), 0.f, r * std::sin(phi) };
 		break;
 	}
 	case EmitterShape::Box:
-		pos = glm::vec3(m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f)) * p.boxSize;
-		dir = glm::vec3(0.f, 1.f, 0.f);
+		if (p.emitFromSurface) {
+			// a face in proportion to its area, then a point on it
+			const glm::vec3 s = glm::abs(now.boxSize);
+			const glm::vec3 area(s.y * s.z, s.x * s.z, s.x * s.y);
+			const float pick = m_rng.unit() * (area.x + area.y + area.z);
+			const int axis = pick < area.x ? 0 : (pick < area.x + area.y ? 1 : 2);
+			pos = glm::vec3(m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f));
+			pos[axis] = pos[axis] < 0.f ? -0.5f : 0.5f;
+			pos *= now.boxSize;
+		} else {
+			pos = glm::vec3(m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f), m_rng.range(-0.5f, 0.5f)) * now.boxSize;
+		}
 		break;
 	case EmitterShape::Ring: {
-		const float phi = m_rng.range(0.f, glm::two_pi<float>());
+		const float phi = m_rng.range(0.f, arc);
 		const glm::vec3 radial(std::cos(phi), 0.f, std::sin(phi));
-		pos = radial * p.radius;
+		pos = radial * now.radius;
 		// outwards, tilted up by the cone angle
-		const float up = glm::radians(p.coneAngle);
-		dir = glm::normalize(radial * std::cos(up) + glm::vec3(0.f, std::sin(up), 0.f));
+		const float up = glm::radians(now.coneAngle);
+		heading = glm::normalize(radial * std::cos(up) + glm::vec3(0.f, std::sin(up), 0.f));
 		break;
 	}
+	case EmitterShape::Hemisphere: {
+		const float y = m_rng.unit();
+		const float phi = m_rng.range(0.f, arc);
+		const float flat = std::sqrt(std::max(0.f, 1.f - y * y));
+		heading = { flat * std::cos(phi), y, flat * std::sin(phi) };
+		const float r = p.emitFromSurface ? now.radius : now.radius * std::cbrt(m_rng.unit());
+		pos = heading * r;
+		break;
+	}
+	case EmitterShape::Line:
+		pos = { m_rng.range(-0.5f, 0.5f) * p.length, 0.f, 0.f };
+		break;
+	case EmitterShape::Torus: {
+		const float phi = m_rng.range(0.f, arc);
+		const float theta = m_rng.range(0.f, glm::two_pi<float>());
+		const float r = p.emitFromSurface ? p.tubeRadius : p.tubeRadius * std::sqrt(m_rng.unit());
+		const glm::vec3 radial(std::cos(phi), 0.f, std::sin(phi));
+		heading = radial * std::cos(theta) + glm::vec3(0.f, std::sin(theta), 0.f);
+		pos = radial * now.radius + heading * r;
+		break;
+	}
+	case EmitterShape::Mesh:
+		if (m_surface && !m_surface->empty()) {
+			const float pick = m_rng.unit(), u = m_rng.unit(), v = m_rng.unit();
+			m_surface->sample(pick, u, v, pos, heading);
+		} else {
+			heading = m_rng.direction();
+		}
+		break;
 	}
 
-	const float speed = m_rng.range(p.speedMin, p.speedMax);
-	pt.life = std::max(0.01f, m_rng.range(p.lifeMin, p.lifeMax));
+	switch (p.direction) {
+	case EmitDirection::Shape: break;
+	case EmitDirection::Outward:
+	case EmitDirection::Inward: {
+		const float len = glm::length(pos);
+		if (len > 1e-6f) heading = pos / len;
+		if (p.direction == EmitDirection::Inward) heading = -heading;
+		break;
+	}
+	case EmitDirection::Up: heading = kUp; break;
+	case EmitDirection::Random: heading = m_rng.direction(); break;
+	}
+
+	const float speed = m_rng.range(now.speedMin, now.speedMax);
+	pt.life = std::max(0.01f, m_rng.range(now.lifeMin, now.lifeMax));
 	pt.sizeScale = 1.f + m_rng.range(-p.sizeRandom, p.sizeRandom);
 	pt.rotation = m_rng.range(0.f, 360.f);
 	pt.spin = m_rng.range(p.spinMin, p.spinMax);
 
-	glm::vec3 vel = dir * speed;
+	glm::vec3 vel = heading * speed;
 	if (p.worldSpace) {
-		pos = glm::vec3(emitter * glm::vec4(pos, 1.f));
-		vel = glm::vec3(emitter * glm::vec4(vel, 0.f)) + emitterVel * p.inheritVelocity;
+		pos = point(emitter, pos);
+		vel = dir(emitter, vel) + emitterVel * p.inheritVelocity;
 	}
 	pt.pos = pos;
 	pt.vel = vel;
@@ -90,7 +378,7 @@ void ParticleSystem::emit(const EmitterParams& p, const glm::mat4& emitter, cons
 	m_particles.push_back(pt);
 }
 
-void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter)
+void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env)
 {
 	const float dt = kParticleStep;
 	const float t0 = float(m_steps) * dt;
@@ -101,31 +389,89 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter)
 	}
 	const glm::vec3 emitterVel = (glm::vec3(emitter[3]) - glm::vec3(m_lastXform[3])) / dt;
 
+	const glm::vec3 gravity = p.gravity.eval(t1);
+	const float turbulence = p.turbulence.eval(t1);
+	const float dragFactor = std::exp(-std::max(0.f, p.drag.eval(t1)) * dt);
+	const bool speedCurve = !isOne(p.speedOverLife), spinCurve = !isOne(p.spinOverLife);
+	const bool forces = env && !env->forces.empty() && p.forceScale != 0.f;
+	const bool colliders = env && !env->colliders.empty() && p.collide;
+	// Forces and colliders live in effect space; emitter-space particles
+	// visit it for them.
+	const bool convert = !p.worldSpace && (forces || colliders);
+	const glm::mat4 toEmitter = convert ? glm::inverse(emitter) : glm::mat4(1.f);
+	const float radius = std::max(0.f, p.collisionRadius);
+
 	// Age and move the living particles.
-	const float dragFactor = std::exp(-p.drag * dt);
 	size_t alive = 0;
 	for (size_t i = 0; i < m_particles.size(); ++i) {
 		Particle pt = m_particles[i];
 		pt.age += dt;
 		if (pt.age >= pt.life) continue;
-		glm::vec3 acc = p.gravity;
-		if (p.turbulence > 0.f)
-			acc += turbulenceField(pt.pos, t1) * p.turbulence;
+		glm::vec3 acc = gravity;
+		if (turbulence > 0.f)
+			acc += turbulenceField(pt.pos, t1) * turbulence;
+		if (forces) {
+			const glm::vec3 at = convert ? point(emitter, pt.pos) : pt.pos;
+			glm::vec3 push(0.f);
+			bool absorbed = false;
+			for (const ForceField& f : env->forces) {
+				if (f.absorbRadius > 0.f && glm::distance(at, f.pos) < f.absorbRadius) {
+					absorbed = true;
+					break;
+				}
+				push += f.at(at);
+			}
+			if (absorbed) continue;
+			acc += (convert ? dir(toEmitter, push) : push) * p.forceScale;
+		}
 		pt.vel = (pt.vel + acc * dt) * dragFactor;
-		pt.pos += pt.vel * dt;
-		pt.rotation += pt.spin * dt;
+		const float age = speedCurve || spinCurve ? std::clamp(pt.age / pt.life, 0.f, 1.f) : 0.f;
+		if (speedCurve) pt.pos += pt.vel * (p.speedOverLife.eval(age) * dt);
+		else pt.pos += pt.vel * dt;
+		if (spinCurve) pt.rotation += pt.spin * (p.spinOverLife.eval(age) * dt);
+		else pt.rotation += pt.spin * dt;
+		if (colliders) {
+			glm::vec3 pos = convert ? point(emitter, pt.pos) : pt.pos;
+			glm::vec3 vel = convert ? dir(emitter, pt.vel) : pt.vel;
+			const glm::vec3 pos0 = pos, vel0 = vel;
+			for (const CollisionShape& c : env->colliders) {
+				const float impact = c.collide(pos, vel, radius);
+				if (impact > kImpactSpeed && c.lifeLoss > 0.f) pt.age += c.lifeLoss * pt.life;
+			}
+			if (pos != pos0 || vel != vel0) {
+				pt.pos = convert ? point(toEmitter, pos) : pos;
+				pt.vel = convert ? dir(toEmitter, vel) : vel;
+			}
+			if (pt.age >= pt.life) continue;
+		}
 		m_particles[alive++] = pt;
 	}
 	m_particles.resize(alive);
 
-	// Emit: the burst once, then the rate.
-	if (!m_burstDone && p.burstCount > 0 && p.burstTime < t1 + 1e-6f) {
-		const int room = std::max(0, p.maxParticles - int(m_particles.size()));
-		for (int i = 0, n = std::min(p.burstCount, room); i < n; ++i)
-			emit(p, emitter, emitterVel, m_rng.unit());
-		m_burstDone = true;
+	Now now;
+	now.radius = p.radius.eval(t1);
+	now.coneAngle = p.coneAngle.eval(t1);
+	now.arc = std::clamp(p.arc.eval(t1), 0.f, 360.f);
+	now.boxSize = p.boxSize.eval(t1);
+	now.lifeMin = p.lifeMin.eval(t1);
+	now.lifeMax = p.lifeMax.eval(t1);
+	now.speedMin = p.speedMin.eval(t1);
+	now.speedMax = p.speedMax.eval(t1);
+
+	// Emit: the bursts, then the rate.
+	if (p.burstCount > 0) {
+		// Repeats come no faster than once a step.
+		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, dt) : 0.f;
+		const bool due = m_bursts == 0 ? p.burstTime < t1 + 1e-6f
+			: (interval > 0.f && p.burstTime + interval * float(m_bursts) < t1 + 1e-6f);
+		if (due) {
+			const int room = std::max(0, p.maxParticles - int(m_particles.size()));
+			for (int i = 0, n = std::min(p.burstCount, room); i < n; ++i)
+				emit(p, now, emitter, emitterVel, m_rng.unit());
+			++m_bursts;
+		}
 	}
-	const float rate = std::max(0.f, p.rate * p.rateScale.eval(t1));
+	const float rate = std::max(0.f, p.rate.eval(t1) * p.rateScale.eval(t1));
 	m_emitCarry += rate * dt;
 	// Cap the carry at the free room so a huge rate can't overflow the count.
 	const float room = float(std::max(0, p.maxParticles - int(m_particles.size())));
@@ -133,7 +479,7 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter)
 	const int count = int(m_emitCarry);
 	m_emitCarry -= float(count);
 	for (int i = 0; i < count; ++i)
-		emit(p, emitter, emitterVel, (float(i) + 0.5f) / float(count));
+		emit(p, now, emitter, emitterVel, (float(i) + 0.5f) / float(count));
 
 	m_lastXform = emitter;
 	++m_steps;
@@ -142,6 +488,8 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter)
 
 void ParticleSystem::visuals(const EmitterParams& p, const glm::mat4& toEffect, std::vector<ParticleVisual>& out) const
 {
+	const int tiles = std::clamp(p.tilesX, 1, 64) * std::clamp(p.tilesY, 1, 64);
+	const bool speedCurve = !isOne(p.speedOverLife), erode = !isZero(p.erosionOverLife);
 	out.reserve(out.size() + m_particles.size());
 	for (const Particle& pt : m_particles) {
 		const float a = std::clamp(pt.age / pt.life, 0.f, 1.f);
@@ -150,12 +498,23 @@ void ParticleSystem::visuals(const EmitterParams& p, const glm::mat4& toEffect, 
 		v.size = std::max(0.f, p.sizeOverLife.eval(a) * pt.sizeScale);
 		v.color = p.colorOverLife.eval(a);
 		v.rotation = pt.rotation;
+		if (erode) v.erosion = std::clamp(p.erosionOverLife.eval(a), 0.f, 1.f);
+		if (tiles > 1) {
+			int frame = 0;
+			switch (p.flipMode) {
+			case FlipbookMode::OverLife: frame = int(a * float(tiles)); break;
+			case FlipbookMode::Random: frame = int(particleRandom(pt.id, 3) * float(tiles)); break;
+			case FlipbookMode::Loop: frame = int(std::fmod(std::max(0.f, pt.age * p.flipFps), float(tiles))); break;
+			}
+			v.frame = float(std::clamp(frame, 0, tiles - 1));
+		}
+		const glm::vec3 vel = speedCurve ? pt.vel * p.speedOverLife.eval(a) : pt.vel;
 		if (p.worldSpace) {
 			v.pos = pt.pos;
-			v.vel = pt.vel;
+			v.vel = vel;
 		} else {
-			v.pos = glm::vec3(toEffect * glm::vec4(pt.pos, 1.f));
-			v.vel = glm::vec3(toEffect * glm::vec4(pt.vel, 0.f));
+			v.pos = point(toEffect, pt.pos);
+			v.vel = dir(toEffect, vel);
 		}
 		out.push_back(v);
 	}
