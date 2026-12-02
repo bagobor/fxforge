@@ -522,37 +522,43 @@ def torch_wind(path, seconds=5.0):
     write_wav(path, mix)
 
 
-def fire_explosion(path, seconds=2.6):
-    """A fireball bursting: a deep boom that drops in pitch and is driven
-    into saturation so it is felt, a sharp blast on top, the fire rolling out
-    and darkening, a long rumble and falling debris."""
+def fire_explosion(path, seconds=1.5):
+    """A fireball bursting, dry: the shock front hits first and hardest (a
+    Friedlander pressure pulse, a sharp push then the suction behind it),
+    with a falling kick under it for the chest, a crack on top, and a short
+    burst of fire that dies quickly instead of ringing on."""
     rnd = random.Random(51)
     n = int(RATE * seconds)
     out = [0.0] * n
-    roar_f, rumble_f, blast_f = Svf(), Svf(), Svf()
-    flick = smooth_noise(rnd, n, 11, periodic=False)
+    blast_f, fire_f = Svf(), Svf()
+    hp_in = hp_out = 0.0
+    hp_a = math.exp(-2 * math.pi * 24 / RATE)  # keeps the pulse's push, drops its DC
     phase = 0.0
+    T, b = 0.05, 1.3  # positive phase length and decay of the pressure pulse
     for i in range(n):
         t = i / RATE
-        attack = min(1.0, t / 0.004)
-        # the boom: 95 Hz falling to 34 Hz, overdriven for weight
-        phase += 2 * math.pi * (34 + 61 * math.exp(-t * 7)) / RATE
-        boom = math.tanh(3.2 * math.sin(phase) * math.exp(-t * 2.4)) * attack
-        # the blast: a bright crack for the first few tens of milliseconds
-        _, hp_bp, _ = blast_f.run(rnd.uniform(-1, 1), 2400, 0.6)
-        blast = hp_bp * attack * math.exp(-t * 55)
-        # the fireball rolling out: noise whose brightness falls as it cools
-        lp, _, _ = roar_f.run(rnd.uniform(-1, 1), 180 + 2200 * math.exp(-t * 3.0), 0.75)
-        roar = lp * attack * math.exp(-t * 1.6) * (0.75 + 0.25 * flick[i])
-        # a long low rumble under everything
-        rlp, _, _ = rumble_f.run(rnd.uniform(-1, 1), 90, 0.9)
-        rumble = rlp * min(1.0, t / 0.05) * math.exp(-t * 1.1)
-        out[i] = boom * 1.0 + blast * 0.9 + roar * 1.6 + rumble * 2.4
-    crackles(rnd, out, 45, int(RATE * 0.15), int(RATE * 1.4), 0.35, wrap=False)
-    crackles(rnd, out, 20, int(RATE * 1.4), n - RATE // 10, 0.15, wrap=False)
-    # glue it together: a soft limiter brings the tail up under the peak
-    out = [math.tanh(1.6 * v) for v in out]
-    fade = int(RATE * 0.25)
+        front = min(1.0, t / 0.0015)
+        # the shock front: overpressure that rises at once and falls through
+        # zero into the negative phase
+        x = t / T
+        pulse = front * (1 - x) * math.exp(-b * x) if x < 6 else 0.0
+        hp_out = hp_a * (hp_out + pulse - hp_in)
+        hp_in = pulse
+        # the kick: 150 Hz falling to 42 Hz, held at full strength for the
+        # first 50 ms so the push lasts
+        phase += 2 * math.pi * (42 + 108 * math.exp(-t * 16)) / RATE
+        kick = math.tanh(2.6 * math.sin(phase)) * front * math.exp(-max(0.0, t - 0.05) * 9)
+        # the crack riding on the front
+        _, bp, _ = blast_f.run(rnd.uniform(-1, 1), 2600, 0.7)
+        crack = bp * front * math.exp(-t * 70)
+        # the fire bursting out, darkening and gone within the second
+        lp, _, _ = fire_f.run(rnd.uniform(-1, 1), 220 + 2800 * math.exp(-t * 6), 0.8)
+        fire = lp * min(1.0, t / 0.01) * math.exp(-t * 5.0)
+        out[i] = hp_out * 2.6 + kick * 1.4 + crack * 0.7 + fire * 0.7
+    crackles(rnd, out, 18, int(RATE * 0.08), int(RATE * 0.7), 0.2, wrap=False)
+    # round off only the very top of the front so it stays loud
+    out = [math.tanh(1.3 * v) for v in out]
+    fade = int(RATE * 0.12)
     for i in range(fade):
         out[n - 1 - i] *= i / fade
     write_wav(path, out)
