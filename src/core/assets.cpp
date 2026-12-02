@@ -36,11 +36,147 @@ namespace {
 		const float ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
 		return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
 	}
+	// Octaves of value noise, each turned a little so the grid doesn't show; 0..1.
+	float fbm(float x, float y, int octaves, float seed)
+	{
+		float n = 0.f, amp = 0.5f, sum = 0.f;
+		x += seed;
+		y += seed * 0.7f;
+		for (int o = 0; o < octaves; ++o, amp *= 0.5f) {
+			n += amp * valueNoise(x, y);
+			sum += amp;
+			const float rx = 0.8f * x - 0.6f * y, ry = 0.6f * x + 0.8f * y;
+			x = rx * 2.03f + 3.1f;
+			y = ry * 2.03f + 1.7f;
+		}
+		return n / sum;
+	}
+	struct Texel {
+		float lum = 1.f;	///< brightness, multiplies the particle colour
+		float a = 0.f;
+	};
+
+	// An atlas of tiles x tiles frames, `tile` texels square. f(u, v, frame,
+	// frames) gives each texel, with u, v in -1..1 across the tile (v down).
+	template <class F>
+	ModelImage atlasImage(int tiles, int tile, F f)
+	{
+		const int size = tile * tiles, frames = tiles * tiles;
+		ModelImage img;
+		img.width = img.height = size;
+		img.rgba.assign(size_t(size * size * 4), 255);
+		for (int y = 0; y < size; ++y) {
+			for (int x = 0; x < size; ++x) {
+				const int frame = (y / tile) * tiles + x / tile;
+				const float u = (float(x % tile) + 0.5f) / float(tile) * 2.f - 1.f;
+				const float v = (float(y % tile) + 0.5f) / float(tile) * 2.f - 1.f;
+				const Texel t = f(u, v, frame, frames);
+				uint8_t* px = &img.rgba[size_t(y * size + x) * 4];
+				const uint8_t l = uint8_t(std::clamp(t.lum, 0.f, 1.f) * 255.f + 0.5f);
+				px[0] = px[1] = px[2] = l;
+				px[3] = uint8_t(std::clamp(t.a, 0.f, 1.f) * 255.f + 0.5f);
+			}
+		}
+		return img;
+	}
+
+	const int kHiTex = 128;
+
+	// A 4x4 looping flipbook of a churning ball of fire: the last frame runs
+	// into the first. Brighter texels are hotter.
+	ModelImage flameAtlas()
+	{
+		return atlasImage(4, kHiTex, [](float u, float v, int frame, int frames) {
+			const float t = float(frame) / float(frames);
+			// Two scrolls of the same noise, crossfaded, repeat with period 1.
+			auto loopFbm = [t](float x, float y, float speed, int octaves, float seed) {
+				const float a = fbm(x, y + t * speed, octaves, seed);
+				const float b = fbm(x, y + (t - 1.f) * speed, octaves, seed);
+				const float w = std::sqrt((1.f - t) * (1.f - t) + t * t);
+				return 0.5f + ((a * (1.f - t) + b * t) - 0.5f) / w;
+			};
+			const float wx = loopFbm(u * 1.6f, v * 1.6f, 1.4f, 3, 3.1f) - 0.5f;
+			const float wy = loopFbm(u * 1.6f, v * 1.6f, 1.4f, 3, 9.7f) - 0.5f;
+			const float d = loopFbm((u + wx * 0.7f) * 3.2f, (v + wy * 0.7f) * 3.2f, 3.2f, 4, 1.3f);
+			const float r = std::sqrt(u * u + v * v);
+			const float shape = 1.f - smoothstep(0.1f, 0.95f, r + (d - 0.5f) * 0.8f);
+			const float heat = shape * (0.45f + 1.0f * d);
+			Texel out;
+			out.a = smoothstep(0.04f, 0.3f, heat) * (1.f - smoothstep(0.9f, 1.f, r));
+			out.lum = 0.06f + 0.94f * smoothstep(0.12f, 1.1f, heat);
+			return out;
+		});
+	}
+
+	// A 4x4 atlas of a lumpy cloud of smoke rolling outwards and breaking
+	// up, first tile to last, lit from the top left as a bumpy dome.
+	ModelImage billowAtlas()
+	{
+		return atlasImage(4, kHiTex, [](float u, float v, int frame, int frames) {
+			const float k = float(frame) / float(frames - 1);
+			const float ang = 0.4f * k;	// the lumps roll round as it ages
+			const float ca = std::cos(ang), sa = std::sin(ang);
+			const float reach = 0.62f + 0.3f * k;
+			// height of the cloud's surface: a dome with lumps on it
+			auto height = [&](float x, float y) {
+				const float rx = ca * x - sa * y, ry = sa * x + ca * y;
+				const float r = std::sqrt(x * x + y * y) / reach;
+				const float dome = std::sqrt(std::max(0.f, 1.f - r * r));
+				return dome + 0.45f * fbm(rx * 2.6f, ry * 2.6f - k * 0.5f, 3, 2.3f)
+					+ 0.18f * fbm(rx * 7.f, ry * 7.f - k, 2, 6.1f);
+			};
+			const float e = 0.02f;
+			const float h = height(u, v);
+			const float nx = (height(u - e, v) - height(u + e, v)) / (2.f * e);
+			const float ny = (height(u, v - e) - height(u, v + e)) / (2.f * e);
+			const float nl = std::sqrt(nx * nx + ny * ny + 1.f);
+			// light from the top left, in front (v runs down)
+			const float lx = -0.45f, ly = -0.6f, lz = 0.66f;
+			const float lit = std::max(0.f, (nx * lx + ny * ly + lz) / nl);
+			const float r = std::sqrt(u * u + v * v);
+			const float edge = r - (fbm(ca * u * 2.4f, sa * u + ca * v * 2.4f, 3, 7.7f) - 0.5f) * 0.5f;
+			float dens = 1.f - smoothstep(reach * 0.5f, reach, edge);
+			const float fine = fbm(u * 5.f, v * 5.f + k * 1.3f, 3, 4.2f);
+			dens *= smoothstep(k * 0.6f - 0.1f, k * 0.6f + 0.25f, fine * 1.2f + (1.f - r) * 0.35f);	// holes open
+			Texel out;
+			out.a = std::clamp(dens * (0.75f + 0.4f * h), 0.f, 1.f) * (1.f - smoothstep(0.93f, 1.f, r));
+			out.lum = std::clamp(0.3f + 0.75f * lit, 0.f, 1.f);
+			return out;
+		});
+	}
+
+	// A wide soft halo with a hot middle, for bloom and light on the ground.
+	ModelImage glowImage()
+	{
+		return atlasImage(1, kHiTex, [](float u, float v, int, int) {
+			const float r = std::sqrt(u * u + v * v);
+			Texel out;
+			out.a = (0.7f * std::exp(-r * r * 16.f) + 0.35f * std::exp(-r * 4.2f)) * (1.f - smoothstep(0.8f, 1.f, r));
+			return out;
+		});
+	}
+
+	// A burn mark: dark, ragged, with streaks thrown out from the middle.
+	ModelImage scorchImage()
+	{
+		return atlasImage(1, kHiTex, [](float u, float v, int, int) {
+			const float r = std::sqrt(u * u + v * v);
+			const float dx = u / std::max(r, 1e-3f), dy = v / std::max(r, 1e-3f);
+			const float streak = fbm(dx * 2.5f + 5.f, dy * 2.5f + 5.f, 3, 2.f);
+			const float n = fbm(u * 4.f, v * 4.f, 4, 8.8f);
+			const float reach = 0.55f + 0.45f * smoothstep(0.3f, 0.7f, streak);
+			Texel out;
+			out.a = std::clamp((1.f - smoothstep(reach * 0.35f, reach, r + (n - 0.5f) * 0.25f)) * (0.6f + 0.6f * n),
+				0.f, 1.f) * (1.f - smoothstep(0.94f, 1.f, r));
+			out.lum = 0.08f + 0.5f * smoothstep(0.15f, 0.9f, r) * n;
+			return out;
+		});
+	}
 }
 
 const std::vector<std::string>& builtinParticleTextureNames()
 {
-	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star" };
+	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs", "flames", "billow", "glow", "scorch" };
 	return names;
 }
 
@@ -50,8 +186,44 @@ bool isBuiltinParticleTexture(const std::string& name)
 	return std::find(n.begin(), n.end(), name) != n.end();
 }
 
+namespace {
+	// A 4x4 atlas: one puff of smoke that swells, thins and breaks up from
+	// the first tile to the last.
+	ModelImage puffAtlas()
+	{
+		const int tiles = 4, size = kTex * tiles;
+		ModelImage img;
+		img.width = img.height = size;
+		img.rgba.assign(size_t(size * size * 4), 255);
+		for (int y = 0; y < size; ++y) {
+			for (int x = 0; x < size; ++x) {
+				const int tile = (y / kTex) * tiles + x / kTex;
+				const float k = float(tile) / float(tiles * tiles - 1);
+				const float u = (float(x % kTex) + 0.5f) / kTex * 2.f - 1.f;
+				const float v = (float(y % kTex) + 0.5f) / kTex * 2.f - 1.f;
+				const float r = std::sqrt(u * u + v * v);
+				// the noise drifts up and loosens as the puff ages
+				float n = 0.f, amp = 0.5f, f = 2.5f;
+				for (int o = 0; o < 4; ++o, amp *= 0.5f, f *= 2.f)
+					n += amp * valueNoise(u * f + 11.f, v * f + 5.f + k * 1.5f);
+				const float reach = 0.45f + 0.5f * k;
+				float a = (1.f - smoothstep(reach * 0.35f, reach, r)) * (0.5f + 0.9f * n);
+				a *= smoothstep(k * 0.75f - 0.15f, k * 0.75f + 0.2f, n * 1.6f);	// holes open up
+				a *= 1.f - smoothstep(0.92f, 1.f, r);
+				img.rgba[size_t(y * size + x) * 4 + 3] = uint8_t(std::clamp(a, 0.f, 1.f) * 255.f + 0.5f);
+			}
+		}
+		return img;
+	}
+}
+
 ModelImage builtinParticleTexture(const std::string& name)
 {
+	if (name == "puffs") return puffAtlas();
+	if (name == "flames") return flameAtlas();
+	if (name == "billow") return billowAtlas();
+	if (name == "glow") return glowImage();
+	if (name == "scorch") return scorchImage();
 	ModelImage img;
 	img.width = img.height = kTex;
 	img.rgba.assign(size_t(kTex * kTex * 4), 255);
@@ -70,6 +242,10 @@ ModelImage builtinParticleTexture(const std::string& name)
 				a = (1.f - smoothstep(0.35f, 1.f, r)) * (0.45f + 0.75f * n);
 			} else if (name == "ring") {
 				a = std::exp(-std::pow((r - 0.7f) / 0.1f, 2.f)) * (1.f - smoothstep(0.95f, 1.f, r));
+			} else if (name == "shard") {
+				// a hard-edged splinter, for cutout and lit sprites
+				const float d = std::abs(u) * 2.6f + std::abs(v + 0.25f * u) * 1.1f;
+				a = 1.f - smoothstep(0.92f, 1.f, d);
 			} else if (name == "star") {
 				const float ang = std::atan2(v, u);
 				const float arms = std::pow(std::abs(std::cos(ang * 2.f)), 12.f);
@@ -148,6 +324,52 @@ std::shared_ptr<const Model> AssetCache::model(const std::string& name, std::str
 	return get(m_models, name, error, [](const std::string& path, Model& m, std::string& err) { return m.load(path, err); });
 }
 
+std::shared_ptr<const EmitSurface> buildEmitSurface(const Model& model)
+{
+	auto surface = std::make_shared<EmitSurface>();
+	std::vector<glm::mat4> globals;
+	model.globals(model.restPose(), globals);
+	for (size_t n = 0; n < model.nodes.size(); ++n) {
+		const ModelNode& node = model.nodes[n];
+		if (node.mesh < 0 || size_t(node.mesh) >= model.meshes.size()) continue;
+		const glm::mat4 m = node.skin >= 0 ? glm::mat4(1.f) : globals[n];
+		for (const ModelPrimitive& prim : model.meshes[size_t(node.mesh)].primitives) {
+			for (uint32_t i = 0; i + 2 < prim.indexCount; i += 3) {
+				glm::vec3 corner[3];
+				bool ok = true;
+				for (uint32_t k = 0; k < 3 && ok; ++k) {
+					const size_t index = size_t(prim.firstIndex) + i + k;
+					ok = index < model.indices.size();
+					if (!ok) break;
+					const int64_t vertex = int64_t(prim.vertexOffset) + int64_t(model.indices[index]);
+					ok = vertex >= 0 && size_t(vertex) < model.vertices.size();
+					if (ok) corner[k] = glm::vec3(m * glm::vec4(model.vertices[size_t(vertex)].pos, 1.f));
+				}
+				if (ok) surface->add(corner[0], corner[1], corner[2]);
+			}
+		}
+	}
+	surface->finish();
+	return surface;
+}
+
+std::shared_ptr<const EmitSurface> AssetCache::emitSurface(const std::string& name, std::string* error)
+{
+	const auto m = model(name, error);
+	if (!m) return nullptr;
+	SurfaceEntry& entry = m_surfaces[resolve(name)];
+	if (!entry.surface || entry.model != m) {
+		entry.model = m;
+		entry.surface = buildEmitSurface(*m);
+	}
+	const auto& surface = entry.surface;
+	if (surface->empty()) {
+		if (error) *error = "no triangles in " + name;
+		return nullptr;
+	}
+	return surface;
+}
+
 std::shared_ptr<const BakeCache> AssetCache::bake(const std::string& name, std::string* error)
 {
 	return get(m_bakes, name, error, [](const std::string& path, BakeCache& b, std::string& err) { return b.load(path, err); });
@@ -180,6 +402,7 @@ std::shared_ptr<const ModelImage> AssetCache::texture(const std::string& name, s
 void AssetCache::invalidate(const std::string& name)
 {
 	const std::string path = resolve(name);
+	m_surfaces.erase(path);
 	m_models.erase(path);
 	m_bakes.erase(path);
 	m_textures.erase(path);
@@ -189,6 +412,7 @@ void AssetCache::invalidate(const std::string& name)
 
 void AssetCache::clear()
 {
+	m_surfaces.clear();
 	m_models.clear();
 	m_bakes.clear();
 	m_textures.clear();

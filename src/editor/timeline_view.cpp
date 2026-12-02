@@ -38,6 +38,8 @@ const char* typeLetter(TrackType t)
 	case TrackType::Mesh: return "M";
 	case TrackType::Sound: return "S";
 	case TrackType::Events: return "E";
+	case TrackType::Force: return "F";
+	case TrackType::Collider: return "C";
 	}
 	return "?";
 }
@@ -52,8 +54,8 @@ Box toggleBox(const Box& row, int i)	// i: 0 enabled, 1 solo
 
 int TimelineView::rowAt(float y) const
 {
-	const float top = m_area.y0 + kRulerHeight - m_scroll;
-	if (y < m_area.y0 + kRulerHeight)
+	const float top = rowsTop() - m_scroll;
+	if (y < rowsTop())
 		return -1;
 	const int i = int(std::floor((y - top) / kRowHeight));
 	return i >= 0 && i < int(m_app.doc().effect.tracks.size()) ? i : -1;
@@ -61,7 +63,7 @@ int TimelineView::rowAt(float y) const
 
 Box TimelineView::rowBox(int i) const
 {
-	const float y = m_area.y0 + kRulerHeight - m_scroll + float(i) * kRowHeight;
+	const float y = rowsTop() - m_scroll + float(i) * kRowHeight;
 	return { m_area.x0, y, m_area.x1, y + kRowHeight };
 }
 
@@ -72,7 +74,7 @@ void TimelineView::draw(Painter& p, const Box& area)
 	p.rect(area, theme::panel);
 
 	// track rows
-	const Box rows{ area.x0, area.y0 + kRulerHeight, area.x1, area.y1 };
+	const Box rows{ area.x0, rowsTop(), area.x1, area.y1 };
 	p.pushClip(rows);
 	for (size_t i = 0; i < doc.effect.tracks.size(); ++i)
 		drawTrack(p, doc.effect.tracks[i], int(i));
@@ -86,6 +88,7 @@ void TimelineView::draw(Painter& p, const Box& area)
 	p.popClip();
 
 	drawRuler(p, { area.x0, area.y0, area.x1, area.y0 + kRulerHeight });
+	drawStages(p, { area.x0, area.y0 + kRulerHeight, area.x1, rowsTop() });
 
 	// header column border and playhead
 	p.line({ contentX0(), area.y0 }, { contentX0(), area.y1 }, theme::border);
@@ -95,6 +98,15 @@ void TimelineView::draw(Painter& p, const Box& area)
 		p.line({ px, area.y0 }, { px, area.y1 }, theme::playhead, 1.5f);
 		p.diamond({ px, area.y0 + 6.f }, 6.f, theme::playhead);
 		p.popClip();
+	}
+	// the lap fading in during a loop crossfade
+	if (const float ht = m_app.crossfadeTime(); ht >= 0.f) {
+		const float hx = doc.view.toX(ht, contentX0());
+		if (hx >= contentX0() && hx <= area.x1) {
+			p.pushClip({ contentX0(), area.y0, area.x1, area.y1 });
+			p.line({ hx, area.y0 }, { hx, area.y1 }, theme::withAlpha(theme::playhead, 0.45f), 1.f);
+			p.popClip();
+		}
 	}
 	p.frame(area, theme::border);
 }
@@ -125,6 +137,99 @@ void TimelineView::drawRuler(Painter& p, const Box& r)
 	}
 	p.popClip();
 	p.line({ r.x0, r.y1 }, { r.x1, r.y1 }, theme::border);
+}
+
+void TimelineView::drawStages(Painter& p, const Box& r)
+{
+	Document& doc = m_app.doc();
+	const Effect& e = doc.effect;
+	p.rect(r, theme::panelAlt);
+	p.text({ r.x0 + 8.f, r.y0, r.x0 + kHeaderWidth, r.y1 }, "STAGES", theme::dim, Align::Left, true);
+	const Box c{ contentX0(), r.y0, r.x1, r.y1 };
+	p.pushClip(c);
+	if (e.stages.empty())
+		p.text({ c.x0 + 8.f, r.y0, r.x1, r.y1 }, "double-click to add a stage", theme::withAlpha(theme::dim, 0.7f), Align::Left, true);
+	const int playing = e.stageAt(m_app.time());
+	for (size_t i = 0; i < e.stages.size(); ++i) {
+		const Stage& s = e.stages[i];
+		const float x0 = doc.view.toX(s.start, c.x0);
+		const float x1 = doc.view.toX(e.stageEnd(int(i)), c.x0);
+		const Box seg{ x0, r.y0 + 2.f, std::max(x1, x0 + 2.f), r.y1 - 2.f };
+		const glm::vec4 base = s.loop ? theme::accent : theme::select;
+		p.rect(seg, theme::withAlpha(base, int(i) == playing ? 0.42f : 0.22f));
+		p.rect({ seg.x0, seg.y0, seg.x0 + 2.f, seg.y1 }, base);	// where it starts: drag to move
+		// a looping stage's crossfade: its last seconds overlap its first
+		if (const float cf = e.stageCrossfade(int(i)); cf > 0.f) {
+			const float xa = doc.view.toX(s.start + cf, c.x0), xb = doc.view.toX(e.stageEnd(int(i)) - cf, c.x0);
+			p.rect({ seg.x0 + 2.f, seg.y0, std::max(xa, seg.x0 + 2.f), seg.y1 }, theme::withAlpha(base, 0.18f));
+			p.rect({ xb, seg.y0, seg.x1, seg.y1 }, theme::withAlpha(base, 0.18f));
+		}
+		const bool selected = doc.sel.track == 0 && doc.sel.stage == int(i);
+		if (selected) p.frame(seg, theme::text);
+		const std::string label = std::to_string(i + 1) + " " + s.name + (s.loop ? "  (loop)" : "");
+		p.text({ seg.x0 + 6.f, r.y0, std::max(seg.x1 - 2.f, seg.x0 + 6.f), r.y1 }, label, theme::text, Align::Left, true);
+	}
+	p.popClip();
+	p.line({ r.x0, r.y1 - 0.5f }, { r.x1, r.y1 - 0.5f }, theme::border);
+}
+
+void TimelineView::stageMouseDown(const MouseEvent& e, float t)
+{
+	Document& doc = m_app.doc();
+	Effect& fx = doc.effect;
+	const float cx = contentX0();
+	if (e.pos.x < cx) {
+		if (e.button == 0) doc.select(0);
+		return;
+	}
+	// the stage under the pointer, preferring a start edge within reach
+	int at = -1, edge = -1;
+	for (size_t i = 0; i < fx.stages.size(); ++i) {
+		const float x0 = doc.view.toX(fx.stages[i].start, cx);
+		const float x1 = doc.view.toX(fx.stageEnd(int(i)), cx);
+		if (std::abs(e.pos.x - x0) <= 6.f) edge = int(i);
+		if (e.pos.x >= x0 && e.pos.x < x1) at = int(i);
+	}
+	const int pick = edge >= 0 ? edge : at;
+	auto selectStage = [&](int i) {
+		doc.select(0);
+		doc.sel.stage = i;
+		doc.refresh();
+	};
+	if (e.button == 1) {
+		m_menuStage = pick;
+		m_menuTime = snapTime(std::clamp(t, 0.f, fx.duration));
+		m_stageMenu.clear();
+		std::vector<std::string> items;
+		if (pick >= 0) {
+			selectStage(pick);
+			items.push_back(fx.stages[size_t(pick)].loop ? "Play once" : "Loop");
+			m_stageMenu.push_back("stage-loop");
+			items.push_back("Delete stage");
+			m_stageMenu.push_back("delete-stage");
+		}
+		items.push_back("Add stage here");
+		m_stageMenu.push_back("add-stage");
+		m_app.showMenu("timeline.stage", items);
+		return;
+	}
+	if (e.button != 0)
+		return;
+	if (e.doubleClick) {
+		if (t >= 0.f && t <= fx.duration) m_app.command("add-stage", { formatNumber(e.mods.shift ? t : snapTime(t), 4) });
+		return;
+	}
+	if (pick < 0)
+		return;
+	selectStage(pick);
+	if (edge >= 0) {
+		m_drag = Drag::Stage;
+		m_dragStage = edge;
+		m_grabTime = t;
+		m_origStart = fx.stages[size_t(edge)].start;
+	} else {
+		m_app.seek(fx.stages[size_t(pick)].start);
+	}
 }
 
 void TimelineView::drawTrack(Painter& p, const Track& t, int index)
@@ -225,6 +330,10 @@ void TimelineView::mouseDown(const MouseEvent& e)
 		}
 		return;
 	}
+	if (e.pos.y < rowsTop()) {
+		stageMouseDown(e, t);
+		return;
+	}
 	const int row = rowAt(e.pos.y);
 	if (row < 0) {
 		if (e.button == 0 && e.pos.x < cx)
@@ -310,6 +419,18 @@ void TimelineView::mouseDrag(const MouseEvent& e)
 		m_app.seek(std::clamp(t, 0.f, doc.effect.duration));
 		return;
 	}
+	if (m_drag == Drag::Stage) {
+		// between its neighbours, so the order never changes mid-drag and
+		// every stage stays at least a step long
+		std::vector<Stage>& st = doc.effect.stages;
+		if (m_dragStage < 0 || m_dragStage >= int(st.size())) return;
+		const size_t i = size_t(m_dragStage);
+		const float lo = i > 0 ? st[i - 1].start + kMinStageLength : 0.f;
+		const float hi = (i + 1 < st.size() ? st[i + 1].start : doc.effect.duration) - kMinStageLength;
+		if (hi < lo) return;	// no room to move
+		st[i].start = std::clamp(snap(m_origStart + t - m_grabTime), lo, hi);
+		return;
+	}
 	Track* tr = doc.effect.find(m_dragTrack);
 	if (!tr)
 		return;
@@ -345,7 +466,7 @@ void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 	Document& doc = m_app.doc();
 	if (pos.x < contentX0() || mods.shift) {
 		const float rowsH = float(doc.effect.tracks.size()) * kRowHeight;
-		const float visible = m_area.h() - kRulerHeight;
+		const float visible = m_area.h() - kRulerHeight - kStageHeight;
 		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, std::max(0.f, rowsH - visible + 8.f));
 		return;
 	}
@@ -354,6 +475,13 @@ void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 
 void TimelineView::menu(const std::string& id, int index)
 {
+	if (id == "timeline.stage") {
+		if (index < 0 || index >= int(m_stageMenu.size())) return;
+		const std::string& cmd = m_stageMenu[size_t(index)];
+		if (cmd == "add-stage") m_app.command(cmd, { formatNumber(m_menuTime, 4) });
+		else m_app.command(cmd, { std::to_string(m_menuStage) });
+		return;
+	}
 	if (id != "timeline.track")
 		return;
 	Document& doc = m_app.doc();

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace fx {
 
@@ -41,12 +42,12 @@ namespace {
 		}
 		Property& flag(const std::string& id, const std::string& label, bool* v) { return add(PropKind::Bool, id, label, v); }
 		Property& text(const std::string& id, const std::string& label, std::string* v) { return add(PropKind::Text, id, label, v); }
-		template <class E, size_t N>
-		Property& enumeration(const std::string& id, const std::string& label, E* v, const char* const (&names)[N])
+		template <class E>
+		Property& enumeration(const std::string& id, const std::string& label, E* v)
 		{
 			static_assert(sizeof(E) == 1, "enums are stored as one byte");
 			Property& p = add(PropKind::Enum, id, label, v);
-			p.options.assign(names, names + N);
+			p.options.assign(std::begin(EnumNames<E>::names), std::end(EnumNames<E>::names));
 			return p;
 		}
 		Property& vec3(const std::string& id, const std::string& label, glm::vec3* v, float step = 0.1f)
@@ -80,54 +81,98 @@ namespace {
 		}
 	};
 
-	const char* const kBlend[] = { "alpha", "additive", "premultiplied", "multiply" };
-	const char* const kShape[] = { "point", "sphere", "cone", "box", "ring" };
+	Property& overLife(Property& p)
+	{
+		p.normalized = true;
+		return p;
+	}
 
-	void emitterProps(Builder& b, EmitterParams& e, bool withLook)
+	// The look of a particle: shared by dynamic emitters and by the source of
+	// a baked track. A bake stores each particle's size, colour, atlas tile
+	// and erosion, so a baked track lists only what is applied when drawing.
+	void lookProps(Builder& b, EmitterParams& e, bool baked)
+	{
+		b.section("Look");
+		if (!baked) {
+			Property& tex = b.text("texture", "texture", &e.texture);
+			tex.options = builtinParticleTextureNames();
+			tex.isFile = true;
+		}
+		b.text("mesh", "mesh", &e.mesh).isFile = true;
+		if (!baked) {
+			overLife(b.fcurve("sizeOverLife", "size over life", &e.sizeOverLife, 0.f, 1000.f, 0.02f));
+			b.num("sizeRandom", "size random", &e.sizeRandom, 0.f, 1.f, 0.05f);
+			overLife(b.ccurve("colorOverLife", "color over life", &e.colorOverLife));
+		}
+		b.enumeration("orient", "orientation", &e.orient);
+		if (!baked) b.num("stretch", "stretch", &e.stretch, 0.f, 100.f, 0.05f);
+
+		b.section("Material");
+		b.enumeration("shading", "shading", &e.shading);
+		b.num("emissive", "emissive", &e.emissive, 0.f, 100.f, 0.1f);
+		if (!baked) {
+			b.integer("tilesX", "atlas columns", &e.tilesX, 1, 64);
+			b.integer("tilesY", "atlas rows", &e.tilesY, 1, 64);
+			b.enumeration("flipMode", "atlas frame", &e.flipMode);
+			b.num("flipFps", "atlas fps", &e.flipFps, 0.f, 240.f, 1.f);
+			overLife(b.fcurve("erosionOverLife", "erosion over life", &e.erosionOverLife, 0.f, 1.f, 0.02f));
+		}
+		b.num("softEdge", "erosion edge", &e.softEdge, 0.f, 1.f, 0.01f);
+	}
+
+	void emitterProps(Builder& b, EmitterParams& e)
 	{
 		b.section("Emission");
-		b.num("rate", "rate /s", &e.rate, 0.f, 10000.f, 1.f);
+		b.fcurve("rate", "rate /s", &e.rate, 0.f, 10000.f, 1.f);
 		b.fcurve("rateScale", "rate scale", &e.rateScale, 0.f, 100.f);
 		b.integer("burstCount", "burst count", &e.burstCount, 0, 100000);
 		b.num("burstTime", "burst time", &e.burstTime, 0.f, 1000.f, 0.05f);
+		b.num("burstInterval", "burst every", &e.burstInterval, 0.f, 1000.f, 0.05f);
 		b.integer("maxParticles", "max particles", &e.maxParticles, 1, 200000);
 		Property& seed = b.add(PropKind::Uint, "seed", "seed", &e.seed);
 		seed.min = 0.f;
 		seed.max = 4e9f;
 		seed.step = 1.f;
 
+		// Only the rows the chosen shape reads.
+		const EmitterShape s = e.shape;
+		const bool round = s == EmitterShape::Sphere || s == EmitterShape::Hemisphere || s == EmitterShape::Cone
+			|| s == EmitterShape::Ring || s == EmitterShape::Torus;
 		b.section("Shape");
-		b.enumeration("shape", "shape", &e.shape, kShape);
-		b.num("radius", "radius", &e.radius, 0.f, 1000.f, 0.02f);
-		b.num("coneAngle", "cone angle", &e.coneAngle, 0.f, 180.f, 1.f);
-		b.vec3("boxSize", "box size", &e.boxSize);
-		b.flag("emitFromSurface", "surface only", &e.emitFromSurface);
+		b.enumeration("shape", "shape", &e.shape);
+		if (s == EmitterShape::Mesh) b.text("shapeMesh", "emit from", &e.shapeMesh).isFile = true;
+		if (round) b.fcurve("radius", "radius", &e.radius, 0.f, 1000.f, 0.02f);
+		if (s == EmitterShape::Torus) b.num("tubeRadius", "tube radius", &e.tubeRadius, 0.f, 1000.f, 0.01f);
+		if (s == EmitterShape::Cone || s == EmitterShape::Ring)
+			b.fcurve("coneAngle", s == EmitterShape::Ring ? "tilt" : "cone angle", &e.coneAngle, 0.f, 180.f, 1.f);
+		if (round && s != EmitterShape::Sphere) b.fcurve("arc", "arc", &e.arc, 0.f, 360.f, 5.f);
+		if (s == EmitterShape::Box) b.vcurve("boxSize", "box size", &e.boxSize);
+		if (s == EmitterShape::Line) b.num("length", "length", &e.length, 0.f, 1000.f, 0.05f);
+		if (s == EmitterShape::Sphere || s == EmitterShape::Hemisphere || s == EmitterShape::Box || s == EmitterShape::Torus)
+			b.flag("emitFromSurface", "surface only", &e.emitFromSurface);
+		b.enumeration("direction", "direction", &e.direction);
 
 		b.section("Motion");
-		b.num("lifeMin", "life min", &e.lifeMin, 0.01f, 1000.f, 0.05f);
-		b.num("lifeMax", "life max", &e.lifeMax, 0.01f, 1000.f, 0.05f);
-		b.num("speedMin", "speed min", &e.speedMin, -1000.f, 1000.f, 0.1f);
-		b.num("speedMax", "speed max", &e.speedMax, -1000.f, 1000.f, 0.1f);
-		b.vec3("gravity", "gravity", &e.gravity);
-		b.num("drag", "drag", &e.drag, 0.f, 100.f, 0.05f);
-		b.num("turbulence", "turbulence", &e.turbulence, 0.f, 1000.f, 0.1f);
+		b.fcurve("lifeMin", "life min", &e.lifeMin, 0.01f, 1000.f, 0.05f);
+		b.fcurve("lifeMax", "life max", &e.lifeMax, 0.01f, 1000.f, 0.05f);
+		b.fcurve("speedMin", "speed min", &e.speedMin, -1000.f, 1000.f, 0.1f);
+		b.fcurve("speedMax", "speed max", &e.speedMax, -1000.f, 1000.f, 0.1f);
+		overLife(b.fcurve("speedOverLife", "speed over life", &e.speedOverLife, -100.f, 100.f, 0.05f));
+		b.vcurve("gravity", "gravity", &e.gravity);
+		b.fcurve("drag", "drag", &e.drag, 0.f, 100.f, 0.05f);
+		b.fcurve("turbulence", "turbulence", &e.turbulence, 0.f, 1000.f, 0.1f);
 		b.num("spinMin", "spin min", &e.spinMin, -10000.f, 10000.f, 5.f);
 		b.num("spinMax", "spin max", &e.spinMax, -10000.f, 10000.f, 5.f);
+		overLife(b.fcurve("spinOverLife", "spin over life", &e.spinOverLife, -100.f, 100.f, 0.05f));
 		b.flag("worldSpace", "world space", &e.worldSpace);
 		b.num("inheritVelocity", "inherit velocity", &e.inheritVelocity, 0.f, 10.f, 0.05f);
 
-		b.section("Look");
-		if (withLook) {
-			Property& tex = b.text("texture", "texture", &e.texture);
-			tex.options = builtinParticleTextureNames();
-			tex.isFile = true;
-		}
-		Property& size = b.fcurve("sizeOverLife", "size over life", &e.sizeOverLife, 0.f, 1000.f, 0.02f);
-		size.normalized = true;
-		b.num("sizeRandom", "size random", &e.sizeRandom, 0.f, 1.f, 0.05f);
-		Property& col = b.ccurve("colorOverLife", "color over life", &e.colorOverLife);
-		col.normalized = true;
-		if (withLook) b.num("stretch", "stretch", &e.stretch, 0.f, 100.f, 0.05f);
+		b.section("Forces and collisions");
+		b.num("forceScale", "force scale", &e.forceScale, -100.f, 100.f, 0.05f);
+		b.flag("collide", "collide", &e.collide);
+		b.num("collisionRadius", "collision radius", &e.collisionRadius, 0.f, 1000.f, 0.01f);
+
+		lookProps(b, e, false);
 	}
 
 	template <class F>
@@ -158,10 +203,20 @@ std::vector<Property> effectProperties(Effect& e)
 	b.text("name", "name", &e.name);
 	b.num("duration", "duration", &e.duration, 0.05f, 600.f, 0.1f);
 	b.flag("loop", "loop", &e.loop);
+	b.num("loopCrossfade", "loop crossfade", &e.loopCrossfade, 0.f, 300.f, 0.05f);
 	Property& bg = b.vec3("background", "background", &e.previewBackground, 0.02f);
 	bg.isColor = true;
 	bg.min = 0.f;
 	bg.max = 1.f;
+	for (size_t i = 0; i < e.stages.size(); ++i) {
+		Stage& s = e.stages[i];
+		b.prefix = "stage" + std::to_string(i) + ".";
+		b.section("Stage " + std::to_string(i + 1));
+		b.text("name", "name", &s.name);
+		b.num("start", "start", &s.start, 0.f, 600.f, 0.05f);
+		b.flag("loop", "loop", &s.loop);
+		b.num("crossfade", "crossfade", &s.crossfade, 0.f, 300.f, 0.05f);
+	}
 	return props;
 }
 
@@ -179,8 +234,10 @@ std::vector<Property> trackProperties(Track& t)
 	b.num("fadeOut", "fade out", &t.fadeOut, 0.f, 600.f, 0.05f);
 	b.fcurve("weight", "weight", &t.weight, 0.f, 10.f);
 	if (t.type() != TrackType::Sound && t.type() != TrackType::Events) {
-		b.ccurve("tint", "tint", &t.tint);
-		b.enumeration("blend", "blend", &t.blend, kBlend);
+		if (!t.affector()) {
+			b.ccurve("tint", "tint", &t.tint);
+			b.enumeration("blend", "blend", &t.blend);
+		}
 		b.section("Transform");
 		b.vcurve("position", "position", &t.transform.position);
 		b.vcurve("rotation", "rotation", &t.transform.rotation, 5.f);
@@ -189,7 +246,7 @@ std::vector<Property> trackProperties(Track& t)
 
 	if (auto* p = t.as<ParticleTrackData>()) {
 		b.prefix = "emitter.";
-		emitterProps(b, p->emitter, true);
+		emitterProps(b, p->emitter);
 	} else if (auto* bk = t.as<BakedParticleTrackData>()) {
 		b.prefix = "baked.";
 		b.section("Baked particles");
@@ -200,6 +257,9 @@ std::vector<Property> trackProperties(Track& t)
 		tex.isFile = true;
 		b.num("stretch", "stretch", &bk->stretch, 0.f, 100.f, 0.05f);
 		b.flag("loopCache", "loop cache", &bk->loopCache);
+		// The rest of the look is the source emitter's and needs no re-bake.
+		b.prefix = "baked.source.";
+		lookProps(b, bk->source, true);
 	} else if (auto* m = t.as<MeshTrackData>()) {
 		b.prefix = "mesh.";
 		b.section("Mesh");
@@ -219,6 +279,28 @@ std::vector<Property> trackProperties(Track& t)
 		b.fcurve("volume", "volume", &s->volume, 0.f, 4.f);
 		b.num("pitch", "pitch", &s->pitch, 0.05f, 8.f, 0.05f);
 		b.flag("loop", "loop", &s->loop);
+	} else if (auto* f = t.as<ForceTrackData>()) {
+		b.prefix = "force.";
+		b.section("Force");
+		b.enumeration("kind", "kind", &f->kind);
+		b.fcurve("strength", "strength", &f->strength, -1000.f, 1000.f, 0.1f);
+		b.num("radius", "radius", &f->radius, 0.f, 1000.f, 0.05f);
+		b.enumeration("falloff", "falloff", &f->falloff);
+		b.num("absorbRadius", "absorb radius", &f->absorbRadius, 0.f, 1000.f, 0.02f);
+	} else if (auto* c = t.as<ColliderTrackData>()) {
+		b.prefix = "collider.";
+		b.section("Collider");
+		b.enumeration("shape", "shape", &c->shape);
+		if (c->shape == ColliderShape::Sphere) b.num("radius", "radius", &c->radius, 0.f, 1000.f, 0.05f);
+		if (c->shape == ColliderShape::Box) {
+			Property& size = b.vec3("size", "size", &c->size);
+			size.min = 0.f;
+			size.max = 1000.f;
+		}
+		b.flag("inside", c->shape == ColliderShape::Plane ? "flip side" : "keep inside", &c->inside);
+		b.num("bounce", "bounce", &c->bounce, 0.f, 1.f, 0.05f);
+		b.num("friction", "friction", &c->friction, 0.f, 1.f, 0.05f);
+		b.num("lifeLoss", "life loss", &c->lifeLoss, 0.f, 1.f, 0.05f);
 	} else if (auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			EventKey& k = ev->events[i];

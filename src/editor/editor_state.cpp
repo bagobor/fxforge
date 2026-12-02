@@ -49,6 +49,13 @@ bool Document::save(const std::string& file, std::string& error)
 
 void Document::commit()
 {
+	// Stage starts edited out of order (in the inspector) settle here, when
+	// no edit is in progress.
+	// So do stages left on top of each other or past a shortened effect.
+	if (!effect.stagesSettled()) {
+		effect.sortStages(&sel.stage);
+		refresh();
+	}
 	std::string now = saveEffectString(effect);
 	if (now == m_snapshot)
 		return;
@@ -99,6 +106,7 @@ void Document::select(uint32_t trackId)
 	sel.track = trackId;
 	sel.key = -1;
 	sel.event = -1;
+	sel.stage = -1;
 	refresh();
 	// keep the curve view on the same kind of property when it exists
 	if (!prop())
@@ -126,6 +134,8 @@ void Document::refresh()
 	} else {
 		sel.event = -1;
 	}
+	if (t || sel.stage >= int(effect.stages.size()))
+		sel.stage = -1;
 }
 
 float Document::propTime(const Property& p, float effectTime)

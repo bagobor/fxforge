@@ -137,7 +137,8 @@ if(FXFORGE_BUILD_EDITOR)
 	FetchContent_MakeAvailable(gamegui glfw)
 
 	# Shaders: GLSL -> SPIR-V -> C headers in the build tree.
-	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag)
+	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag
+		particle_mesh.vert particle_mesh.frag)
 	set(FX_SHADER_HEADERS)
 	foreach(shader ${FX_SHADERS})
 		string(REPLACE "." "_" var ${shader})

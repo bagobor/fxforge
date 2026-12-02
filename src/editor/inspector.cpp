@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 namespace fx {
 
@@ -56,9 +57,20 @@ void appendUtf8(std::string& s, unsigned cp)
 	else { s += char(0xF0 | (cp >> 18)); s += char(0x80 | ((cp >> 12) & 0x3F)); s += char(0x80 | ((cp >> 6) & 0x3F)); s += char(0x80 | (cp & 0x3F)); }
 }
 
+bool endsWith(const std::string& s, const char* tail)
+{
+	const size_t n = std::char_traits<char>::length(tail);
+	return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+/// A particle's mesh or an emitter's shape mesh, of a live or a baked track.
+bool isParticleModel(const Property& p) { return endsWith(p.id, ".mesh") || endsWith(p.id, ".shapeMesh"); }
+/// File properties that may be left empty, offered as "-".
+bool optionalFile(const Property& p) { return endsWith(p.id, ".mesh"); }
+
 std::vector<std::string> fileExtensions(const Property& p)
 {
-	if (p.id == "mesh.model") return { ".glb", ".gltf" };
+	if (p.id == "mesh.model" || isParticleModel(p)) return { ".glb", ".gltf" };
 	if (p.id == "sound.file") return { ".wav", ".mp3", ".flac" };
 	return { ".png", ".jpg", ".jpeg", ".tga" };
 }
@@ -360,7 +372,7 @@ void Inspector::mouseDown(const MouseEvent& e)
 			if (prop->isFile)
 				for (const std::string& f : m_app.listFiles(fileExtensions(*prop)))
 					m_menuChoices.push_back(f);
-			if (prop->id == "mesh.clipA" || prop->id == "mesh.clipB")
+			if (prop->id == "mesh.clipA" || prop->id == "mesh.clipB" || optionalFile(*prop))
 				m_menuChoices.insert(m_menuChoices.begin(), "-");
 		}
 		if (m_menuChoices.empty()) {
@@ -444,8 +456,13 @@ void Inspector::menu(const std::string& id, int index)
 	if (id == "inspector.choice") {
 		if (index >= int(m_menuChoices.size()))
 			return;
-		if (prop->kind == PropKind::Enum) setEnum(*prop, index);
-		else setText(*prop, m_menuChoices[size_t(index)] == "-" && prop->id == "mesh.clipB" ? std::string() : m_menuChoices[size_t(index)]);
+		if (prop->kind == PropKind::Enum) {
+			setEnum(*prop, index);
+			doc.refresh();	// the rows shown depend on some choices (an emitter's shape)
+			return;
+		}
+		const bool none = m_menuChoices[size_t(index)] == "-" && (prop->id == "mesh.clipB" || optionalFile(*prop));
+		setText(*prop, none ? std::string() : m_menuChoices[size_t(index)]);
 	} else if (id == "inspector.curve") {
 		const float t = time(*prop);
 		if (index == 0) doc.sel.key = int(addKey(*prop, t));

@@ -1,8 +1,9 @@
 #pragma once
 
 // Draws an effect's render list into a rectangle of the window: a ground
-// grid, glTF meshes (skinned on the GPU) and particle billboards, each in
-// the track's blend mode. Lines can be added for gizmos.
+// grid, glTF meshes (skinned on the GPU) and particles (sprites, or a model
+// drawn per particle), each in the track's blend mode. Lines can be added
+// for gizmos.
 
 #include "core/player.h"
 #include "render/camera.h"
@@ -65,12 +66,23 @@ private:
 		VkDescriptorSet texture;
 		float depth;
 	};
+	/// One primitive of a mesh particle's model.
+	struct ParticlePart {
+		const ModelPrimitive* prim;
+		glm::vec4 base;
+		glm::vec4 node[3];	///< rows of the node's rest matrix
+		VkDescriptorSet texture;
+		bool seeThrough;	///< its material blends, so it never writes depth
+	};
 	struct ParticleCmd {
 		VkDescriptorSet texture;
+		GpuModel* model;	///< null = sprites
 		BlendMode blend;
 		glm::vec4 tint;
-		float stretch;
+		glm::vec4 params, up, atlas;	///< as the shaders' PARTICLE_BATCH
 		uint32_t first, count;
+		uint32_t partFirst, partCount;	///< into m_particleParts
+		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
 	};
 
 	bool createPipelines(std::string& error);
@@ -89,8 +101,10 @@ private:
 	VkPipelineLayout m_meshLayout = VK_NULL_HANDLE, m_particleLayout = VK_NULL_HANDLE, m_lineLayout = VK_NULL_HANDLE;
 	VkPipeline m_linePipe = VK_NULL_HANDLE;
 	VkPipeline m_meshOpaque = VK_NULL_HANDLE;
-	VkPipeline m_meshPipe[4]{};
-	VkPipeline m_particlePipe[4]{};
+	VkPipeline m_meshPipe[kBlendModeCount]{};
+	VkPipeline m_particlePipe[kBlendModeCount]{};
+	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
+	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	std::unique_ptr<GpuTexture> m_white;
@@ -102,6 +116,7 @@ private:
 	// this frame
 	std::vector<MeshCmd> m_meshCmds;
 	std::vector<ParticleCmd> m_particleCmds;
+	std::vector<ParticlePart> m_particleParts;
 	uint32_t m_lineCount = 0;
 	uint32_t m_frame = 0;
 	size_t m_drawCalls = 0;
