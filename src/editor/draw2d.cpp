@@ -10,12 +10,64 @@ namespace fx {
 namespace {
 gui::Rect toRect(const Box& b) { return gui::Rect(b.x0, b.y0, b.x1, b.y1); }
 gui::Color toColor(const glm::vec4& c) { return gui::Color(c.r, c.g, c.b, c.a); }
+
+// the cells of data/imageset/shapes_field.png (tools/draw_shape_masks.py)
+constexpr float kCell = 72.f;		// texels, margin included
+constexpr float kSpread = 12.f;		// the margin: how far the distances reach
+constexpr float kCircleX = 0.f, kDiamondX = 72.f;
 }
 
-void Painter::begin(gui::Renderer& r, const gui::Image* white, gui::Font* font, gui::Font* small, const Box& clip)
+// ---- shapes -------------------------------------------------------------------
+
+ShapeImages::ShapeImages(gui::Imageset& set, size_t fieldTexture)
+	: m_set(set), m_texture(fieldTexture)
+{
+	m_circle = define("shape.circle", kCircleX, 32.f, 0.f);
+	m_diamond = define("shape.diamond", kDiamondX, 32.f, 0.f);
+}
+
+const gui::Image* ShapeImages::define(const std::string& name, float cellX, float size, float slice)
+{
+	gui::SubImage sub{};
+	sub.m_ordinal = m_texture;
+	sub.m_src = gui::Rect(cellX, 0.f, cellX + kCell, kCell);
+	sub.m_crop = gui::Rect(0.f, 0.f, 0.f, 0.f);
+	sub.m_offset = gui::point(0.f, 0.f);
+	sub.m_fieldSpread = kSpread;
+	sub.m_fieldBox = gui::Rect(0.f, 0.f, size, size);
+	if (slice > 0.f) {
+		// each corner is a quarter of the shape, drawn `slice` units across
+		const float half = 0.5f * (kCell - 2.f * kSpread);
+		sub.m_slice = gui::Rect(slice, slice, slice, slice);
+		sub.m_sliceTexels = gui::Rect(half, half, half, half);
+	}
+	gui::Image::SubImages subs{ sub };
+	m_set.DefineImage(name, gui::Size(size, size), subs);
+	return m_set.GetImage(name);
+}
+
+const gui::Image* ShapeImages::rounded(float radius)
+{
+	const int key = int(std::lround(radius * 4.f));
+	if (key <= 0)
+		return nullptr;
+	auto it = m_rounded.find(key);
+	if (it != m_rounded.end())
+		return it->second;
+	const float r = float(key) * 0.25f;
+	const gui::Image* img = define("shape.rounded." + std::to_string(key), kCircleX, 2.f * r, r);
+	m_rounded[key] = img;
+	return img;
+}
+
+// ---- painter ------------------------------------------------------------------
+
+void Painter::begin(gui::Renderer& r, const gui::Image* white, ShapeImages* shapes, gui::Font* font, gui::Font* small,
+	const Box& clip)
 {
 	m_r = &r;
 	m_white = white;
+	m_shapes = shapes;
 	m_font = font;
 	m_small = small ? small : font;
 	m_clip.assign(1, clip);
@@ -29,6 +81,46 @@ void Painter::rect(const Box& b, const glm::vec4& color)
 	if (b.x1 <= c.x0 || b.x0 >= c.x1 || b.y1 <= c.y0 || b.y0 >= c.y1)
 		return;
 	m_r->draw(*m_white, toRect(b), 0.f, toRect(c), gui::ColorRect(toColor(color)));
+}
+
+void Painter::field(const gui::Image* img, const Box& b, const glm::vec4& color)
+{
+	if (b.w() <= 0.f || b.h() <= 0.f)
+		return;
+	const Box c = clip();
+	if (b.x1 <= c.x0 || b.x0 >= c.x1 || b.y1 <= c.y0 || b.y0 >= c.y1)
+		return;
+	m_r->draw(*img, toRect(b), 0.f, toRect(c), gui::ColorRect(toColor(color)));
+}
+
+void Painter::roundRect(const Box& b, const glm::vec4& color, float radius)
+{
+	const gui::Image* img = m_shapes ? m_shapes->rounded(radius) : nullptr;
+	if (!img) {
+		rect(b, color);
+		return;
+	}
+	field(img, b, color);
+}
+
+void Painter::roundRect(const Box& b, const glm::vec4& fill, float radius, const glm::vec4& border, float borderWidth)
+{
+	// the border is the whole shape under a smaller one: the corners stay concentric
+	roundRect(b, border, radius);
+	roundRect(b.inset(borderWidth), fill, std::max(radius - borderWidth, 0.f));
+}
+
+void Painter::circle(glm::vec2 c, float r, const glm::vec4& color)
+{
+	if (!m_shapes || r <= 0.f)
+		return;
+	field(m_shapes->circle(), { c.x - r, c.y - r, c.x + r, c.y + r }, color);
+}
+
+void Painter::circle(glm::vec2 c, float r, const glm::vec4& fill, const glm::vec4& border, float borderWidth)
+{
+	circle(c, r, border);
+	circle(c, r - borderWidth, fill);
 }
 
 void Painter::frame(const Box& b, const glm::vec4& color, float w)
@@ -72,6 +164,10 @@ void Painter::polyline(const std::vector<glm::vec2>& pts, const glm::vec4& color
 
 void Painter::diamond(glm::vec2 c, float r, const glm::vec4& color)
 {
+	if (m_shapes) {
+		field(m_shapes->diamond(), { c.x - r, c.y - r, c.x + r, c.y + r }, color);
+		return;
+	}
 	if (!m_white)
 		return;
 	// a segment as long as it is wide, along the diagonal
@@ -101,7 +197,7 @@ void Painter::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& c
 	}
 }
 
-void Painter::text(const Box& b, const std::string& s, const glm::vec4& color, Align align, bool small)
+void Painter::text(const Box& b, const std::string& s, const glm::vec4& color, Align align, bool small, bool shadow)
 {
 	gui::Font* f = small ? m_small : m_font;
 	if (!f || s.empty())
@@ -109,10 +205,17 @@ void Painter::text(const Box& b, const std::string& s, const glm::vec4& color, A
 	const float fh = f->getFontHeight();
 	const float y = std::floor(b.y0 + (b.h() - fh) * 0.5f);
 	gui::TextFormatting fmt = align == Align::Left ? gui::LeftAligned : align == Align::Center ? gui::Centred : gui::RightAligned;
-	const Box c = clip().intersect(b.inset(-1.f));
+	const Box c = clip().intersect(b.inset(shadow ? -4.f : -1.f));
 	if (c.w() <= 0.f || c.h() <= 0.f)
 		return;
-	f->drawText(s, gui::Rect(b.x0, y, b.x1, y + fh + 2.f), 0.f, toRect(c), fmt, gui::ColorRect(toColor(color)), 1.f, 1.f);
+	gui::TextEffects fx;
+	if (shadow) {
+		fx.shadowColor = gui::Color(0.f, 0.f, 0.f, 0.9f * color.a);
+		fx.shadowOffset = gui::point(0.f, 1.f);
+		fx.shadowSoftness = 1.5f;
+	}
+	f->drawText(s, gui::Rect(b.x0, y, b.x1, y + fh + 2.f), 0.f, toRect(c), fmt, gui::ColorRect(toColor(color)), 1.f, 1.f,
+		shadow ? &fx : nullptr);
 }
 
 float Painter::textWidth(const std::string& s, bool small) const

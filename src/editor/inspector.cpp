@@ -89,13 +89,12 @@ void Inspector::draw(Painter& p, const Box& area)
 	const Box title{ area.x0, area.y0, area.x1, area.y0 + 28.f };
 	p.rect(title, theme::header);
 	if (const Track* t = doc.track()) {
-		p.rect({ title.x0 + 8.f, title.y0 + 8.f, title.x0 + 20.f, title.y1 - 8.f }, trackColor(int(t->type())));
+		p.roundRect({ title.x0 + 8.f, title.y0 + 8.f, title.x0 + 20.f, title.y1 - 8.f }, trackColor(int(t->type())), 3.f);
 		p.text({ title.x0 + 26.f, title.y0, title.x1 - 110.f, title.y1 }, t->name, theme::text);
 		p.text({ title.x0 + 26.f + p.textWidth(t->name) + 8.f, title.y0, title.x1 - 110.f, title.y1 },
 			toString(t->type()), theme::dim, Align::Left, true);
 		const Box b{ title.x1 - 104.f, title.y0 + 4.f, title.x1 - 6.f, title.y1 - 4.f };
-		p.rect(b, theme::field);
-		p.frame(b, theme::border);
+		p.roundRect(b, theme::field, theme::radius, theme::border);
 		p.text(b, "Effect settings", theme::dim, Align::Center, true);
 		m_hits.push_back({ b, What::EffectButton, "", 0 });
 	} else {
@@ -122,8 +121,7 @@ void Inspector::draw(Painter& p, const Box& area)
 	}
 	if (eventTrack) {
 		const Box b{ body.x0 + 10.f, y + 6.f, body.x1 - 10.f, y + 6.f + kRow };
-		p.rect(b, theme::field);
-		p.frame(b, theme::border);
+		p.roundRect(b, theme::field, theme::radius, theme::border);
 		p.text(b, "+ Add event at the playhead", theme::text, Align::Center, true);
 		m_hits.push_back({ b, What::AddEvent, "", 0 });
 	}
@@ -133,7 +131,7 @@ void Inspector::draw(Painter& p, const Box& area)
 	if (m_contentHeight > body.h()) {
 		const float frac = body.h() / m_contentHeight;
 		const float top = body.y0 + (m_scroll / m_contentHeight) * body.h();
-		p.rect({ body.x1 - 4.f, top, body.x1 - 1.f, top + frac * body.h() }, theme::withAlpha(theme::text, 0.25f));
+		p.roundRect({ body.x1 - 5.f, top + 2.f, body.x1 - 2.f, top + frac * body.h() - 2.f }, theme::withAlpha(theme::text, 0.25f), 1.5f);
 	}
 	p.frame(area, theme::border);
 }
@@ -168,10 +166,9 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 	switch (prop.kind) {
 	case PropKind::Bool: {
 		const Box cb{ value.x0, value.y0 + 2.f, value.x0 + 14.f, value.y0 + 16.f };
-		p.rect(cb, theme::field);
-		p.frame(cb, theme::border);
+		p.roundRect(cb, theme::field, theme::radius, theme::border);
 		if (getBool(prop))
-			p.rect(cb.inset(3.f), theme::accent);
+			p.roundRect(cb.inset(3.f), theme::accent, 1.5f);
 		m_hits.push_back({ { cb.x0 - 2.f, row.y0, value.x1, row.y1 }, What::Check, prop.id, 0 });
 		break;
 	}
@@ -181,8 +178,7 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 		Box f = value;
 		if (dropdown && !prop.readOnly) {
 			const Box d{ value.x1 - 20.f, value.y0, value.x1, value.y1 };
-			p.rect(d, theme::header);
-			p.frame(d, theme::border);
+			p.roundRect(d, theme::header, theme::radius, theme::border);
 			p.text(d, "...", theme::text, Align::Center, true);
 			m_hits.push_back({ d, What::Dropdown, prop.id, 0 });
 			f.x1 = d.x0 - 2.f;
@@ -200,10 +196,11 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 			const glm::vec4 c = getValue(prop, t);
 			const Box sw{ f.x0, f.y0, f.x0 + 22.f, f.y1 };
 			const glm::vec3 rgb = glm::min(glm::vec3(c), glm::vec3(1.f));
-			p.rect(sw, glm::vec4(rgb, 1.f));
-			if (n == 4)
-				p.rect({ sw.x0, sw.y1 - 3.f, sw.x0 + sw.w() * std::clamp(c.a, 0.f, 1.f), sw.y1 }, glm::vec4(1.f));
-			p.frame(sw, theme::border);
+			p.roundRect(sw, glm::vec4(rgb, 1.f), theme::radius, theme::border);
+			if (n == 4) {
+				const Box bar = sw.inset(2.f);
+				p.roundRect({ bar.x0, bar.y1 - 3.f, bar.x0 + bar.w() * std::clamp(c.a, 0.f, 1.f), bar.y1 }, glm::vec4(1.f), 1.f);
+			}
 			f.x0 = sw.x1 + 4.f;
 		}
 		const float gap = 3.f;
@@ -212,7 +209,7 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 			const Box cf{ f.x0 + float(c) * (w + gap), f.y0, f.x0 + float(c) * (w + gap) + w, f.y1 };
 			drawField(p, cf, prop, c, valueText(prop, c), !prop.readOnly);
 			if (n > 1)
-				p.rect({ cf.x0, cf.y0, cf.x0 + 2.f, cf.y1 }, compColor(prop, c));
+				p.roundRect({ cf.x0 + 2.f, cf.y0 + 3.f, cf.x0 + 4.f, cf.y1 - 3.f }, compColor(prop, c), 1.f);
 		}
 		break;
 	}
@@ -222,8 +219,7 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 void Inspector::drawField(Painter& p, const Box& b, const Property& prop, int component, const std::string& text, bool editable)
 {
 	const bool editing = m_edit.active && m_edit.prop == prop.id && m_edit.component == component;
-	p.rect(b, editing ? theme::bg : theme::field);
-	p.frame(b, editing ? theme::accent : theme::border);
+	p.roundRect(b, editing ? theme::bg : theme::field, theme::radius, editing ? theme::accent : theme::border);
 	const bool animated = isCurve(prop) && curveAnimated(prop);
 	glm::vec4 col = prop.readOnly ? theme::dim : theme::text;
 	if (animated && !editing) {

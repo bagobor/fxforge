@@ -266,15 +266,6 @@ namespace {
 
 constexpr float kViewButtonRadius = 11.f;
 
-void fillCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color)
-{
-	const int n = 16;
-	for (int i = 0; i < n; ++i) {
-		const float a0 = float(i) / float(n) * glm::two_pi<float>(), a1 = float(i + 1) / float(n) * glm::two_pi<float>();
-		p.triangle(c, c + glm::vec2(std::cos(a0), std::sin(a0)) * r, c + glm::vec2(std::cos(a1), std::sin(a1)) * r, color);
-	}
-}
-
 void strokeCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color, float width = 1.f)
 {
 	const int n = 16;
@@ -303,11 +294,11 @@ void arrowHead(Painter& p, glm::vec2 tip, glm::vec2 d, float h, const glm::vec4&
 	p.triangle(tip, tip - d * h * 1.3f + side * h, tip - d * h * 1.3f - side * h, color);
 }
 
-/// A magnifier (zoom) or four arrows (pan), centred on c.
-void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color)
+/// A magnifier (zoom) or four arrows (pan), centred on c, over `bg`.
+void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color, const glm::vec4& bg)
 {
 	if (icon == 0) {
-		strokeCircle(p, c + glm::vec2(-1.5f), 4.f, color, 1.5f);
+		p.circle(c + glm::vec2(-1.5f), 4.75f, bg, color, 1.5f);
 		p.line(c + glm::vec2(1.5f), c + glm::vec2(5.5f), color, 2.f);
 		return;
 	}
@@ -382,6 +373,10 @@ void drawShape(Painter& p, const gizmo::Shape& s)
 	switch (s.kind) {
 	case gizmo::Shape::Line: p.line(s.a, s.b, s.color, s.width); break;
 	case gizmo::Shape::Triangle: p.triangle(s.a, s.b, s.c, s.color); break;
+	case gizmo::Shape::Disc:
+		if (s.borderWidth > 0.f) p.circle(s.a, s.width, s.color, s.border, s.borderWidth);
+		else p.circle(s.a, s.width, s.color);
+		break;
 	case gizmo::Shape::Label:
 		if (s.text)
 			p.text({ s.a.x - 14.f, s.a.y - 8.f, s.a.x + 14.f, s.a.y + 8.f }, s.text, s.color, Align::Center, true);
@@ -454,10 +449,10 @@ void ViewportView::drawViewGizmo(Painter& p)
 	for (int i = 0; i < 2; ++i) {
 		const bool active = (i == 0 && m_drag == Drag::ViewZoom) || (i == 1 && m_drag == Drag::ViewPan);
 		const glm::vec2 c = viewButton(i);
-		fillCircle(p, c, kViewButtonRadius, active ? theme::select
-			: i == hotButton ? glm::vec4(0.22f, 0.23f, 0.27f, 1.f) : glm::vec4(0.12f, 0.125f, 0.14f, 1.f));
-		strokeCircle(p, c, kViewButtonRadius, theme::border);
-		drawViewIcon(p, i, c, active || i == hotButton ? theme::text : theme::dim);
+		const glm::vec4 bg = active ? theme::select
+			: i == hotButton ? glm::vec4(0.22f, 0.23f, 0.27f, 1.f) : glm::vec4(0.12f, 0.125f, 0.14f, 1.f);
+		p.circle(c, kViewButtonRadius, bg, theme::border);
+		drawViewIcon(p, i, c, active || i == hotButton ? theme::text : theme::dim, bg);
 	}
 }
 
@@ -507,14 +502,14 @@ void ViewportView::draw(Painter& p, const Box& area)
 	char buf[160];
 
 	// top left: what and when
-	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, doc.effect.name + (doc.dirty() ? "  *" : ""), theme::text);
+	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, doc.effect.name + (doc.dirty() ? "  *" : ""), theme::text, Align::Left, false, true);
 	std::snprintf(buf, sizeof(buf), "%s  %.2f / %.2f s%s", m_app.playing() ? "playing" : "paused",
 		double(m_app.time()), double(doc.effect.duration), doc.effect.loop ? "  loop" : "");
-	p.text({ inner.x0, inner.y0 + lh, inner.x1, inner.y0 + 2 * lh }, buf, theme::dim, Align::Left, true);
+	p.text({ inner.x0, inner.y0 + lh, inner.x1, inner.y0 + 2 * lh }, buf, theme::dim, Align::Left, true, true);
 
 	// top right: stats
 	std::snprintf(buf, sizeof(buf), "%.0f fps   %zu particles   %zu draws", double(stats.fps), stats.particles, stats.drawCalls);
-	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, buf, theme::dim, Align::Right, true);
+	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, buf, theme::dim, Align::Right, true, true);
 
 	// view gizmo in the top-right corner, under the stats
 	const float viewR = viewGizmo.radius + viewGizmo.ball + 4.f;
@@ -531,7 +526,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 		std::snprintf(buf, sizeof(buf), "%.2fs  %s%s%s", double(le.event.time), le.event.name.c_str(),
 			le.event.payload.empty() ? "" : "  ", le.event.payload.c_str());
 		p.diamond({ inner.x1 - p.textWidth(buf, true) - 12.f, y + 8.f }, 6.f, theme::withAlpha(theme::key, a));
-		p.text({ inner.x0, y, inner.x1, y + lh }, buf, theme::withAlpha(theme::key, a), Align::Right, true);
+		p.text({ inner.x0, y, inner.x1, y + lh }, buf, theme::withAlpha(theme::key, a), Align::Right, true, true);
 		y += lh;
 	}
 
@@ -539,10 +534,10 @@ void ViewportView::draw(Painter& p, const Box& area)
 	float by = inner.y1 - lh;
 	p.text({ inner.x0, by, inner.x1, by + lh },
 		"drag: orbit   right/middle drag: pan   wheel: zoom   F: frame   G: grid   W/E/R: move/rotate/scale   X: world/local   cmd: snap   1/3/7: front/right/top",
-		theme::withAlpha(theme::dim, 0.7f), Align::Left, true);
+		theme::withAlpha(theme::dim, 0.7f), Align::Left, true, true);
 	for (auto it = stats.problems.rbegin(); it != stats.problems.rend(); ++it) {
 		by -= lh;
-		p.text({ inner.x0, by, inner.x1, by + lh }, "! " + *it, { 1.f, 0.45f, 0.4f, 1.f }, Align::Left, true);
+		p.text({ inner.x0, by, inner.x1, by + lh }, "! " + *it, { 1.f, 0.45f, 0.4f, 1.f }, Align::Left, true, true);
 	}
 
 	Track* t = transformTrack();
@@ -569,8 +564,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 		const bool on = (i < 3 && int(gizmo.mode) == int(i)) || (i == 3 && gizmo.space == gizmo::Space::Local) || (i == 4 && snap);
 		glm::vec4 bg = on ? theme::withAlpha(theme::select, 0.85f) : glm::vec4(0.1f, 0.105f, 0.12f, 0.8f);
 		if (int(i) == hoverButton && m_drag == Drag::None) bg = on ? theme::select : glm::vec4(0.2f, 0.21f, 0.24f, 0.9f);
-		p.rect(boxes[i], bg);
-		p.frame(boxes[i], theme::border);
+		p.roundRect(boxes[i], bg, theme::radius, theme::border);
 		const bool local = gizmo.space == gizmo::Space::Local;
 		const char* label = i == 3 ? (local ? "Local" : "World") : kButtonLabels[i];
 		const ModeIcon icons[] = { ModeIcon::Move, ModeIcon::Rotate, ModeIcon::Scale, local ? ModeIcon::Local : ModeIcon::World, ModeIcon::Snap };
@@ -623,7 +617,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 	if (!readout.empty()) {
 		const float w = p.textWidth(readout, true) + 12.f;
 		const Box b{ m_mouse.x + 16.f, m_mouse.y - 26.f, m_mouse.x + 16.f + w, m_mouse.y - 8.f };
-		p.rect(b, glm::vec4(0.06f, 0.065f, 0.075f, 0.85f));
+		p.roundRect(b, glm::vec4(0.06f, 0.065f, 0.075f, 0.85f), theme::radius);
 		p.text(b, readout, theme::text, Align::Center, true);
 	}
 }

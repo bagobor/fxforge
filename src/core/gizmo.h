@@ -62,11 +62,13 @@ struct Snap {
 
 /// 2D shapes to draw, in screen units, in order (back to front).
 struct Shape {
-	enum Kind { Line, Triangle, Label } kind = Line;
-	glm::vec2 a{ 0.f }, b{ 0.f }, c{ 0.f };	///< a Label is centred on a
+	enum Kind { Line, Triangle, Label, Disc } kind = Line;
+	glm::vec2 a{ 0.f }, b{ 0.f }, c{ 0.f };	///< a Label or a Disc is centred on a
 	glm::vec4 color{ 1.f };
-	float width = 1.f;
+	float width = 1.f;				///< a Line's width, a Disc's radius
 	const char* text = nullptr;		///< a Label's text (a string literal)
+	glm::vec4 border{ 0.f };		///< a Disc's border, `borderWidth` wide inside its edge
+	float borderWidth = 0.f;
 };
 
 /// The colour of world axis i (x red, y green, z blue).

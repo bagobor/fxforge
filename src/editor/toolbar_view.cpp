@@ -75,8 +75,7 @@ void ToolbarView::draw(Painter& p, const Box& area)
 	m_right = x;
 
 	for (const Box& g : groups) {
-		p.rect(g, kGroupBg);
-		p.frame(g, theme::border);
+		p.roundRect(g, kGroupBg, theme::radius + 1.f, theme::border);
 	}
 	const int hover = hit(m_mouse);
 	for (size_t i = 0; i < m_buttons.size(); ++i) {
@@ -85,7 +84,7 @@ void ToolbarView::draw(Painter& p, const Box& area)
 		glm::vec4 bg = kGroupBg;
 		if (on && m_pressed == int(i) && hover == int(i)) bg = kPressed;
 		else if (on && (hover == int(i) || m_pressed == int(i))) bg = kHover;
-		if (bg != kGroupBg) p.rect(b.box.inset(1.f), bg);
+		if (bg != kGroupBg) p.roundRect(b.box.inset(2.f), bg, theme::radius);
 		// thin dividers between buttons of a group
 		if (!b.groupStart && i > 0)
 			p.line({ b.box.x0, b.box.y0 + 5.f }, { b.box.x0, b.box.y1 - 5.f }, theme::border);
@@ -160,11 +159,11 @@ void drawIcon(Painter& p, ToolbarView::Icon icon, glm::vec2 at, const glm::vec4&
 		p.triangle(P(4.f, 2.f), P(14.f, 8.f), P(4.f, 14.f), c);
 		break;
 	case I::Pause:
-		p.rect(box(3.5f, 2.f, 6.5f, 14.f), c);
-		p.rect(box(9.5f, 2.f, 12.5f, 14.f), c);
+		p.roundRect(box(3.5f, 2.f, 6.5f, 14.f), c, 1.f);
+		p.roundRect(box(9.5f, 2.f, 12.5f, 14.f), c, 1.f);
 		break;
 	case I::Stop:
-		p.rect(box(3.f, 3.f, 13.f, 13.f), c);
+		p.roundRect(box(3.f, 3.f, 13.f, 13.f), c, 1.5f);
 		break;
 	case I::Add:
 		p.line(P(8.f, 2.f), P(8.f, 14.f), c, 2.f);

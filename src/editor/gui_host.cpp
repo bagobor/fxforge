@@ -224,6 +224,12 @@ bool GuiHost::init(vk::Context& ctx, const std::vector<std::string>& dataDirs, i
 	m_imageset->DefineImage("white", gui::Size(2.f, 2.f), subs);
 	m_white = m_imageset->GetImage("white");
 
+	// the distance field shapes: rounded boxes, circles and diamonds
+	if (gui::TexturePtr field = m_renderer->createTexture("imageset/shapes_field.png"))
+		m_shapes = std::make_unique<ShapeImages>(*m_imageset, m_imageset->AppendTexture(field));
+	else
+		std::cerr << "fxforge: imageset/shapes_field.png not found; drawing shapes without distance fields\n";
+
 	m_font = m_system->getWindowManager().getFont("editor");
 	m_small = m_system->getWindowManager().getFont("editorsmall");
 	if (!m_font)
@@ -240,6 +246,7 @@ void GuiHost::shutdown()
 {
 	if (m_system) {
 		m_system.reset();
+		m_shapes.reset();
 		m_imageset.reset();
 		m_renderer.reset();
 		m_device.reset();
@@ -436,7 +443,7 @@ Box GuiHost::area(const std::string& window) const
 Painter GuiHost::painter(const Box& clip)
 {
 	Painter p;
-	p.begin(*m_renderer, m_white, m_font, m_small, clip);
+	p.begin(*m_renderer, m_white, m_shapes.get(), m_font, m_small, clip);
 	return p;
 }
 

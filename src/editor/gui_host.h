@@ -102,6 +102,7 @@ private:
 	std::shared_ptr<gui::System> m_system;
 	std::unique_ptr<gui::Imageset> m_imageset;
 	const gui::Image* m_white = nullptr;
+	std::unique_ptr<ShapeImages> m_shapes;
 	gui::Font* m_font = nullptr;
 	gui::Font* m_small = nullptr;
 	float m_pixelScale = 1.f;

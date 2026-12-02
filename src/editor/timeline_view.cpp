@@ -142,14 +142,14 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 
 	// header: type chip, name, enable and solo toggles
 	const Box chip{ row.x0 + 6.f, row.y0 + 5.f, row.x0 + 20.f, row.y1 - 5.f };
-	p.rect(chip, audible ? col : theme::withAlpha(col, 0.35f));
+	p.roundRect(chip, audible ? col : theme::withAlpha(col, 0.35f), theme::radius);
 	p.text(chip, typeLetter(t.type()), theme::bg, Align::Center, true);
 	p.text({ chip.x1 + 6.f, row.y0, row.x0 + kHeaderWidth - 48.f, row.y1 }, t.name,
 		audible ? theme::text : theme::dim);
 	const Box en = toggleBox(row, 1), so = toggleBox(row, 0);
-	p.rect(en, t.enabled ? theme::withAlpha(theme::accent, 0.85f) : theme::field);
+	p.roundRect(en, t.enabled ? theme::withAlpha(theme::accent, 0.85f) : theme::field, theme::radius);
 	p.text(en, "E", t.enabled ? theme::bg : theme::dim, Align::Center, true);
-	p.rect(so, t.solo ? glm::vec4(0.95f, 0.85f, 0.3f, 1.f) : theme::field);
+	p.roundRect(so, t.solo ? glm::vec4(0.95f, 0.85f, 0.3f, 1.f) : theme::field, theme::radius);
 	p.text(so, "S", t.solo ? theme::bg : theme::dim, Align::Center, true);
 
 	// the clip
@@ -159,7 +159,8 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const Box bar{ x0, row.y0 + 3.f, std::max(x1, x0 + 2.f), row.y1 - 3.f };
 	glm::vec4 fill = col * glm::vec4(0.55f, 0.55f, 0.55f, 1.f);
 	if (!audible) fill = theme::withAlpha(fill, 0.35f);
-	p.rect(bar, fill);
+	// the border is drawn with the bar: a rounded box over a larger one
+	p.roundRect(bar, fill, theme::radius, selected ? theme::accent : theme::withAlpha(col, 0.9f), selected ? 1.5f : 1.f);
 	if (t.type() != TrackType::Events) {
 		// fade ramps as lines from the bottom corner to the top
 		const float fi = t.fadeIn * doc.view.pxPerSec, fo = t.fadeOut * doc.view.pxPerSec;
@@ -167,7 +168,6 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 		if (fi > 1.f) p.line({ bar.x0, bar.y1 }, { bar.x0 + fi, bar.y0 }, ramp, 1.5f);
 		if (fo > 1.f) p.line({ bar.x1 - fo, bar.y0 }, { bar.x1, bar.y1 }, ramp, 1.5f);
 	}
-	p.frame(bar, selected ? theme::accent : theme::withAlpha(col, 0.9f));
 
 	// key ticks of the track's curves over track time
 	Track& mt = *doc.effect.find(t.id);
@@ -178,7 +178,7 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 		for (size_t k = 0; k < n; ++k) {
 			const float kx = doc.view.toX(t.start + keyTime(prop, k), contentX0());
 			const bool sel = selected && prop.id == doc.sel.prop;
-			p.rect({ kx - 1.f, bar.y1 - 6.f, kx + 1.f, bar.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f));
+			p.roundRect({ kx - 1.f, bar.y1 - 6.f, kx + 1.f, bar.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f), 1.f);
 		}
 	}
 	// events
