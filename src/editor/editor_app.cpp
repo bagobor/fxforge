@@ -590,6 +590,16 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		m_viewport.frame(m_list);
 	} else if (name == "grid") {
 		m_viewport.showGrid = !m_viewport.showGrid;
+	} else if (name == "gizmo-move" || name == "gizmo-rotate" || name == "gizmo-scale") {
+		m_viewport.gizmo.mode = name == "gizmo-move" ? gizmo::Mode::Translate
+			: name == "gizmo-rotate" ? gizmo::Mode::Rotate : gizmo::Mode::Scale;
+	} else if (name == "gizmo-space") {
+		auto& s = m_viewport.gizmo.space;
+		s = s == gizmo::Space::World ? gizmo::Space::Local : gizmo::Space::World;
+		status(s == gizmo::Space::World ? "Gizmo in world space" : "Gizmo in local space");
+	} else if (name == "gizmo-snap") {
+		m_viewport.snap = !m_viewport.snap;
+		status(m_viewport.snap ? "Snapping on" : "Snapping off");
 	} else {
 		status("Unknown command: " + name, true);
 	}
@@ -730,6 +740,7 @@ void EditorApp::onCursor(double x, double y)
 {
 	m_mouse = { float(x), float(y) };
 	m_toolbar.setMouse(m_mouse);
+	m_viewport.setMouse(m_mouse);
 	m_gui.mouseMove(m_mouse.x, m_mouse.y);
 	if (m_capture) {
 		MouseEvent e;
@@ -843,6 +854,10 @@ void EditorApp::onKey(int key, int action, int mods)
 		break;
 	case GLFW_KEY_F: command("frame"); break;
 	case GLFW_KEY_G: command("grid"); break;
+	case GLFW_KEY_W: if (!cmd) command("gizmo-move"); break;
+	case GLFW_KEY_E: if (!cmd) command("gizmo-rotate"); break;
+	case GLFW_KEY_R: if (!cmd) command("gizmo-scale"); break;
+	case GLFW_KEY_X: if (!cmd) command("gizmo-space"); break;
 	case GLFW_KEY_B:
 		if (cmd) command("bake");
 		break;

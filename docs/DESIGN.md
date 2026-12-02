@@ -22,7 +22,7 @@ library the editor uses.
 
 | Module | Depends on | Contents |
 | --- | --- | --- |
-| `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio |
+| `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio, transform gizmo maths |
 | `fxrender` | fxcore, Vulkan | Vulkan context helpers, 3D renderer for meshes, particles and the grid |
 | `fxforge` (app) | fxrender, gamegui (guilib + Vulkan device), GLFW | The editor |
 | `fxcore_tests` | fxcore, doctest | Headless unit tests |
@@ -111,8 +111,24 @@ gamegui.
   to add a key, right-click for interpolation, delete, clear and fit. Colour curves show their
   gradient. Over-life curves have an age probe on the ruler.
 - **Viewport**: orbit (left drag), pan (shift / right / middle drag), zoom (wheel), F to frame, G
-  for the grid. Gizmos for the selected track's transform and emitter shape. The overlay shows
-  stats, track problems and a log of fired events.
+  for the grid. The overlay shows stats, track problems and a log of fired events.
+- **Gizmo**: an ImGuizmo-style manipulator (`src/core/gizmo.*`, unit tested in
+  `tests/gizmo_test.cpp`).
+  - It has move, rotate and scale handles, in world or local space, with optional snapping.
+  - It works on plain values: position, YXZ Euler degrees and scale.
+  - It describes itself as 2D lines and triangles in screen units, so it has no GPU or UI
+    dependency. The viewport overlay draws them with `Painter`, on top of the 3D image.
+  - Picking is in screen space against those shapes, with a constant size on screen.
+  - Each drag type resolves the mouse its own way:
+    - Axis drags meet the plane through the axis that faces the camera most.
+    - Rotation uses the angle in the ring's plane, or the screen tangent when the ring is
+      edge-on.
+    - The new rotation is turned back into Euler angles nearest the previous ones, so values
+      keep counting past ±180.
+  - The editor writes only the components the drag changed, through the property reflection
+    (`findProperty` + `setValue`). An animated property gets a key at the playhead.
+  - Emitter shape handles (radius, cone angle, box size) are diamonds that the viewport
+    projects itself.
 - **Undo / redo**: snapshots of the effect JSON, one per finished gesture (up to 200).
 
 Command line: `fxforge [effect] [--time t] [--play] [--select n] [--curve id] [--cmd name]...

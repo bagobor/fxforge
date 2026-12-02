@@ -1,5 +1,7 @@
 #include "editor/viewport_view.h"
 
+#include "core/properties.h"
+
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -35,21 +37,10 @@ void addCircle(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 cente
 std::vector<LineVertex> ViewportView::gizmos()
 {
 	std::vector<LineVertex> out;
-	Document& doc = m_app.doc();
-	const Track* t = doc.track();
-	if (!t || t->type() == TrackType::Sound || t->type() == TrackType::Events)
+	const Track* t = transformTrack();
+	if (!t)
 		return out;
-	const float local = std::clamp(m_app.time() - t->start, 0.f, t->length());
-	const glm::mat4 m = t->transform.eval(local);
-
-	// axes, unscaled so they stay readable
-	glm::mat4 axes = m;
-	for (int i = 0; i < 3; ++i)
-		axes[i] = glm::vec4(glm::normalize(glm::vec3(m[i]) + glm::vec3(1e-9f)), 0.f);
-	const float len = 0.6f;
-	addLine(out, axes, glm::vec3(0.f), { len, 0.f, 0.f }, { 1.f, 0.3f, 0.3f, 1.f });
-	addLine(out, axes, glm::vec3(0.f), { 0.f, len, 0.f }, { 0.35f, 1.f, 0.35f, 1.f });
-	addLine(out, axes, glm::vec3(0.f), { 0.f, 0.f, len }, { 0.35f, 0.55f, 1.f, 1.f });
+	const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
 
 	const EmitterParams* e = nullptr;
 	if (const auto* p = t->as<ParticleTrackData>()) e = &p->emitter;
@@ -95,6 +86,178 @@ std::vector<LineVertex> ViewportView::gizmos()
 	}
 	}
 	return out;
+}
+
+// ---- transform gizmo and shape handles ------------------------------------------
+
+namespace {
+
+const char* kButtonLabels[] = { "Move", "Rotate", "Scale", "", "Snap" };
+const char* kTransformProps[] = { "track.position", "track.rotation", "track.scale" };
+
+/// The gizmo's centre wins over a shape handle drawn on top of it.
+bool isCenter(gizmo::Part p) { return p == gizmo::Part::MoveScreen || p == gizmo::Part::ScaleUniform; }
+
+} // namespace
+
+Track* ViewportView::transformTrack()
+{
+	Track* t = m_app.doc().track();
+	if (!t || t->type() == TrackType::Sound || t->type() == TrackType::Events)
+		return nullptr;
+	return t;
+}
+
+gizmo::Camera ViewportView::gizmoCamera() const
+{
+	gizmo::Camera c;
+	c.view = camera.view();
+	c.proj = camera.projection(m_area.w() / std::max(m_area.h(), 1.f));
+	c.origin = { m_area.x0, m_area.y0 };
+	c.size = { m_area.w(), m_area.h() };
+	return c;
+}
+
+gizmo::Transform ViewportView::transformOf(Track& t)
+{
+	// the time the inspector keys at, so gizmo and inspector agree
+	const float local = t.localTime(m_app.time());
+	return { t.transform.position.eval(local), t.transform.rotation.eval(local), t.transform.scale.eval(local) };
+}
+
+void ViewportView::setTransform(const gizmo::Transform& g)
+{
+	Track* t = transformTrack();
+	if (!t)
+		return;
+	Document& doc = m_app.doc();
+	const gizmo::Transform now = transformOf(*t);
+	const glm::vec3 values[] = { g.position, g.rotation, g.scale };
+	const glm::vec3 current[] = { now.position, now.rotation, now.scale };
+	for (int i = 0; i < 3; ++i) {
+		if (values[i] == current[i])
+			continue;	// don't key what the drag didn't change
+		if (const Property* p = findProperty(doc.props, kTransformProps[i]))
+			setValue(*p, doc.propTime(*p, m_app.time()), glm::vec4(values[i], 0.f));
+	}
+}
+
+std::vector<ViewportView::ShapeHandle> ViewportView::shapeHandles(Track& t)
+{
+	std::vector<ShapeHandle> out;
+	// baked tracks play their cache: their source shape is read only here
+	const auto* pd = t.as<ParticleTrackData>();
+	if (!pd)
+		return out;
+	const EmitterParams& e = pd->emitter;
+	switch (e.shape) {
+	case EmitterShape::Sphere:
+	case EmitterShape::Ring:
+	case EmitterShape::Cone: {
+		ShapeHandle r;
+		r.prop = "emitter.radius";
+		r.param = e.radius;
+		out.push_back(r);
+		if (e.shape == EmitterShape::Cone) {
+			ShapeHandle a;
+			a.prop = "emitter.coneAngle";
+			a.origin = { 0.f, 1.f, 0.f };
+			a.angle = true;
+			a.base = e.radius;
+			a.param = e.radius + std::tan(glm::radians(std::min(e.coneAngle, 89.f)));
+			out.push_back(a);
+		}
+		break;
+	}
+	case EmitterShape::Box:
+		for (int i = 0; i < 3; ++i) {
+			ShapeHandle b;
+			b.prop = "emitter.boxSize";
+			b.component = i;
+			b.dir = glm::vec3(0.f);
+			b.dir[i] = 1.f;
+			b.param = e.boxSize[i] * 0.5f;
+			b.scale = 2.f;
+			out.push_back(b);
+		}
+		break;
+	case EmitterShape::Point:
+		break;
+	}
+	return out;
+}
+
+int ViewportView::pickShape(Track& t, glm::vec2 mouse)
+{
+	const gizmo::Camera cam = gizmoCamera();
+	const glm::mat4 m = t.transform.eval(t.localTime(m_app.time()));
+	const auto handles = shapeHandles(t);
+	int best = -1;
+	float bestD = 8.f;
+	for (size_t i = 0; i < handles.size(); ++i) {
+		const ShapeHandle& h = handles[i];
+		glm::vec2 s;
+		if (!cam.project(glm::vec3(m * glm::vec4(h.origin + h.dir * h.param, 1.f)), s))
+			continue;
+		const float d = glm::distance(s, mouse);
+		if (d < bestD) {
+			bestD = d;
+			best = int(i);
+		}
+	}
+	return best;
+}
+
+bool ViewportView::dragShape(glm::vec2 mouse, bool snapping)
+{
+	Track* t = transformTrack();
+	if (!t)
+		return false;
+	Document& doc = m_app.doc();
+	const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
+	glm::vec3 ro, rd;
+	gizmoCamera().ray(mouse, ro, rd);
+	float s = 0.f;
+	if (!gizmo::closestOnLine(ro, rd, glm::vec3(m * glm::vec4(m_shape.origin, 1.f)), glm::mat3(m) * m_shape.dir, s))
+		return false;
+	const float param = m_shape.param + (s - m_shapeGrab);
+	float value = 0.f;
+	if (m_shape.angle) {
+		value = glm::degrees(std::atan(std::max(param - m_shape.base, 0.f)));
+		if (snapping) value = gizmo::snapTo(value, snapSteps.angle);
+		value = std::clamp(value, 0.f, 89.f);
+	} else {
+		value = std::max(param * m_shape.scale, 0.f);
+		if (snapping) value = gizmo::snapTo(value, snapSteps.move);
+	}
+	if (const Property* p = findProperty(doc.props, m_shape.prop))
+		setComponent(*p, doc.propTime(*p, m_app.time()), m_shape.component, value);
+	return true;
+}
+
+std::vector<Box> ViewportView::buttonBoxes() const
+{
+	std::vector<Box> out;
+	float x = m_buttonRow.x0;
+	const float widths[] = { 50.f, 54.f, 50.f, 54.f, 46.f };
+	for (int i = 0; i < 5; ++i) {
+		if (i == 3 || i == 4) x += 8.f;	// gaps before World/Local and Snap
+		out.push_back({ x, m_buttonRow.y0, x + widths[i], m_buttonRow.y1 });
+		x += widths[i];
+	}
+	return out;
+}
+
+void ViewportView::pressButton(int i)
+{
+	switch (i) {
+	case 0: gizmo.mode = gizmo::Mode::Translate; break;
+	case 1: gizmo.mode = gizmo::Mode::Rotate; break;
+	case 2: gizmo.mode = gizmo::Mode::Scale; break;
+	case 3: gizmo.space = gizmo.space == gizmo::Space::World ? gizmo::Space::Local : gizmo::Space::World; break;
+	case 4: snap = !snap; break;
+	default: break;
+	}
 }
 
 void ViewportView::frame(const RenderList& list)
@@ -167,11 +330,84 @@ void ViewportView::draw(Painter& p, const Box& area)
 
 	// bottom: problems, then the controls hint
 	float by = inner.y1 - lh;
-	p.text({ inner.x0, by, inner.x1, by + lh }, "drag: orbit   right/middle drag: pan   wheel: zoom   F: frame   G: grid",
+	p.text({ inner.x0, by, inner.x1, by + lh },
+		"drag: orbit   right/middle drag: pan   wheel: zoom   F: frame   G: grid   W/E/R: move/rotate/scale   X: world/local   cmd: snap",
 		theme::withAlpha(theme::dim, 0.7f), Align::Left, true);
 	for (auto it = stats.problems.rbegin(); it != stats.problems.rend(); ++it) {
 		by -= lh;
 		p.text({ inner.x0, by, inner.x1, by + lh }, "! " + *it, { 1.f, 0.45f, 0.4f, 1.f }, Align::Left, true);
+	}
+
+	Track* t = transformTrack();
+	m_buttonRow = { inner.x0, inner.y0 + 2.f * lh + 8.f, inner.x0, inner.y0 + 2.f * lh + 28.f };
+	if (!t) {
+		gizmo.setHot(gizmo::Part::None);
+		return;
+	}
+
+	// mode buttons
+	const std::vector<Box> boxes = buttonBoxes();
+	m_buttonRow.x1 = boxes.back().x1;
+	const int hoverButton = [&] {
+		for (size_t i = 0; i < boxes.size(); ++i)
+			if (boxes[i].contains(m_mouse)) return int(i);
+		return -1;
+	}();
+	for (size_t i = 0; i < boxes.size(); ++i) {
+		const bool on = (i < 3 && int(gizmo.mode) == int(i)) || (i == 3 && gizmo.space == gizmo::Space::Local) || (i == 4 && snap);
+		glm::vec4 bg = on ? theme::withAlpha(theme::select, 0.85f) : glm::vec4(0.1f, 0.105f, 0.12f, 0.8f);
+		if (int(i) == hoverButton && m_drag == Drag::None) bg = on ? theme::select : glm::vec4(0.2f, 0.21f, 0.24f, 0.9f);
+		p.rect(boxes[i], bg);
+		p.frame(boxes[i], theme::border);
+		const char* label = i == 3 ? (gizmo.space == gizmo::Space::Local ? "Local" : "World") : kButtonLabels[i];
+		p.text(boxes[i], label, on ? theme::text : theme::dim, Align::Center, true);
+	}
+
+	// hover: shape handles first (they are small), then the gizmo
+	const gizmo::Camera cam = gizmoCamera();
+	const gizmo::Transform tr = transformOf(*t);
+	int hotShape = -1;
+	if (m_drag == Drag::None) {
+		const bool over = m_area.contains(m_mouse) && hoverButton < 0;
+		const gizmo::Part part = over ? gizmo.pick(cam, tr, m_mouse) : gizmo::Part::None;
+		hotShape = over && !isCenter(part) ? pickShape(*t, m_mouse) : -1;
+		gizmo.setHot(hotShape < 0 ? part : gizmo::Part::None);
+	}
+
+	for (const gizmo::Shape& s : gizmo.shapes(cam, tr)) {
+		if (s.kind == gizmo::Shape::Line) p.line(s.a, s.b, s.color, s.width);
+		else p.triangle(s.a, s.b, s.c, s.color);
+	}
+
+	const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
+	const auto handles = shapeHandles(*t);
+	for (size_t i = 0; i < handles.size(); ++i) {
+		const ShapeHandle& h = handles[i];
+		glm::vec2 s;
+		if (!cam.project(glm::vec3(m * glm::vec4(h.origin + h.dir * h.param, 1.f)), s))
+			continue;
+		const bool lit = int(i) == hotShape
+			|| (m_drag == Drag::Shape && h.prop == m_shape.prop && h.component == m_shape.component);
+		p.diamond(s, 7.f, theme::border);
+		p.diamond(s, 5.5f, lit ? glm::vec4(1.f, 0.82f, 0.25f, 1.f) : glm::vec4(1.f, 0.6f, 0.2f, 1.f));
+	}
+
+	// what the drag is doing, next to the mouse
+	std::string readout;
+	if (m_drag == Drag::Gizmo) {
+		readout = gizmo.readout();
+	} else if (m_drag == Drag::Shape) {
+		if (const Property* pr = findProperty(m_app.doc().props, m_shape.prop)) {
+			const float v = getValue(*pr, m_app.doc().propTime(*pr, m_app.time()))[m_shape.component];
+			static const char* kAxis[] = { " x", " y", " z" };
+			readout = pr->label + (pr->kind == PropKind::Vec3 ? kAxis[m_shape.component] : "") + " " + formatNumber(v);
+		}
+	}
+	if (!readout.empty()) {
+		const float w = p.textWidth(readout, true) + 12.f;
+		const Box b{ m_mouse.x + 16.f, m_mouse.y - 26.f, m_mouse.x + 16.f + w, m_mouse.y - 8.f };
+		p.rect(b, glm::vec4(0.06f, 0.065f, 0.075f, 0.85f));
+		p.text(b, readout, theme::text, Align::Center, true);
 	}
 }
 
@@ -179,17 +415,73 @@ void ViewportView::mouseDown(const MouseEvent& e)
 {
 	m_dragButton = e.button;
 	m_last = e.pos;
+	m_mouse = e.pos;
+	m_drag = Drag::Camera;
+	if (e.button != 0 || e.mods.shift)
+		return;
+	Track* t = transformTrack();
+	if (!t)
+		return;
+
+	const std::vector<Box> boxes = buttonBoxes();
+	for (size_t i = 0; i < boxes.size(); ++i) {
+		if (boxes[i].contains(e.pos)) {
+			pressButton(int(i));
+			m_drag = Drag::Button;
+			return;
+		}
+	}
+
+	Document& doc = m_app.doc();
+	const bool center = isCenter(gizmo.pick(gizmoCamera(), transformOf(*t), e.pos));
+	if (const int s = center ? -1 : pickShape(*t, e.pos); s >= 0) {
+		m_shape = shapeHandles(*t)[size_t(s)];
+		glm::vec3 ro, rd;
+		gizmoCamera().ray(e.pos, ro, rd);
+		const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
+		if (gizmo::closestOnLine(ro, rd, glm::vec3(m * glm::vec4(m_shape.origin, 1.f)), glm::mat3(m) * m_shape.dir, m_shapeGrab)) {
+			m_drag = Drag::Shape;
+			doc.sel.prop = m_shape.prop;
+			doc.sel.key = -1;
+			return;
+		}
+	}
+
+	if (gizmo.begin(gizmoCamera(), transformOf(*t), e.pos)) {
+		m_drag = Drag::Gizmo;
+		doc.sel.prop = kTransformProps[int(gizmo.mode)];
+		doc.sel.key = -1;
+	}
 }
 
 void ViewportView::mouseDrag(const MouseEvent& e)
 {
 	const glm::vec2 d = e.pos - m_last;
 	m_last = e.pos;
+	m_mouse = e.pos;
+	const bool snapping = snap != e.mods.command();
+	switch (m_drag) {
+	case Drag::Gizmo:
+		setTransform(gizmo.drag(gizmoCamera(), e.pos, snapping ? &snapSteps : nullptr));
+		return;
+	case Drag::Shape:
+		dragShape(e.pos, snapping);
+		return;
+	case Drag::Button:
+		return;
+	default:
+		break;
+	}
 	if (m_dragButton == 0 && !e.mods.shift) camera.orbit(d.x, d.y);
 	else camera.pan(d.x, d.y, m_area.h());
 }
 
-void ViewportView::mouseUp(const MouseEvent&) { m_dragButton = -1; }
+void ViewportView::mouseUp(const MouseEvent&)
+{
+	gizmo.end();
+	m_drag = Drag::None;
+	m_dragButton = -1;
+}
 
 void ViewportView::wheel(glm::vec2, float delta, const Modifiers&) { camera.zoom(delta); }
 
