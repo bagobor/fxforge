@@ -492,7 +492,7 @@ def fire_charge(path, period=1.2, spacing=0.5, bands=8, low=110.0, repeats=4):
 
 def torch_wind(path, seconds=5.0):
     """A torch flame pushed through the air, as a seamless loop: a low roar
-    that flaps and flutters, and wind hissing past with slow gusts. The
+    that flaps and flutters, and a soft wind under it with slow gusts. The
     flying stage plays it straight through its laps."""
     rnd = random.Random(41)
     n = int(round(RATE * seconds))
@@ -512,52 +512,48 @@ def torch_wind(path, seconds=5.0):
             lp2 += (lp - lp2) * 0.4
             _, low, _ = fwoom.run(src_roar[i], 150 + 40 * surge[i], 1.3)
             roar[i] = (lp2 + low * 0.8) * (0.62 + 0.38 * math.tanh(2.2 * flap[i])) * (0.85 + 0.15 * surge[i])
-            _, bp, _ = wind_f.run(src_wind[i], 700 + 1500 * g, 1.6)
-            _, hp_bp, _ = wind_f2.run(bp, 900 + 1800 * g, 0.9)
+            _, bp, _ = wind_f.run(src_wind[i], 550 + 950 * g, 1.6)
+            _, hp_bp, _ = wind_f2.run(bp, 700 + 1200 * g, 0.9)
             wind[i] = hp_bp * (0.35 + 0.65 * g)
     pr = max(abs(v) for v in roar)
     pw = max(abs(v) for v in wind)
-    mix = [roar[i] / pr + wind[i] / pw * 0.45 for i in range(n)]
+    # the wind stays well under the flame: about 16 dB down
+    mix = [roar[i] / pr + wind[i] / pw * 0.15 for i in range(n)]
     crackles(rnd, mix, int(10 * seconds), gain=0.3)
     write_wav(path, mix)
 
 
 def fire_explosion(path, seconds=1.5):
-    """A fireball bursting, dry: the shock front hits first and hardest (a
-    Friedlander pressure pulse, a sharp push then the suction behind it),
-    with a falling kick under it for the chest, a crack on top, and a short
-    burst of fire that dies quickly instead of ringing on."""
+    """A fireball bursting, dry: the shock front hits first and hardest, a
+    wall of low noise whose brightness slams shut in tens of milliseconds,
+    with a crack on top and a short burst of fire that dies quickly instead
+    of ringing on. Everything is noise, nothing pitched, so the hit has no
+    tone to bounce."""
     rnd = random.Random(51)
     n = int(RATE * seconds)
     out = [0.0] * n
-    blast_f, fire_f = Svf(), Svf()
-    hp_in = hp_out = 0.0
-    hp_a = math.exp(-2 * math.pi * 24 / RATE)  # keeps the pulse's push, drops its DC
-    phase = 0.0
-    T, b = 0.05, 1.3  # positive phase length and decay of the pressure pulse
+    sub_a, sub_b, whump_f, blast_f, fire_f = Svf(), Svf(), Svf(), Svf(), Svf()
     for i in range(n):
         t = i / RATE
-        front = min(1.0, t / 0.0015)
-        # the shock front: overpressure that rises at once and falls through
-        # zero into the negative phase
-        x = t / T
-        pulse = front * (1 - x) * math.exp(-b * x) if x < 6 else 0.0
-        hp_out = hp_a * (hp_out + pulse - hp_in)
-        hp_in = pulse
-        # the kick: 150 Hz falling to 42 Hz, held at full strength for the
-        # first 50 ms so the push lasts
-        phase += 2 * math.pi * (42 + 108 * math.exp(-t * 16)) / RATE
-        kick = math.tanh(2.6 * math.sin(phase)) * front * math.exp(-max(0.0, t - 0.05) * 9)
+        front = min(1.0, t / 0.002)
+        # the pressure wave: steeply low-passed noise, full for the first
+        # 40 ms, then falling away fast
+        lo, _, _ = sub_a.run(rnd.uniform(-1, 1), 160, 0.6)
+        lo, _, _ = sub_b.run(lo, 160, 0.6)
+        sub = lo * front * math.exp(-max(0.0, t - 0.04) * 11)
+        # the whump: broadband at the front, closing down to the low end
+        wl, _, _ = whump_f.run(rnd.uniform(-1, 1), 140 + 5200 * math.exp(-t * 35), 0.7)
+        whump = wl * front * math.exp(-t * 9)
         # the crack riding on the front
         _, bp, _ = blast_f.run(rnd.uniform(-1, 1), 2600, 0.7)
         crack = bp * front * math.exp(-t * 70)
         # the fire bursting out, darkening and gone within the second
-        lp, _, _ = fire_f.run(rnd.uniform(-1, 1), 220 + 2800 * math.exp(-t * 6), 0.8)
-        fire = lp * min(1.0, t / 0.01) * math.exp(-t * 5.0)
-        out[i] = hp_out * 2.6 + kick * 1.4 + crack * 0.7 + fire * 0.7
+        fl, _, _ = fire_f.run(rnd.uniform(-1, 1), 220 + 2800 * math.exp(-t * 6), 0.8)
+        fire = fl * min(1.0, t / 0.01) * math.exp(-t * 5.0)
+        out[i] = sub * 11.0 + whump * 1.6 + crack * 0.6 + fire * 0.6
     crackles(rnd, out, 18, int(RATE * 0.08), int(RATE * 0.7), 0.2, wrap=False)
-    # round off only the very top of the front so it stays loud
-    out = [math.tanh(1.3 * v) for v in out]
+    # drive the front so it hits hard; the quiet tail stays as it is
+    out = [math.tanh(2.4 * v) for v in out]
     fade = int(RATE * 0.12)
     for i in range(fade):
         out[n - 1 - i] *= i / fade
