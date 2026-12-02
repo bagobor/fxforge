@@ -240,11 +240,10 @@ std::vector<Box> ViewportView::buttonBoxes() const
 {
 	std::vector<Box> out;
 	float x = m_buttonRow.x0;
-	const float widths[] = { 50.f, 54.f, 50.f, 54.f, 46.f };
 	for (int i = 0; i < 5; ++i) {
 		if (i == 3 || i == 4) x += 8.f;	// gaps before World/Local and Snap
-		out.push_back({ x, m_buttonRow.y0, x + widths[i], m_buttonRow.y1 });
-		x += widths[i];
+		out.push_back({ x, m_buttonRow.y0, x + m_buttonW[i], m_buttonRow.y1 });
+		x += m_buttonW[i];
 	}
 	return out;
 }
@@ -285,6 +284,25 @@ void strokeCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color, floa
 	}
 }
 
+/// Four arrows from c, each `l` long.
+void fourArrows(Painter& p, glm::vec2 c, float l, const glm::vec4& color)
+{
+	const float h = 2.5f;
+	p.line(c - glm::vec2(l - 1.f, 0.f), c + glm::vec2(l - 1.f, 0.f), color, 1.5f);
+	p.line(c - glm::vec2(0.f, l - 1.f), c + glm::vec2(0.f, l - 1.f), color, 1.5f);
+	for (glm::vec2 d : { glm::vec2(1.f, 0.f), glm::vec2(-1.f, 0.f), glm::vec2(0.f, 1.f), glm::vec2(0.f, -1.f) }) {
+		const glm::vec2 side(-d.y, d.x);
+		p.triangle(c + d * (l + 1.f), c + d * (l - h) + side * h, c + d * (l - h) - side * h, color);
+	}
+}
+
+/// An arrowhead with its tip at `tip`, pointing along unit `d`.
+void arrowHead(Painter& p, glm::vec2 tip, glm::vec2 d, float h, const glm::vec4& color)
+{
+	const glm::vec2 side(-d.y, d.x);
+	p.triangle(tip, tip - d * h * 1.3f + side * h, tip - d * h * 1.3f - side * h, color);
+}
+
 /// A magnifier (zoom) or four arrows (pan), centred on c.
 void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color)
 {
@@ -293,12 +311,69 @@ void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color)
 		p.line(c + glm::vec2(1.5f), c + glm::vec2(5.5f), color, 2.f);
 		return;
 	}
-	const float l = 6.f, h = 2.5f;
-	p.line(c - glm::vec2(l - 1.f, 0.f), c + glm::vec2(l - 1.f, 0.f), color, 1.5f);
-	p.line(c - glm::vec2(0.f, l - 1.f), c + glm::vec2(0.f, l - 1.f), color, 1.5f);
-	for (glm::vec2 d : { glm::vec2(1.f, 0.f), glm::vec2(-1.f, 0.f), glm::vec2(0.f, 1.f), glm::vec2(0.f, -1.f) }) {
-		const glm::vec2 side(-d.y, d.x);
-		p.triangle(c + d * (l + 1.f), c + d * (l - h) + side * h, c + d * (l - h) - side * h, color);
+	fourArrows(p, c, 6.f, color);
+}
+
+/// The mode buttons' icons, about 12 units across, centred on c.
+enum class ModeIcon { Move, Rotate, Scale, World, Local, Snap };
+
+void drawModeIcon(Painter& p, ModeIcon icon, glm::vec2 c, const glm::vec4& color)
+{
+	auto arc = [&](glm::vec2 o, glm::vec2 r, float a0, float a1, float width) {
+		std::vector<glm::vec2> pts;
+		const int n = 14;
+		for (int i = 0; i <= n; ++i) {
+			const float a = glm::radians(a0 + (a1 - a0) * float(i) / float(n));
+			pts.push_back(o + glm::vec2(std::cos(a), std::sin(a)) * r);
+		}
+		p.polyline(pts, color, width);
+	};
+	switch (icon) {
+	case ModeIcon::Move:
+		fourArrows(p, c, 5.5f, color);
+		break;
+	case ModeIcon::Rotate: {
+		// three quarters of a turn, clockwise, ending in an arrowhead
+		const float r = 4.8f, a1 = 315.f;
+		arc(c, glm::vec2(r), 15.f, a1 - 14.f, 1.6f);
+		const float a = glm::radians(a1);
+		const glm::vec2 end = c + glm::vec2(std::cos(a), std::sin(a)) * r;
+		arrowHead(p, end + glm::vec2(-std::sin(a), std::cos(a)) * 1.5f, glm::vec2(-std::sin(a), std::cos(a)), 3.f, color);
+		break;
+	}
+	case ModeIcon::Scale:
+		// a small box stretched to the far corner
+		p.rect({ c.x - 5.5f, c.y + 0.5f, c.x - 0.5f, c.y + 5.5f }, color);
+		p.line(c + glm::vec2(-0.5f, 0.5f), c + glm::vec2(3.2f, -3.2f), color, 1.5f);
+		arrowHead(p, c + glm::vec2(5.f, -5.f), glm::normalize(glm::vec2(1.f, -1.f)), 2.6f, color);
+		p.line(c + glm::vec2(-5.5f, -1.5f), c + glm::vec2(-5.5f, -5.5f), color, 1.f);
+		p.line(c + glm::vec2(-5.5f, -5.5f), c + glm::vec2(-1.5f, -5.5f), color, 1.f);
+		p.line(c + glm::vec2(1.5f, 5.5f), c + glm::vec2(5.5f, 5.5f), color, 1.f);
+		p.line(c + glm::vec2(5.5f, 5.5f), c + glm::vec2(5.5f, 1.5f), color, 1.f);
+		break;
+	case ModeIcon::World:
+		// a globe
+		strokeCircle(p, c, 5.5f, color, 1.25f);
+		arc(c, glm::vec2(2.4f, 5.5f), -90.f, 270.f, 1.f);
+		p.line(c - glm::vec2(5.5f, 0.f), c + glm::vec2(5.5f, 0.f), color, 1.f);
+		break;
+	case ModeIcon::Local: {
+		// a cube: the object's own frame
+		const glm::vec2 v[] = { { 0.f, -5.5f }, { 4.8f, -2.75f }, { 4.8f, 2.75f }, { 0.f, 5.5f }, { -4.8f, 2.75f }, { -4.8f, -2.75f } };
+		for (int i = 0; i < 6; ++i)
+			p.line(c + v[i], c + v[(i + 1) % 6], color, 1.25f);
+		for (int i : { 1, 3, 5 })
+			p.line(c, c + v[i], color, 1.f);
+		break;
+	}
+	case ModeIcon::Snap:
+		// a magnet, poles up
+		arc(c + glm::vec2(0.f, 0.5f), glm::vec2(4.f), 0.f, 180.f, 2.5f);
+		p.line(c + glm::vec2(-4.f, 0.5f), c + glm::vec2(-4.f, -2.5f), color, 2.5f);
+		p.line(c + glm::vec2(4.f, 0.5f), c + glm::vec2(4.f, -2.5f), color, 2.5f);
+		p.rect({ c.x - 5.25f, c.y - 5.5f, c.x - 2.75f, c.y - 3.5f }, color);
+		p.rect({ c.x + 2.75f, c.y - 5.5f, c.x + 5.25f, c.y - 3.5f }, color);
+		break;
 	}
 }
 
@@ -476,7 +551,13 @@ void ViewportView::draw(Painter& p, const Box& area)
 		return;
 	}
 
-	// mode buttons
+	// mode buttons: icon, then label; widths fit the labels
+	constexpr float kPad = 7.f, kIcon = 12.f, kGap = 5.f;
+	for (int i = 0; i < 5; ++i) {
+		const float text = i == 3 ? std::max(p.textWidth("World", true), p.textWidth("Local", true))
+			: p.textWidth(kButtonLabels[i], true);
+		m_buttonW[i] = std::ceil(kPad + kIcon + kGap + text + kPad + 1.f);
+	}
 	const std::vector<Box> boxes = buttonBoxes();
 	m_buttonRow.x1 = boxes.back().x1;
 	const int hoverButton = [&] {
@@ -490,8 +571,13 @@ void ViewportView::draw(Painter& p, const Box& area)
 		if (int(i) == hoverButton && m_drag == Drag::None) bg = on ? theme::select : glm::vec4(0.2f, 0.21f, 0.24f, 0.9f);
 		p.rect(boxes[i], bg);
 		p.frame(boxes[i], theme::border);
-		const char* label = i == 3 ? (gizmo.space == gizmo::Space::Local ? "Local" : "World") : kButtonLabels[i];
-		p.text(boxes[i], label, on ? theme::text : theme::dim, Align::Center, true);
+		const bool local = gizmo.space == gizmo::Space::Local;
+		const char* label = i == 3 ? (local ? "Local" : "World") : kButtonLabels[i];
+		const ModeIcon icons[] = { ModeIcon::Move, ModeIcon::Rotate, ModeIcon::Scale, local ? ModeIcon::Local : ModeIcon::World, ModeIcon::Snap };
+		const glm::vec4 fg = on ? theme::text : theme::dim;
+		const Box& b = boxes[i];
+		drawModeIcon(p, icons[i], { b.x0 + kPad + kIcon * 0.5f, (b.y0 + b.y1) * 0.5f }, fg);
+		p.text({ b.x0 + kPad + kIcon + kGap, b.y0, b.x1, b.y1 }, label, fg, Align::Left, true);
 	}
 
 	// hover: shape handles first (they are small), then the gizmo

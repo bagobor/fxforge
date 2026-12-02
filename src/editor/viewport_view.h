@@ -110,6 +110,7 @@ private:
 	ShapeHandle m_shape;		///< being dragged
 	float m_shapeGrab = 0.f;	///< line parameter grabbed
 	Box m_buttonRow;			///< laid out by draw()
+	float m_buttonW[5] = { 64.f, 72.f, 64.f, 68.f, 60.f };	///< fitted to the labels by draw()
 	glm::vec2 m_viewCenter{ -1e6f };	///< laid out by draw()
 	gizmo::ViewTween m_tween;
 	gizmo::ViewAxis m_pressAxis = gizmo::ViewAxis::None;
