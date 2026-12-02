@@ -154,8 +154,28 @@ void Painter::line(glm::vec2 a, glm::vec2 b, const glm::vec4& color, float width
 		rect({ std::min(a.x, b.x), a.y - width * 0.5f, std::max(a.x, b.x), a.y + width * 0.5f }, color);
 		return;
 	}
-	gui::vec2 p[2] = { gui::vec2(a.x, a.y), gui::vec2(b.x, b.y) };
-	m_r->drawLine(*m_white, p, 2, 0.f, toRect(clip()), toColor(color), width);
+	// gamegui's line quads do not honour the clip rectangle: cut the segment
+	// to it here (Liang-Barsky), so a line ends where its clip does
+	const Box c = clip();
+	const glm::vec2 d = b - a;
+	float t0 = 0.f, t1 = 1.f;
+	const float pp[4] = { -d.x, d.x, -d.y, d.y };
+	const float qq[4] = { a.x - c.x0, c.x1 - a.x, a.y - c.y0, c.y1 - a.y };
+	for (int i = 0; i < 4; ++i) {
+		if (pp[i] == 0.f) {
+			if (qq[i] < 0.f)
+				return;
+			continue;
+		}
+		const float r = qq[i] / pp[i];
+		if (pp[i] < 0.f) t0 = std::max(t0, r);
+		else t1 = std::min(t1, r);
+		if (t0 > t1)
+			return;
+	}
+	const glm::vec2 s = a + d * t0, e = a + d * t1;
+	gui::vec2 p[2] = { gui::vec2(s.x, s.y), gui::vec2(e.x, e.y) };
+	m_r->drawLine(*m_white, p, 2, 0.f, toRect(c), toColor(color), width);
 }
 
 void Painter::polyline(const std::vector<glm::vec2>& pts, const glm::vec4& color, float width)

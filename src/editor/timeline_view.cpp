@@ -162,7 +162,11 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	// a muted bar fades into the row; opaque, as the border lies under the fill
 	if (!audible) fill = glm::mix(rowBg, fill, 0.35f);
 	// the border is drawn with the bar: a rounded box over a larger one
-	p.roundRect(bar, fill, theme::radius, selected ? theme::accent : theme::withAlpha(col, 0.9f), selected ? 1.5f : 1.f);
+	const float borderWidth = selected ? 1.5f : 1.f;
+	p.roundRect(bar, fill, theme::radius, selected ? theme::accent : theme::withAlpha(col, 0.9f), borderWidth);
+	// ramps and key ticks stay inside the border, clear of the round corners
+	const Box inside = bar.inset(borderWidth);
+	p.pushClip(inside);
 	if (t.type() != TrackType::Events) {
 		// fade ramps as lines from the bottom corner to the top
 		const float fi = t.fadeIn * doc.view.pxPerSec, fo = t.fadeOut * doc.view.pxPerSec;
@@ -178,18 +182,23 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 			continue;
 		const size_t n = keyCount(prop);
 		for (size_t k = 0; k < n; ++k) {
-			const float kx = doc.view.toX(t.start + keyTime(prop, k), contentX0());
+			// a key on the clip's edge is drawn just inside it
+			const float kx = std::clamp(doc.view.toX(t.start + keyTime(prop, k), contentX0()), inside.x0 + 1.f, inside.x1 - 1.f);
 			const bool sel = selected && prop.id == doc.sel.prop;
-			p.roundRect({ kx - 1.f, bar.y1 - 6.f, kx + 1.f, bar.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f), 1.f);
+			p.roundRect({ kx - 1.f, inside.y1 - 6.f, kx + 1.f, inside.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f), 1.f);
 		}
 	}
+	p.popClip();
 	// events
 	if (const auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			const float ex = doc.view.toX(t.start + ev->events[i].time, contentX0());
 			const bool sel = selected && doc.sel.event == int(i);
-			p.diamond({ ex, row.y0 + kRowHeight * 0.5f }, 6.f, sel ? theme::accent : theme::key);
-			p.text({ ex + 8.f, row.y0, ex + 140.f, row.y1 }, ev->events[i].name, theme::text, Align::Left, true);
+			// a dark rim keeps the diamond apart from the bar's border and fill
+			const glm::vec2 at{ ex, row.y0 + kRowHeight * 0.5f };
+			p.diamond(at, 7.5f, theme::border);
+			p.diamond(at, 6.f, sel ? theme::accent : theme::key);
+			p.text({ ex + 10.f, row.y0, ex + 140.f, row.y1 }, ev->events[i].name, theme::text, Align::Left, true);
 		}
 	}
 	p.popClip();
