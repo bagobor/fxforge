@@ -1,6 +1,6 @@
 <?xml version="1.0" ?>
 <!-- FX Forge main window. The panels are drawn by the editor (fx.draw); the
-     editor sizes them on every window resize. Toolbar buttons run fx.cmd. -->
+     editor sizes them on every window resize. The toolbar is drawn by the editor too. -->
 <root>
 	<Children>
 		<Panel name="Viewport" file="editor\view.xml">
@@ -48,113 +48,5 @@
 				<On_Draw>fx.draw("ToolbarBg")</On_Draw>
 			</Events>
 		</Panel>
-		<Button name="Btn_new" file="base\button.xml">
-			<Properties>
-				<Area>8 6 48 24</Area>
-				<Text>New</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("new")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_open" file="base\button.xml">
-			<Properties>
-				<Area>60 6 50 24</Area>
-				<Text>Open</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("open")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_save" file="base\button.xml">
-			<Properties>
-				<Area>114 6 50 24</Area>
-				<Text>Save</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("save")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_undo" file="base\button.xml">
-			<Properties>
-				<Area>178 6 50 24</Area>
-				<Text>Undo</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("undo")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_redo" file="base\button.xml">
-			<Properties>
-				<Area>232 6 50 24</Area>
-				<Text>Redo</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("redo")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Play" file="base\button.xml">
-			<Properties>
-				<Area>296 6 50 24</Area>
-				<Text>Play</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("play")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_stop" file="base\button.xml">
-			<Properties>
-				<Area>350 6 50 24</Area>
-				<Text>Stop</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("stop")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_add" file="base\button.xml">
-			<Properties>
-				<Area>414 6 74 24</Area>
-				<Text>+ Track</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("add")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_duplicate" file="base\button.xml">
-			<Properties>
-				<Area>492 6 90 24</Area>
-				<Text>Duplicate</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("duplicate")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_delete" file="base\button.xml">
-			<Properties>
-				<Area>586 6 66 24</Area>
-				<Text>Delete</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("delete")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_bake" file="base\button.xml">
-			<Properties>
-				<Area>666 6 50 24</Area>
-				<Text>Bake</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("bake")</On_Clicked>
-			</Events>
-		</Button>
-		<Button name="Btn_unbake" file="base\button.xml">
-			<Properties>
-				<Area>720 6 66 24</Area>
-				<Text>Unbake</Text>
-			</Properties>
-			<Events>
-				<On_Clicked>fx.cmd("unbake")</On_Clicked>
-			</Events>
-		</Button>
 	</Children>
 </root>

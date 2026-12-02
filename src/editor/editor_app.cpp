@@ -315,7 +315,6 @@ void EditorApp::frame(float dt, bool capture)
 		const Track* t = m_doc.effect.find(id);
 		m_viewport.stats.problems.push_back((t ? t->name : std::string("track")) + ": " + msg);
 	}
-	m_gui.setText("Play", m_player.playing() ? "Pause" : "Play");
 	updateTitle();
 
 	const glm::vec3 bg = m_doc.effect.previewBackground;
@@ -366,12 +365,13 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	p.line({ area.x0, area.y1 - 0.5f }, { area.x1, area.y1 - 0.5f }, theme::border);
 	const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
 	p.text(brand, "FX FORGE", theme::accent, Align::Right);
+	m_toolbar.draw(p, area);
 	if (!m_status.empty()) {
 		const float age = float(glfwGetTime() - m_statusTime);
 		const float a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
 		if (a > 0.f) {
 			const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
-			p.text({ 900.f, area.y0, area.x1 - 100.f, area.y1 }, m_status, c, Align::Left, true);
+			p.text({ m_toolbar.contentRight() + 24.f, area.y0, area.x1 - 100.f, area.y1 }, m_status, c, Align::Left, true);
 		}
 	}
 }
@@ -718,6 +718,7 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 
 View* EditorApp::viewFor(const std::string& window)
 {
+	if (window == "ToolbarBg") return &m_toolbar;
 	if (window == "Timeline") return &m_timeline;
 	if (window == "Curves") return &m_curves;
 	if (window == "Inspector") return &m_inspector;
@@ -728,6 +729,7 @@ View* EditorApp::viewFor(const std::string& window)
 void EditorApp::onCursor(double x, double y)
 {
 	m_mouse = { float(x), float(y) };
+	m_toolbar.setMouse(m_mouse);
 	m_gui.mouseMove(m_mouse.x, m_mouse.y);
 	if (m_capture) {
 		MouseEvent e;

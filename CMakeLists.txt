@@ -164,6 +164,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp
 		src/editor/timeline_view.h src/editor/timeline_view.cpp
+		src/editor/toolbar_view.h src/editor/toolbar_view.cpp
 		src/editor/curve_view.h src/editor/curve_view.cpp
 		src/editor/inspector.h src/editor/inspector.cpp
 		src/editor/viewport_view.h src/editor/viewport_view.cpp

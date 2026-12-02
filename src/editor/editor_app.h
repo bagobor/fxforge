@@ -13,6 +13,7 @@
 #include "editor/gui_host.h"
 #include "editor/inspector.h"
 #include "editor/timeline_view.h"
+#include "editor/toolbar_view.h"
 #include "editor/viewport_view.h"
 #include "render/renderer3d.h"
 #include "render/vk_context.h"
@@ -96,6 +97,7 @@ private:
 	Document m_doc;
 	RenderList m_list;
 
+	ToolbarView m_toolbar{ *this };
 	TimelineView m_timeline{ *this };
 	CurveView m_curves{ *this };
 	Inspector m_inspector{ *this };

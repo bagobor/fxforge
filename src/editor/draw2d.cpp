@@ -80,6 +80,27 @@ void Painter::diamond(glm::vec2 c, float r, const glm::vec4& color)
 	m_r->drawLine(*m_white, p, 2, 0.f, toRect(clip()), toColor(color), r * 1.41421356f);
 }
 
+void Painter::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color)
+{
+	// gamegui's Renderer has no public triangle call, so fill the triangle
+	// with thin horizontal spans (half a window unit: one pixel on 2x screens).
+	if (a.y > b.y) std::swap(a, b);
+	if (b.y > c.y) std::swap(b, c);
+	if (a.y > b.y) std::swap(a, b);
+	auto xAt = [](glm::vec2 p, glm::vec2 q, float y) {
+		return q.y == p.y ? p.x : p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y);
+	};
+	const float step = 0.5f;
+	for (float y = a.y; y < c.y; y += step) {
+		const float y1 = std::min(y + step, c.y);
+		const float ym = (y + y1) * 0.5f;
+		float x0 = xAt(a, c, ym);
+		float x1 = ym < b.y ? xAt(a, b, ym) : xAt(b, c, ym);
+		if (x0 > x1) std::swap(x0, x1);
+		rect({ x0, y, x1, y1 }, color);
+	}
+}
+
 void Painter::text(const Box& b, const std::string& s, const glm::vec4& color, Align align, bool small)
 {
 	gui::Font* f = small ? m_small : m_font;

@@ -90,8 +90,8 @@ the four blend modes. Shaders are GLSL compiled to SPIR-V at build time with `gl
 
 The UI is a gamegui XML layout (`data/editor/layout.xml`) with Luau glue (`layout.lua`). Editor
 operations are C++ functions bound into a `fx` Lua table: `fx.cmd(name)` for toolbar commands,
-`fx.draw(panel)` from `On_Draw`, `fx.menu(id, index)` from gamegui's context menu. Stock gamegui
-buttons make the toolbar. The timeline, curve editor, inspector and viewport overlay are custom
+`fx.draw(panel)` from `On_Draw`, `fx.menu(id, index)` from gamegui's context menu. The toolbar,
+timeline, curve editor, inspector and viewport overlay are custom
 views drawn by C++ through the GUI renderer (`Painter`). The 3D viewport is recorded into the
 frame's render pass before the GUI, so the overlay draws over it. The app routes mouse input
 itself: presses over a custom view go to that view until release, and everything else goes to
