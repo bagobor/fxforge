@@ -9,7 +9,8 @@ namespace fx {
 
 namespace {
 	const glm::vec3 kUp(0.f, 1.f, 0.f);
-	/// Hits slower than this cost no lifetime, so particles can rest on a floor.
+	/// Hits slower than this cost no lifetime (unless the loss is all of it),
+	/// so particles can rest on a floor.
 	const float kImpactSpeed = 0.3f;
 
 	bool isOne(const FloatCurve& c) { return !c.animated() && c.constant == 1.f; }
@@ -101,11 +102,12 @@ float CollisionShape::distance(const glm::vec3& p, glm::vec3& normal) const
 	return d / k;
 }
 
-float CollisionShape::collide(glm::vec3& pos, glm::vec3& vel, float r) const
+float CollisionShape::collide(glm::vec3& pos, glm::vec3& vel, float r, bool* touched) const
 {
 	glm::vec3 n;
 	const float d = distance(pos, n);
 	if (d >= r) return 0.f;
+	if (touched) *touched = true;
 	pos += n * (r - d);
 	const float vn = glm::dot(vel, n);
 	if (vn >= 0.f) return 0.f;
@@ -435,8 +437,12 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 			glm::vec3 vel = convert ? dir(emitter, pt.vel) : pt.vel;
 			const glm::vec3 pos0 = pos, vel0 = vel;
 			for (const CollisionShape& c : env->colliders) {
-				const float impact = c.collide(pos, vel, radius);
-				if (impact > kImpactSpeed && c.lifeLoss > 0.f) pt.age += c.lifeLoss * pt.life;
+				bool touched = false;
+				const float impact = c.collide(pos, vel, radius, &touched);
+				// A full life loss kills on any touch, however slow; a partial
+				// one only on a real hit, so particles can rest on a floor.
+				if (touched && c.lifeLoss >= 1.f) pt.age = pt.life;
+				else if (impact > kImpactSpeed && c.lifeLoss > 0.f) pt.age += c.lifeLoss * pt.life;
 			}
 			if (pos != pos0 || vel != vel0) {
 				pt.pos = convert ? point(toEmitter, pos) : pos;

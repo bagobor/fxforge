@@ -175,6 +175,51 @@ TEST_CASE("forces and colliders shape the particles of every track")
 	CHECK(lowest(fallen) < -0.5f);
 	floor->enabled = true;
 
+	// Moving a clip re-runs it against the affectors at its new times: the
+	// player that saw it before matches a fresh one.
+	// The forces ramp in over the clip, so when it plays changes what it meets.
+	std::vector<std::pair<Track*, float>> ramps;
+	for (Track& t : e.tracks)
+		if (t.as<ForceTrackData>()) {
+			ramps.emplace_back(&t, t.fadeIn);
+			t.fadeIn = 3.f;
+		}
+	REQUIRE_FALSE(ramps.empty());
+	player.seek(3.f);
+	RenderList before;
+	player.collect(before);
+	for (Track& t : e.tracks)
+		if (t.type() == TrackType::Particles) t.start += 0.5f;
+	player.seek(3.5f);
+	RenderList moved, fresh;
+	player.collect(moved);
+	EffectPlayer other;
+	other.bind(&e, &assets);
+	other.seek(3.5f);
+	other.collect(fresh);
+	REQUIRE(moved.particles.size() == fresh.particles.size());
+	size_t differ = 0;
+	for (size_t i = 0; i < moved.particles.size(); ++i) differ += moved.particles[i].pos != fresh.particles[i].pos;
+	CHECK(differ == 0);
+	for (Track& t : e.tracks)
+		if (t.type() == TrackType::Particles) t.start -= 0.5f;
+	for (auto& [t, fade] : ramps) t->fadeIn = fade;
+	player.seek(3.f);
+
+	// A mesh-shaped emitter with no mesh to emit from does not bake.
+	{
+		Track broken = e.tracks[1];
+		auto* p = broken.as<ParticleTrackData>();
+		REQUIRE(p);
+		p->emitter.shape = EmitterShape::Mesh;
+		p->emitter.shapeMesh = "no_such_mesh.glb";
+		const std::string nowhere = (std::filesystem::temp_directory_path() / "fxforge_broken.fxbake").string();
+		CHECK_FALSE(bakeTrack(broken, nowhere, nowhere, error, &e, &assets));
+		CHECK_FALSE(error.empty());
+		CHECK((broken.type() == TrackType::Particles));
+		error.clear();
+	}
+
 	// A bake made with the effect meets the same floor, and plays back the
 	// same number of particles.
 	Track& track = e.tracks[1];

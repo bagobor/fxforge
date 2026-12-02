@@ -18,13 +18,6 @@ layout(location = 4) out vec3 vRight;		// the quad's axes and where it is, for l
 layout(location = 5) out vec3 vUp;
 layout(location = 6) out vec3 vWorld;
 
-vec2 turned(vec2 c, float degrees)
-{
-	float a = radians(degrees);
-	float s = sin(a), co = cos(a);
-	return vec2(c.x * co - c.y * s, c.x * s + c.y * co);
-}
-
 void main()
 {
 	// two triangles from the vertex index
@@ -46,7 +39,7 @@ void main()
 	// The quad's two axes, with their lengths.
 	vec3 right = cam.camRight.xyz * size;
 	vec3 up = cam.camUp.xyz * size;
-	vec2 r = c;
+	float spin = 0.0;	// degrees the quad turns in its own plane
 	if (orient == ORIENT_VELOCITY) {
 		// the quad's long side follows the motion on screen
 		vec3 along = vel - dot(vel, viewDir) * viewDir;
@@ -56,7 +49,7 @@ void main()
 			right = normalize(cross(axis, viewDir)) * size;
 			up = axis * size * (1.0 + pc.params.x * length(vel));
 		} else {
-			r = turned(c, inVelRot.w);
+			spin = inVelRot.w;
 		}
 	} else if (orient == ORIENT_HORIZONTAL) {
 		// flat on the emitter's ground plane
@@ -65,7 +58,7 @@ void main()
 		vec3 side = normalize(cross(ref, n));
 		right = side * size;
 		up = cross(n, side) * size;
-		r = turned(c, inVelRot.w);
+		spin = inVelRot.w;
 	} else if (orient == ORIENT_VERTICAL) {
 		// upright, turning about the up axis to face the camera
 		vec3 axis = pc.up.xyz;
@@ -74,9 +67,18 @@ void main()
 		right = (len > 1e-4 ? side / len : cam.camRight.xyz) * size;
 		up = axis * size;
 	} else {
-		r = turned(c, inVelRot.w);
+		spin = inVelRot.w;
 	}
-	pos += right * r.x + up * r.y;
+	// Turn the axes themselves, so lit sprites get normals that turn with
+	// the quad and the light stays put.
+	if (spin != 0.0) {
+		float a = radians(spin);
+		float s = sin(a), co = cos(a);
+		vec3 r0 = right;
+		right = r0 * co + up * s;
+		up = up * co - r0 * s;
+	}
+	pos += right * c.x + up * c.y;
 	vRight = right;
 	vUp = up;
 	vWorld = pos;

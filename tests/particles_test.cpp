@@ -480,6 +480,16 @@ TEST_CASE("collider tracks keep particles out, or in")
 	CHECK(simulated(p, e, 0.3f, above).particles().size() == 80);
 	CHECK(simulated(p, e, 2.f, above).particles().empty());
 
+	// A full loss kills on any touch, even too slow to count as a hit; a
+	// partial one lets particles rest on the floor.
+	EmitterParams resting = burstOf(EmitterShape::Point, 20);
+	resting.collisionRadius = 0.05f;
+	const glm::mat4 onFloor = glm::translate(glm::mat4(1.f), glm::vec3(0.f, 0.03f, 0.f));
+	CHECK(simulated(resting, e, 0.5f, onFloor).particles().empty());
+	e.tracks[0].as<ColliderTrackData>()->lifeLoss = 0.5f;
+	CHECK(simulated(resting, e, 0.5f, onFloor).particles().size() == 20);
+	e.tracks[0].as<ColliderTrackData>()->lifeLoss = 1.f;
+
 	// Inside a sphere: nothing gets out.
 	EmitterParams burst = burstOf(EmitterShape::Point, 80);
 	burst.speedMin.constant = burst.speedMax.constant = 3.f;

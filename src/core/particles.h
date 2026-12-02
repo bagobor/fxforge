@@ -71,8 +71,9 @@ struct CollisionShape {
 	/// the surface normal there, both in effect space.
 	float distance(const glm::vec3& p, glm::vec3& normal) const;
 	/// Keeps a ball of `radius` out: moves it to the surface and bounces
-	/// its velocity. Returns the speed it hit the surface with; 0 = no hit.
-	float collide(glm::vec3& pos, glm::vec3& vel, float radius) const;
+	/// its velocity. Returns the speed it hit the surface with (0 when it
+	/// was not moving into it); `touched` says whether it reached the surface.
+	float collide(glm::vec3& pos, glm::vec3& vel, float radius, bool* touched = nullptr) const;
 };
 
 struct SimEnvironment {

@@ -87,31 +87,36 @@ namespace {
 		return p;
 	}
 
-	// The look of a particle: shared by dynamic emitters and, without the
-	// two fields a baked track keeps itself, by the source of a baked one.
-	void lookProps(Builder& b, EmitterParams& e, bool withTexture)
+	// The look of a particle: shared by dynamic emitters and by the source of
+	// a baked track. A bake stores each particle's size, colour, atlas tile
+	// and erosion, so a baked track lists only what is applied when drawing.
+	void lookProps(Builder& b, EmitterParams& e, bool baked)
 	{
 		b.section("Look");
-		if (withTexture) {
+		if (!baked) {
 			Property& tex = b.text("texture", "texture", &e.texture);
 			tex.options = builtinParticleTextureNames();
 			tex.isFile = true;
 		}
 		b.text("mesh", "mesh", &e.mesh).isFile = true;
-		overLife(b.fcurve("sizeOverLife", "size over life", &e.sizeOverLife, 0.f, 1000.f, 0.02f));
-		b.num("sizeRandom", "size random", &e.sizeRandom, 0.f, 1.f, 0.05f);
-		overLife(b.ccurve("colorOverLife", "color over life", &e.colorOverLife));
+		if (!baked) {
+			overLife(b.fcurve("sizeOverLife", "size over life", &e.sizeOverLife, 0.f, 1000.f, 0.02f));
+			b.num("sizeRandom", "size random", &e.sizeRandom, 0.f, 1.f, 0.05f);
+			overLife(b.ccurve("colorOverLife", "color over life", &e.colorOverLife));
+		}
 		b.enumeration("orient", "orientation", &e.orient);
-		if (withTexture) b.num("stretch", "stretch", &e.stretch, 0.f, 100.f, 0.05f);
+		if (!baked) b.num("stretch", "stretch", &e.stretch, 0.f, 100.f, 0.05f);
 
 		b.section("Material");
 		b.enumeration("shading", "shading", &e.shading);
 		b.num("emissive", "emissive", &e.emissive, 0.f, 100.f, 0.1f);
-		b.integer("tilesX", "atlas columns", &e.tilesX, 1, 64);
-		b.integer("tilesY", "atlas rows", &e.tilesY, 1, 64);
-		b.enumeration("flipMode", "atlas frame", &e.flipMode);
-		b.num("flipFps", "atlas fps", &e.flipFps, 0.f, 240.f, 1.f);
-		overLife(b.fcurve("erosionOverLife", "erosion over life", &e.erosionOverLife, 0.f, 1.f, 0.02f));
+		if (!baked) {
+			b.integer("tilesX", "atlas columns", &e.tilesX, 1, 64);
+			b.integer("tilesY", "atlas rows", &e.tilesY, 1, 64);
+			b.enumeration("flipMode", "atlas frame", &e.flipMode);
+			b.num("flipFps", "atlas fps", &e.flipFps, 0.f, 240.f, 1.f);
+			overLife(b.fcurve("erosionOverLife", "erosion over life", &e.erosionOverLife, 0.f, 1.f, 0.02f));
+		}
 		b.num("softEdge", "erosion edge", &e.softEdge, 0.f, 1.f, 0.01f);
 	}
 
@@ -167,7 +172,7 @@ namespace {
 		b.flag("collide", "collide", &e.collide);
 		b.num("collisionRadius", "collision radius", &e.collisionRadius, 0.f, 1000.f, 0.01f);
 
-		lookProps(b, e, true);
+		lookProps(b, e, false);
 	}
 
 	template <class F>
@@ -244,7 +249,7 @@ std::vector<Property> trackProperties(Track& t)
 		b.flag("loopCache", "loop cache", &bk->loopCache);
 		// The rest of the look is the source emitter's and needs no re-bake.
 		b.prefix = "baked.source.";
-		lookProps(b, bk->source, false);
+		lookProps(b, bk->source, true);
 	} else if (auto* m = t.as<MeshTrackData>()) {
 		b.prefix = "mesh.";
 		b.section("Mesh");

@@ -13,6 +13,7 @@ struct EffectPlayer::TrackState {
 	ParticleSystem sim;
 	EmitterParams simParams;
 	TransformCurves simTransform;
+	float simStart = 0.f;	///< the clip start it ran at; affectors are in effect time
 	bool simValid = false;
 	// sound
 	SoundId sound = 0;
@@ -246,15 +247,18 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			std::shared_ptr<const EmitSurface> surface;
 			if (p->emitter.shape == EmitterShape::Mesh) {
 				std::string err;
-				if (m_assets) surface = m_assets->emitSurface(p->emitter.shapeMesh, &err);
-				if (!surface) m_problems[t.id] = p->emitter.shapeMesh.empty() ? "no mesh to emit from" : err;
+				if (m_assets) {
+					surface = m_assets->emitSurface(p->emitter.shapeMesh, &err);
+					if (!surface) m_problems[t.id] = p->emitter.shapeMesh.empty() ? "no mesh to emit from" : err;
+				}
 			}
 			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)
-				|| s.sim.emitSurface() != surface) {
+				|| s.sim.emitSurface() != surface || (affected && s.simStart != t.start)) {
 				s.sim.reset(p->emitter.seed);
 				s.sim.setEmitSurface(surface);
 				s.simParams = p->emitter;
 				s.simTransform = t.transform;
+				s.simStart = t.start;
 				s.simValid = true;
 			}
 			s.sim.simulateTo(p->emitter, local, [&](float tt) { return t.transform.eval(tt); },
@@ -373,7 +377,14 @@ bool bakeTrack(Track& track, const std::string& cachePath, const std::string& ca
 		return false;
 	}
 	std::shared_ptr<const EmitSurface> surface;
-	if (source.shape == EmitterShape::Mesh && assets) surface = assets->emitSurface(source.shapeMesh);
+	if (source.shape == EmitterShape::Mesh && assets) {
+		std::string err;
+		surface = assets->emitSurface(source.shapeMesh, &err);
+		if (!surface) {
+			error = source.shapeMesh.empty() ? "no mesh to emit from" : err;
+			return false;
+		}
+	}
 	BakeCache::Environment environment;
 	if (effect) {
 		const float start = track.start;
