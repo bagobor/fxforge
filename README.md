@@ -1,5 +1,11 @@
 # FX Forge
 
+[![CI](https://github.com/bagobor/fxforge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bagobor/fxforge/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=cplusplus)
+![Vulkan](https://img.shields.io/badge/Vulkan-1.1-AC162C.svg?logo=vulkan)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
+
 A game effects editor. An effect is a set of tracks on one timeline:
 
 - **Particles**: CPU emitters with point, sphere, ring, cone and box shapes, plus curves for rate, size and colour over life.
