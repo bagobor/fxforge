@@ -226,7 +226,7 @@ bool GuiHost::init(vk::Context& ctx, const std::vector<std::string>& dataDirs, i
 
 	// the distance field shapes: rounded boxes, circles and diamonds
 	if (gui::TexturePtr field = m_renderer->createTexture("imageset/shapes_field.png"))
-		m_shapes = std::make_unique<ShapeImages>(*m_imageset, m_imageset->AppendTexture(field));
+		m_shapes = std::make_unique<ShapeImages>(*m_imageset, m_imageset->AppendTexture(field), field->getWidth());
 	else
 		std::cerr << "fxforge: imageset/shapes_field.png not found; drawing shapes without distance fields\n";
 

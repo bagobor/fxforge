@@ -137,7 +137,8 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const bool audible = doc.effect.audible(t);
 	const glm::vec4 col = trackColor(int(t.type()));
 
-	p.rect(row, selected ? theme::withAlpha(theme::select, 0.35f) : (index % 2 ? theme::panelAlt : theme::panel));
+	const glm::vec4 rowBg = selected ? glm::mix(theme::panel, theme::select, 0.35f) : (index % 2 ? theme::panelAlt : theme::panel);
+	p.rect(row, rowBg);
 	p.line({ row.x0, row.y1 - 0.5f }, { row.x1, row.y1 - 0.5f }, theme::border);
 
 	// header: type chip, name, enable and solo toggles
@@ -158,7 +159,8 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const float x1 = doc.view.toX(t.end, contentX0());
 	const Box bar{ x0, row.y0 + 3.f, std::max(x1, x0 + 2.f), row.y1 - 3.f };
 	glm::vec4 fill = col * glm::vec4(0.55f, 0.55f, 0.55f, 1.f);
-	if (!audible) fill = theme::withAlpha(fill, 0.35f);
+	// a muted bar fades into the row; opaque, as the border lies under the fill
+	if (!audible) fill = glm::mix(rowBg, fill, 0.35f);
 	// the border is drawn with the bar: a rounded box over a larger one
 	p.roundRect(bar, fill, theme::radius, selected ? theme::accent : theme::withAlpha(col, 0.9f), selected ? 1.5f : 1.f);
 	if (t.type() != TrackType::Events) {

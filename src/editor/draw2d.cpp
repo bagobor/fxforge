@@ -19,13 +19,17 @@ constexpr float kCircleX = 0.f, kDiamondX = 72.f, kIconsX = 144.f;
 
 // ---- shapes -------------------------------------------------------------------
 
-ShapeImages::ShapeImages(gui::Imageset& set, size_t fieldTexture)
+ShapeImages::ShapeImages(gui::Imageset& set, size_t fieldTexture, float atlasWidth)
 	: m_set(set), m_texture(fieldTexture)
 {
 	m_circle = define("shape.circle", kCircleX, 32.f, 0.f);
 	m_diamond = define("shape.diamond", kDiamondX, 32.f, 0.f);
-	for (size_t i = 0; i < size_t(ShapeIcon::Count); ++i)
-		m_icons[i] = define("shape.icon." + std::to_string(i), kIconsX + kCell * float(i), 16.f, 0.f);
+	// an older atlas may stop short: those icons fall back to their strokes
+	for (size_t i = 0; i < size_t(ShapeIcon::Count); ++i) {
+		const float x = kIconsX + kCell * float(i);
+		if (x + kCell <= atlasWidth)
+			m_icons[i] = define("shape.icon." + std::to_string(i), x, 16.f, 0.f);
+	}
 }
 
 const gui::Image* ShapeImages::define(const std::string& name, float cellX, float size, float slice)

@@ -51,12 +51,13 @@ enum class ShapeIcon {
 /// by their corner radius, made the first time a radius is asked for.
 class ShapeImages {
 public:
-	/// `fieldTexture`: the atlas's ordinal in `set`.
-	ShapeImages(gui::Imageset& set, size_t fieldTexture);
+	/// `fieldTexture`: the atlas's ordinal in `set`, `atlasWidth` its width in
+	/// texels. Icons whose cell lies past that width stay undefined.
+	ShapeImages(gui::Imageset& set, size_t fieldTexture, float atlasWidth);
 
 	const gui::Image* circle() const { return m_circle; }
 	const gui::Image* diamond() const { return m_diamond; }
-	/// An icon on a 16 x 16 unit grid.
+	/// An icon on a 16 x 16 unit grid; null when the atlas has no cell for it.
 	const gui::Image* icon(ShapeIcon i) const { return m_icons[size_t(i)]; }
 	/// A box with corners of `radius` window units (rounded to a quarter).
 	const gui::Image* rounded(float radius);
@@ -80,7 +81,9 @@ public:
 	void rect(const Box& b, const glm::vec4& color);
 	/// A box with round corners of `radius` (a pill where it is lower than 2 radius).
 	void roundRect(const Box& b, const glm::vec4& color, float radius);
-	/// The same with a border `borderWidth` wide inside its edge.
+	/// The same with a border `borderWidth` wide inside its edge. The border is
+	/// the whole shape under the fill, so the fill should be opaque: a
+	/// translucent one shows the border colour through it.
 	void roundRect(const Box& b, const glm::vec4& fill, float radius, const glm::vec4& border, float borderWidth = 1.f);
 	void circle(glm::vec2 c, float r, const glm::vec4& color);
 	void circle(glm::vec2 c, float r, const glm::vec4& fill, const glm::vec4& border, float borderWidth = 1.f);

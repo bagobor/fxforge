@@ -309,6 +309,8 @@ void drawViewIcon(Painter& p, int icon, glm::vec2 c, const glm::vec4& color, con
 
 /// The mode buttons' icons, about 12 units across, centred on c.
 enum class ModeIcon { Move, Rotate, Scale, World, Local, Snap };
+static_assert(int(ShapeIcon::Snap) - int(ShapeIcon::Move) == int(ModeIcon::Snap) - int(ModeIcon::Move),
+	"ShapeIcon has the mode icons in ModeIcon's order");
 
 void drawModeIcon(Painter& p, ModeIcon icon, glm::vec2 c, const glm::vec4& color)
 {
