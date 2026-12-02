@@ -67,10 +67,33 @@ Box TimelineView::rowBox(int i) const
 	return { m_area.x0, y, m_area.x1, y + kRowHeight };
 }
 
+float TimelineView::rowsHeight() const
+{
+	return float(m_app.doc().effect.tracks.size()) * kRowHeight;
+}
+
+float TimelineView::maxScroll() const
+{
+	return std::max(0.f, rowsHeight() - (m_area.y1 - rowsTop()) + 8.f);
+}
+
+Box TimelineView::scrollThumb() const
+{
+	const float visible = m_area.y1 - rowsTop();
+	if (maxScroll() <= 0.f || visible <= 0.f)
+		return {};
+	const float total = visible + maxScroll();
+	const float len = std::max(visible * visible / total, 16.f);
+	const float top = rowsTop() + (visible - len) * (m_scroll / maxScroll());
+	return { m_area.x1 - kScrollBarWidth + 2.f, top + 2.f, m_area.x1 - 3.f, top + len - 2.f };
+}
+
 void TimelineView::draw(Painter& p, const Box& area)
 {
 	m_area = area;
 	Document& doc = m_app.doc();
+	// tracks deleted or the panel grown since the last scroll
+	m_scroll = std::clamp(m_scroll, 0.f, maxScroll());
 	p.rect(area, theme::panel);
 
 	// track rows
@@ -85,6 +108,9 @@ void TimelineView::draw(Painter& p, const Box& area)
 	const float endX = doc.view.toX(doc.effect.duration, contentX0());
 	if (endX < area.x1)
 		p.rect({ std::max(endX, contentX0()), rows.y0, area.x1, rows.y1 }, theme::withAlpha(theme::border, 0.45f));
+	// the scroll bar, over the rows' right edge
+	if (const Box thumb = scrollThumb(); thumb.h() > 0.f)
+		p.rect(thumb, theme::withAlpha(theme::text, m_drag == Drag::ScrollBar ? 0.5f : 0.3f));
 	p.popClip();
 
 	drawRuler(p, { area.x0, area.y0, area.x1, area.y0 + kRulerHeight });
@@ -166,8 +192,15 @@ void TimelineView::drawStages(Painter& p, const Box& r)
 		}
 		const bool selected = doc.sel.track == 0 && doc.sel.stage == int(i);
 		if (selected) p.frame(seg, theme::text);
-		const std::string label = std::to_string(i + 1) + " " + s.name + (s.loop ? "  (loop)" : "");
-		p.text({ seg.x0 + 6.f, r.y0, std::max(seg.x1 - 2.f, seg.x0 + 6.f), r.y1 }, label, theme::text, Align::Left, true);
+		// the longest label that fits the segment: the colour already says it loops
+		const float room = seg.x1 - seg.x0 - 10.f;
+		const std::string number = std::to_string(i + 1), named = number + " " + s.name;
+		for (const std::string& label : { s.loop ? named + "  (loop)" : named, named, number }) {
+			if (p.textWidth(label, true) <= room) {
+				p.text({ seg.x0 + 6.f, r.y0, seg.x1 - 2.f, r.y1 }, label, theme::text, Align::Left, true);
+				break;
+			}
+		}
 	}
 	p.popClip();
 	p.line({ r.x0, r.y1 - 0.5f }, { r.x1, r.y1 - 0.5f }, theme::border);
@@ -334,6 +367,18 @@ void TimelineView::mouseDown(const MouseEvent& e)
 		stageMouseDown(e, t);
 		return;
 	}
+	// the scroll bar: drag the thumb, or click above or below it to jump there
+	if (const Box thumb = scrollThumb(); e.button == 0 && thumb.h() > 0.f && e.pos.x >= m_area.x1 - kScrollBarWidth) {
+		if (e.pos.y < thumb.y0 || e.pos.y > thumb.y1) {
+			const float visible = m_area.y1 - rowsTop(), len = thumb.h() + 4.f;
+			const float u = (e.pos.y - rowsTop() - len * 0.5f) / std::max(visible - len, 1.f);
+			m_scroll = std::clamp(u, 0.f, 1.f) * maxScroll();
+		}
+		m_drag = Drag::ScrollBar;
+		m_grabY = e.pos.y;
+		m_origScroll = m_scroll;
+		return;
+	}
 	const int row = rowAt(e.pos.y);
 	if (row < 0) {
 		if (e.button == 0 && e.pos.x < cx)
@@ -419,6 +464,14 @@ void TimelineView::mouseDrag(const MouseEvent& e)
 		m_app.seek(std::clamp(t, 0.f, doc.effect.duration));
 		return;
 	}
+	if (m_drag == Drag::ScrollBar) {
+		// the thumb follows the pointer: its free travel spans the whole scroll
+		const Box thumb = scrollThumb();
+		const float travel = (m_area.y1 - rowsTop()) - (thumb.h() + 4.f);
+		if (travel > 0.f)
+			m_scroll = std::clamp(m_origScroll + (e.pos.y - m_grabY) / travel * maxScroll(), 0.f, maxScroll());
+		return;
+	}
 	if (m_drag == Drag::Stage) {
 		// between its neighbours, so the order never changes mid-drag and
 		// every stage stays at least a step long
@@ -464,10 +517,9 @@ void TimelineView::mouseUp(const MouseEvent&)
 void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 {
 	Document& doc = m_app.doc();
-	if (pos.x < contentX0() || mods.shift) {
-		const float rowsH = float(doc.effect.tracks.size()) * kRowHeight;
-		const float visible = m_area.h() - kRulerHeight - kStageHeight;
-		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, std::max(0.f, rowsH - visible + 8.f));
+	// over the track names or the scroll bar, or with shift: scroll the rows
+	if (pos.x < contentX0() || pos.x >= m_area.x1 - kScrollBarWidth || mods.shift) {
+		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, maxScroll());
 		return;
 	}
 	doc.view.zoom(delta, pos.x, contentX0());
