@@ -6,6 +6,8 @@
 #include "core/effect.h"
 #include "core/particles.h"
 
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,9 +15,14 @@ namespace fx {
 
 class BakeCache {
 public:
+	/// The forces and colliders at a track time; may be empty.
+	using Environment = std::function<void(float trackTime, SimEnvironment& out)>;
+
 	/// Simulates the emitter (moved by `transform`) for `duration` seconds and
-	/// keeps a frame every 1/fps seconds, including both ends.
-	static BakeCache bake(const EmitterParams& emitter, const TransformCurves& transform, float duration, float fps);
+	/// keeps a frame every 1/fps seconds, including both ends. `environment`
+	/// and `surface` (for the mesh shape) are what the live simulation gets.
+	static BakeCache bake(const EmitterParams& emitter, const TransformCurves& transform, float duration, float fps,
+		const Environment& environment = {}, std::shared_ptr<const EmitSurface> surface = {});
 
 	/// The particles at time t, interpolated between the two nearest frames
 	/// (particles are matched by id). With `loop`, t wraps over the cache.

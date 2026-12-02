@@ -18,11 +18,14 @@ void addLine(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 a, glm:
 	out.push_back({ glm::vec3(m * glm::vec4(b, 1.f)), c });
 }
 
-void addCircle(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 center, float r, int axis, const glm::vec4& c)
+/// Part of a circle of radius r about `axis` (0 x, 1 y, 2 z), from 0 to `degrees`.
+void addArc(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 center, float r, int axis, const glm::vec4& c,
+	float degrees = 360.f)
 {
-	const int n = 48;
+	degrees = std::clamp(degrees, 0.f, 360.f);
+	const int n = std::max(2, int(std::ceil(48.f * degrees / 360.f)));
 	auto at = [&](int i) {
-		const float a = float(i) / float(n) * glm::two_pi<float>();
+		const float a = glm::radians(degrees) * float(i) / float(n);
 		const float s = std::sin(a) * r, co = std::cos(a) * r;
 		if (axis == 0) return center + glm::vec3(0.f, co, s);
 		if (axis == 1) return center + glm::vec3(co, 0.f, s);
@@ -32,58 +35,201 @@ void addCircle(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 cente
 		addLine(out, m, at(i), at(i + 1), c);
 }
 
+void addCircle(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 center, float r, int axis, const glm::vec4& c)
+{
+	addArc(out, m, center, r, axis, c);
+}
+
+void addSphere(std::vector<LineVertex>& out, const glm::mat4& m, float r, const glm::vec4& c)
+{
+	for (int a = 0; a < 3; ++a) addCircle(out, m, glm::vec3(0.f), r, a, c);
+}
+
+void addBox(std::vector<LineVertex>& out, const glm::mat4& m, const glm::vec3& hs, const glm::vec4& c)
+{
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? 1.f : -1.f, sz = (i & 2) ? 1.f : -1.f;
+		addLine(out, m, { sx * hs.x, -hs.y, sz * hs.z }, { sx * hs.x, hs.y, sz * hs.z }, c);
+		for (float sy : { -1.f, 1.f }) {
+			addLine(out, m, { -hs.x, sy * hs.y, sz * hs.z }, { hs.x, sy * hs.y, sz * hs.z }, c);
+			addLine(out, m, { sx * hs.x, sy * hs.y, -hs.z }, { sx * hs.x, sy * hs.y, hs.z }, c);
+		}
+	}
+}
+
+/// A line from a to b with a small head at b.
+void addArrow(std::vector<LineVertex>& out, const glm::mat4& m, glm::vec3 a, glm::vec3 b, const glm::vec4& c)
+{
+	addLine(out, m, a, b, c);
+	const glm::vec3 d = b - a;
+	const float len = glm::length(d);
+	if (len < 1e-5f)
+		return;
+	const glm::vec3 dir = d / len;
+	const glm::vec3 ref = std::abs(dir.y) > 0.9f ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+	const glm::vec3 side = glm::normalize(glm::cross(dir, ref));
+	const glm::vec3 other = glm::cross(dir, side);
+	const float h = std::min(len * 0.35f, 0.09f);
+	for (const glm::vec3& s : { side, -side, other, -other })
+		addLine(out, m, b, b - dir * (h * 1.6f) + s * h, c);
+}
+
+void addEmitter(std::vector<LineVertex>& out, const glm::mat4& m, const EmitterParams& e, float local, const glm::vec4& c)
+{
+	const float radius = std::max(e.radius.eval(local), 0.f);
+	const float arc = e.arc.eval(local);
+	const glm::vec4 faint = theme::withAlpha(c, c.a * 0.6f);
+	auto cross = [&] {
+		addLine(out, m, { -0.08f, 0.f, 0.f }, { 0.08f, 0.f, 0.f }, c);
+		addLine(out, m, { 0.f, 0.f, -0.08f }, { 0.f, 0.f, 0.08f }, c);
+	};
+	switch (e.shape) {
+	case EmitterShape::Point:
+	case EmitterShape::Mesh:	// the model itself is the shape
+		cross();
+		break;
+	case EmitterShape::Sphere:
+		addSphere(out, m, radius, c);
+		break;
+	case EmitterShape::Hemisphere:
+		// the rim, and the dome as two half circles over it
+		addArc(out, m, glm::vec3(0.f), radius, 1, c, arc);
+		addArc(out, m, glm::vec3(0.f), radius, 2, c, 180.f);
+		addArc(out, m, glm::vec3(0.f), radius, 0, c, 90.f);
+		addArc(out, m * glm::mat4(glm::vec4(1.f, 0.f, 0.f, 0.f), glm::vec4(0.f, 1.f, 0.f, 0.f), glm::vec4(0.f, 0.f, -1.f, 0.f), glm::vec4(0.f, 0.f, 0.f, 1.f)),
+			glm::vec3(0.f), radius, 0, c, 90.f);
+		break;
+	case EmitterShape::Ring:
+		addArc(out, m, glm::vec3(0.f), radius, 1, c, arc);
+		break;
+	case EmitterShape::Cone: {
+		addArc(out, m, glm::vec3(0.f), std::max(radius, 0.01f), 1, c, arc);
+		// the spread at one unit up
+		const float h = 1.f;
+		const float top = radius + std::tan(glm::radians(std::clamp(e.coneAngle.eval(local), 0.f, 89.f))) * h;
+		addArc(out, m, { 0.f, h, 0.f }, top, 1, faint, arc);
+		const int spokes = arc >= 359.f ? 4 : 2;
+		for (int i = 0; i < spokes; ++i) {
+			const float a = spokes == 4 ? float(i) * glm::half_pi<float>() : glm::radians(arc) * float(i);
+			const glm::vec3 d{ std::cos(a), 0.f, std::sin(a) };
+			addLine(out, m, d * radius, d * top + glm::vec3(0.f, h, 0.f), faint);
+		}
+		break;
+	}
+	case EmitterShape::Box:
+		addBox(out, m, glm::max(e.boxSize.eval(local), glm::vec3(0.f)) * 0.5f, c);
+		break;
+	case EmitterShape::Line: {
+		const float half = std::max(e.length, 0.f) * 0.5f;
+		addLine(out, m, { -half, 0.f, 0.f }, { half, 0.f, 0.f }, c);
+		for (float x : { -half, half })
+			addLine(out, m, { x, 0.f, -0.06f }, { x, 0.f, 0.06f }, c);
+		break;
+	}
+	case EmitterShape::Torus: {
+		const float tube = std::max(e.tubeRadius, 0.f);
+		addArc(out, m, glm::vec3(0.f), radius + tube, 1, c, arc);
+		addArc(out, m, glm::vec3(0.f), std::max(radius - tube, 0.f), 1, c, arc);
+		// the tube's section, where the arc starts and a quarter turn on
+		addCircle(out, m, { radius, 0.f, 0.f }, tube, 2, faint);
+		if (arc >= 90.f) addCircle(out, m, { 0.f, 0.f, radius }, tube, 0, faint);
+		break;
+	}
+	}
+}
+
+void addForce(std::vector<LineVertex>& out, const glm::mat4& m, const ForceTrackData& f, const glm::vec4& c)
+{
+	const glm::vec4 faint = theme::withAlpha(c, c.a * 0.5f);
+	const float reach = f.radius > 0.f ? f.radius : 1.f;
+	if (f.radius > 0.f)
+		addSphere(out, m, f.radius, faint);
+	switch (f.kind) {
+	case ForceKind::Attractor:
+	case ForceKind::Repulser: {
+		const float outer = std::min(reach, 1.f) * 0.9f, inner = outer * 0.4f;
+		for (int axis = 0; axis < 3; ++axis)
+			for (float sign : { -1.f, 1.f }) {
+				glm::vec3 d(0.f);
+				d[axis] = sign;
+				if (f.kind == ForceKind::Attractor) addArrow(out, m, d * outer, d * inner, c);
+				else addArrow(out, m, d * inner, d * outer, c);
+			}
+		if (f.absorbRadius > 0.f)
+			addSphere(out, m, f.absorbRadius, c);
+		break;
+	}
+	case ForceKind::Vortex: {
+		const float r = std::min(reach, 1.f) * 0.7f;
+		addLine(out, m, { 0.f, -r, 0.f }, { 0.f, r, 0.f }, c);
+		addCircle(out, m, glm::vec3(0.f), r, 1, c);
+		// which way it turns, matching ForceField::at
+		for (int i = 0; i < 4; ++i) {
+			const float a = float(i) * glm::half_pi<float>();
+			const glm::vec3 at{ std::cos(a) * r, 0.f, std::sin(a) * r };
+			const glm::vec3 tangent = glm::cross(glm::vec3(0.f, 1.f, 0.f), at);
+			addArrow(out, m, at, at + tangent * 0.3f, c);
+		}
+		break;
+	}
+	case ForceKind::Wind: {
+		const float l = std::min(reach, 1.f) * 0.8f;
+		for (const glm::vec2& o : { glm::vec2(0.f), glm::vec2(0.25f, 0.f), glm::vec2(-0.25f, 0.f), glm::vec2(0.f, 0.25f), glm::vec2(0.f, -0.25f) })
+			addArrow(out, m, { -l * 0.5f, o.x, o.y }, { l * 0.5f, o.x, o.y }, c);
+		break;
+	}
+	}
+}
+
+void addCollider(std::vector<LineVertex>& out, const glm::mat4& m, const ColliderTrackData& col, const glm::vec4& c)
+{
+	const glm::vec4 faint = theme::withAlpha(c, c.a * 0.5f);
+	switch (col.shape) {
+	case ColliderShape::Plane: {
+		// endless; drawn as a patch, with the side particles stay on
+		const float h = 1.5f;
+		for (int i = -3; i <= 3; ++i) {
+			const float o = float(i) * 0.5f;
+			const glm::vec4& lc = std::abs(i) == 3 ? c : faint;
+			addLine(out, m, { o, 0.f, -h }, { o, 0.f, h }, lc);
+			addLine(out, m, { -h, 0.f, o }, { h, 0.f, o }, lc);
+		}
+		addArrow(out, m, glm::vec3(0.f), { 0.f, 0.4f, 0.f }, c);
+		break;
+	}
+	case ColliderShape::Sphere:
+		addSphere(out, m, std::max(col.radius, 0.f), c);
+		break;
+	case ColliderShape::Box:
+		addBox(out, m, glm::max(col.size, glm::vec3(0.f)) * 0.5f, c);
+		break;
+	}
+}
+
 } // namespace
 
 std::vector<LineVertex> ViewportView::gizmos()
 {
 	std::vector<LineVertex> out;
-	const Track* t = transformTrack();
-	if (!t)
-		return out;
-	const glm::mat4 m = t->transform.eval(t->localTime(m_app.time()));
-
-	const EmitterParams* e = nullptr;
-	if (const auto* p = t->as<ParticleTrackData>()) e = &p->emitter;
-	if (const auto* b = t->as<BakedParticleTrackData>()) e = &b->source;
-	if (!e)
-		return out;
-	const glm::vec4 c{ 1.f, 0.75f, 0.3f, 0.8f };
-	switch (e->shape) {
-	case EmitterShape::Point:
-		addLine(out, m, { -0.08f, 0.f, 0.f }, { 0.08f, 0.f, 0.f }, c);
-		addLine(out, m, { 0.f, 0.f, -0.08f }, { 0.f, 0.f, 0.08f }, c);
-		break;
-	case EmitterShape::Sphere:
-		for (int a = 0; a < 3; ++a) addCircle(out, m, glm::vec3(0.f), e->radius, a, c);
-		break;
-	case EmitterShape::Ring:
-		addCircle(out, m, glm::vec3(0.f), e->radius, 1, c);
-		break;
-	case EmitterShape::Cone: {
-		addCircle(out, m, glm::vec3(0.f), std::max(e->radius, 0.01f), 1, c);
-		// the spread at one unit up
-		const float h = 1.f;
-		const float top = e->radius + std::tan(glm::radians(std::min(e->coneAngle, 89.f))) * h;
-		addCircle(out, m, { 0.f, h, 0.f }, top, 1, theme::withAlpha(c, 0.5f));
-		for (int i = 0; i < 4; ++i) {
-			const float a = float(i) * glm::half_pi<float>();
-			const glm::vec3 d{ std::cos(a), 0.f, std::sin(a) };
-			addLine(out, m, d * e->radius, d * top + glm::vec3(0.f, h, 0.f), theme::withAlpha(c, 0.5f));
-		}
-		break;
-	}
-	case EmitterShape::Box: {
-		const glm::vec3 hs = e->boxSize * 0.5f;
-		for (int i = 0; i < 4; ++i) {
-			const float sx = (i & 1) ? 1.f : -1.f, sz = (i & 2) ? 1.f : -1.f;
-			addLine(out, m, { sx * hs.x, -hs.y, sz * hs.z }, { sx * hs.x, hs.y, sz * hs.z }, c);
-			for (float sy : { -1.f, 1.f }) {
-				addLine(out, m, { -hs.x, sy * hs.y, sz * hs.z }, { hs.x, sy * hs.y, sz * hs.z }, c);
-				addLine(out, m, { sx * hs.x, sy * hs.y, -hs.z }, { sx * hs.x, sy * hs.y, hs.z }, c);
-			}
-		}
-		break;
-	}
+	const Document& doc = m_app.doc();
+	const Track* selected = transformTrack();
+	// Forces and colliders are not drawn by the effect, so their outlines
+	// always show; an emitter's shape only while its track is selected.
+	for (const Track& t : doc.effect.tracks) {
+		const bool sel = &t == selected;
+		if (!sel && (!t.affector() || !t.enabled))
+			continue;
+		const float local = t.localTime(m_app.time());
+		const glm::mat4 m = t.transform.eval(local);
+		const float alpha = sel ? 0.85f : t.contains(m_app.time()) ? 0.4f : 0.15f;
+		if (const auto* p = t.as<ParticleTrackData>())
+			addEmitter(out, m, p->emitter, local, { 1.f, 0.75f, 0.3f, alpha });
+		else if (const auto* b = t.as<BakedParticleTrackData>())
+			addEmitter(out, m, b->source, local, { 1.f, 0.75f, 0.3f, alpha });
+		else if (const auto* f = t.as<ForceTrackData>())
+			addForce(out, m, *f, { 0.45f, 0.8f, 1.f, alpha });
+		else if (const auto* c = t.as<ColliderTrackData>())
+			addCollider(out, m, *c, { 0.55f, 1.f, 0.6f, alpha });
 	}
 	return out;
 }
@@ -146,43 +292,70 @@ void ViewportView::setTransform(const gizmo::Transform& g)
 std::vector<ViewportView::ShapeHandle> ViewportView::shapeHandles(Track& t)
 {
 	std::vector<ShapeHandle> out;
+	auto radius = [&](const char* prop, float value) {
+		ShapeHandle r;
+		r.prop = prop;
+		r.param = value;
+		out.push_back(r);
+	};
+	auto box = [&](const char* prop, const glm::vec3& size) {
+		for (int i = 0; i < 3; ++i) {
+			ShapeHandle b;
+			b.prop = prop;
+			b.component = i;
+			b.dir = glm::vec3(0.f);
+			b.dir[i] = 1.f;
+			b.param = size[i] * 0.5f;
+			b.scale = 2.f;
+			out.push_back(b);
+		}
+	};
+	if (const auto* f = t.as<ForceTrackData>()) {
+		if (f->radius > 0.f) radius("force.radius", f->radius);
+		return out;
+	}
+	if (const auto* c = t.as<ColliderTrackData>()) {
+		if (c->shape == ColliderShape::Sphere) radius("collider.radius", c->radius);
+		if (c->shape == ColliderShape::Box) box("collider.size", c->size);
+		return out;
+	}
 	// baked tracks play their cache: their source shape is read only here
 	const auto* pd = t.as<ParticleTrackData>();
 	if (!pd)
 		return out;
 	const EmitterParams& e = pd->emitter;
+	const float local = t.localTime(m_app.time());
+	const float r = e.radius.eval(local);
 	switch (e.shape) {
 	case EmitterShape::Sphere:
+	case EmitterShape::Hemisphere:
 	case EmitterShape::Ring:
-	case EmitterShape::Cone: {
-		ShapeHandle r;
-		r.prop = "emitter.radius";
-		r.param = e.radius;
-		out.push_back(r);
+	case EmitterShape::Torus:
+	case EmitterShape::Cone:
+		radius("emitter.radius", r);
 		if (e.shape == EmitterShape::Cone) {
 			ShapeHandle a;
 			a.prop = "emitter.coneAngle";
 			a.origin = { 0.f, 1.f, 0.f };
 			a.angle = true;
-			a.base = e.radius;
-			a.param = e.radius + std::tan(glm::radians(std::min(e.coneAngle, 89.f)));
+			a.base = r;
+			a.param = r + std::tan(glm::radians(std::clamp(e.coneAngle.eval(local), 0.f, 89.f)));
 			out.push_back(a);
 		}
 		break;
-	}
 	case EmitterShape::Box:
-		for (int i = 0; i < 3; ++i) {
-			ShapeHandle b;
-			b.prop = "emitter.boxSize";
-			b.component = i;
-			b.dir = glm::vec3(0.f);
-			b.dir[i] = 1.f;
-			b.param = e.boxSize[i] * 0.5f;
-			b.scale = 2.f;
-			out.push_back(b);
-		}
+		box("emitter.boxSize", e.boxSize.eval(local));
 		break;
+	case EmitterShape::Line: {
+		ShapeHandle l;
+		l.prop = "emitter.length";
+		l.param = e.length * 0.5f;
+		l.scale = 2.f;
+		out.push_back(l);
+		break;
+	}
 	case EmitterShape::Point:
+	case EmitterShape::Mesh:
 		break;
 	}
 	return out;
@@ -508,8 +681,16 @@ void ViewportView::draw(Painter& p, const Box& area)
 
 	// top left: what and when
 	p.text({ inner.x0, inner.y0, inner.x1, inner.y0 + lh }, doc.effect.name + (doc.dirty() ? "  *" : ""), theme::text);
-	std::snprintf(buf, sizeof(buf), "%s  %.2f / %.2f s%s", m_app.playing() ? "playing" : "paused",
-		double(m_app.time()), double(doc.effect.duration), doc.effect.loop ? "  loop" : "");
+	std::string stage;
+	if (const int si = doc.effect.stageAt(m_app.time()); si >= 0) {
+		const Stage& s = doc.effect.stages[size_t(si)];
+		const bool more = si + 1 < int(doc.effect.stages.size());
+		stage = "   stage " + std::to_string(si + 1) + ": " + s.name;
+		if (s.loop) stage += more ? "  (looping, N: next)" : "  (looping)";
+	}
+	if (m_app.crossfadeTime() >= 0.f) stage += "  crossfading";
+	std::snprintf(buf, sizeof(buf), "%s  %.2f / %.2f s%s%s", m_app.playing() ? "playing" : "paused",
+		double(m_app.time()), double(doc.effect.duration), doc.effect.loop ? "  loop" : "", stage.c_str());
 	p.text({ inner.x0, inner.y0 + lh, inner.x1, inner.y0 + 2 * lh }, buf, theme::dim, Align::Left, true);
 
 	// top right: stats
@@ -617,7 +798,7 @@ void ViewportView::draw(Painter& p, const Box& area)
 		if (const Property* pr = findProperty(m_app.doc().props, m_shape.prop)) {
 			const float v = getValue(*pr, m_app.doc().propTime(*pr, m_app.time()))[m_shape.component];
 			static const char* kAxis[] = { " x", " y", " z" };
-			readout = pr->label + (pr->kind == PropKind::Vec3 ? kAxis[m_shape.component] : "") + " " + formatNumber(v);
+			readout = pr->label + (pr->kind == PropKind::Vec3 || pr->kind == PropKind::Vec3Curve ? kAxis[m_shape.component] : "") + " " + formatNumber(v);
 		}
 	}
 	if (!readout.empty()) {

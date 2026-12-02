@@ -136,6 +136,8 @@ glm::vec4 trackColor(int type)
 	case 1: return { 0.85f, 0.4f, 0.75f, 1.f };	// baked
 	case 2: return { 0.35f, 0.7f, 0.95f, 1.f };	// mesh
 	case 3: return { 0.4f, 0.85f, 0.5f, 1.f };	// sound
+	case 5: return { 0.45f, 0.75f, 1.f, 1.f };	// force
+	case 6: return { 0.6f, 0.9f, 0.65f, 1.f };	// collider
 	default: return { 0.92f, 0.85f, 0.35f, 1.f };	// events
 	}
 }

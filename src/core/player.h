@@ -35,12 +35,20 @@ struct MeshDraw {
 	bool unlit = false;
 };
 
+/// The particles of one track, with everything a renderer needs to draw them.
 struct ParticleBatch {
 	uint32_t trackId = 0;
 	std::string texture;
-	float stretch = 0.f;
+	std::shared_ptr<const Model> mesh;	///< drawn per particle; null = sprites
 	BlendMode blend = BlendMode::Additive;
 	glm::vec4 tint{ 1.f };	///< alpha includes the track envelope
+	ParticleOrient orient = ParticleOrient::Camera;
+	float stretch = 0.f;
+	glm::vec3 up{ 0.f, 1.f, 0.f };	///< the emitter's +Y, for horizontal and vertical particles
+	ParticleShading shading = ParticleShading::Unlit;
+	float emissive = 0.f;
+	int tilesX = 1, tilesY = 1;
+	float softEdge = 0.1f;
 	size_t first = 0, count = 0;	///< into RenderList::particles
 };
 
@@ -67,6 +75,12 @@ struct FiredEvent {
 	float time = 0.f;	///< effect time of the key
 };
 
+/// Whether a sound track plays straight through the seam of a loop from
+/// `loopStart` to `loopEnd` (a looping stage or the effect): it loops its file
+/// and spans the whole loop, so one voice carries on instead of restarting
+/// each lap. Its file's own loop, not the lap, then sets what repeats.
+bool soundRunsThroughLoop(const Track& t, float loopStart, float loopEnd);
+
 class EffectPlayer {
 public:
 	using EventHandler = std::function<void(const FiredEvent&)>;
@@ -83,12 +97,28 @@ public:
 	void stop();	///< pause and go to 0
 	bool playing() const { return m_playing; }
 
-	/// Moves time while playing: fires events crossed and runs sounds. Wraps
-	/// at the effect's end when it loops, else stops there.
+	/// Moves time while playing: fires events crossed and runs sounds. A
+	/// looping stage goes round until nextStage(); past the last stage the
+	/// effect wraps when it loops, else stops at its end. With a crossfade,
+	/// the next lap starts that long before the current one ends and the two
+	/// play together: emitters, meshes and sounds of the ending lap fade out
+	/// as the new lap's fade in.
 	void advance(float dt);
 	/// Jumps without firing events; sounds stop.
 	void seek(float t);
 	float time() const { return m_time; }
+	/// Whether a loop crossfade is playing now, and the time of the lap
+	/// fading in.
+	bool crossfading() const { return m_fade.active; }
+	float crossfadeTime() const { return m_fade.active ? headTime() : m_time; }
+
+	/// The stage playing now (-1 with none, or before the first).
+	int stage() const { return m_effect ? m_effect->stageAt(m_time) : -1; }
+	/// Moves on to the start of the next stage at once; the particles in the
+	/// air carry on. False when there is no next stage.
+	bool nextStage();
+	/// Seeks to a stage's start.
+	void seekStage(int index);
 
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
@@ -103,9 +133,22 @@ public:
 private:
 	struct TrackState;
 	TrackState& state(const Track& t);
+	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
+		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
 	void fireEvents(float from, float to);
+	void fireLap(float from, float to);
+	/// Moves the time; sounds restart where it puts them, except those
+	/// that run through the loop from keepStart to keepEnd (when given).
+	void jump(float from, float to, float keepStart = 0.f, float keepEnd = -1.f);
+	void beginFade(float regionStart, float regionEnd, float length);
+	void overlapJump();
+	void dropHeads();
+	float fadeWeight() const;	///< 0 .. 1 through the crossfade
+	float headTime() const;
 	void updateSounds();
-	void stopSounds();
+	/// Stops the voices, except those of sounds that run through the loop
+	/// from keepStart to keepEnd (when keepEnd > keepStart).
+	void stopSounds(float keepStart = 0.f, float keepEnd = -1.f);
 
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;
@@ -116,12 +159,39 @@ private:
 	size_t m_particleCount = 0;
 	std::map<uint32_t, std::unique_ptr<TrackState>> m_states;
 	std::map<uint32_t, std::string> m_problems;
+	std::vector<Track> m_affectors;	///< the force and collider tracks the simulations ran with
+	SimEnvironment m_env;
+	/// Recent playback jumps (a looping stage going round, nextStage), which
+	/// particle simulations replay so their particles carry on. An overlapped
+	/// jump ends a crossfade: the lap that faded in (which started at `head`)
+	/// becomes the one playing.
+	struct Jump {
+		uint64_t serial;
+		float from, to;
+		float overlap = 0.f;	///< the crossfade's length; 0 = a plain jump
+		float head = 0.f;		///< where the faded-in lap started
+		uint64_t fade = 0;
+	};
+	std::vector<Jump> m_jumps;
+	uint64_t m_jumpSerial = 0;
+	/// A loop crossfade in progress: from `tail` to `end` the lap from `head`
+	/// plays too.
+	struct Fade {
+		bool active = false;
+		float tail = 0.f, end = 0.f, head = 0.f, length = 0.f;
+		uint64_t id = 0;
+	};
+	Fade m_fade;
+	uint64_t m_fadeSerial = 0;
 };
 
 /// Bakes a particle track (or re-bakes a baked one from its source) into
 /// `cachePath`, and turns the track into a baked track that plays it.
 /// `cacheName` is what the track stores (usually relative to the effect).
-bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error);
+/// With `effect`, its force and collider tracks shape the bake as they do the
+/// live simulation; `assets` finds the model of a mesh-shaped emitter.
+bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error,
+	const Effect* effect = nullptr, AssetCache* assets = nullptr);
 
 /// Turns a baked track back into a dynamic one from its source emitter.
 bool unbakeTrack(Track& track);

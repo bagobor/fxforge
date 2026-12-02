@@ -4,32 +4,46 @@
 #include <glm/gtx/euler_angles.hpp>
 
 #include <algorithm>
+#include <numeric>
+#include <iterator>
 
 namespace fx {
 
 namespace {
-	template <class E, size_t N>
-	bool parseEnum(const std::string& s, E& out, const char* const (&names)[N])
+	template <class E>
+	bool parseEnum(const std::string& s, E& out)
 	{
-		for (size_t i = 0; i < N; ++i)
-			if (s == names[i]) { out = E(i); return true; }
+		size_t i = 0;
+		for (const char* name : EnumNames<E>::names) {
+			if (s == name) { out = E(i); return true; }
+			++i;
+		}
 		return false;
 	}
 
-	const char* const kBlendNames[] = { "alpha", "additive", "premultiplied", "multiply" };
-	const char* const kTrackNames[] = { "particles", "baked", "mesh", "sound", "events" };
-	const char* const kShapeNames[] = { "point", "sphere", "cone", "box", "ring" };
-	const char* const kInterpNames[] = { "step", "linear", "smooth" };
+	template <class E>
+	const char* enumName(E v)
+	{
+		const size_t i = size_t(v);
+		return i < std::size(EnumNames<E>::names) ? EnumNames<E>::names[i] : "";
+	}
 }
 
-const char* toString(BlendMode m) { return kBlendNames[size_t(m)]; }
-const char* toString(TrackType t) { return kTrackNames[size_t(t)]; }
-const char* toString(EmitterShape s) { return kShapeNames[size_t(s)]; }
-const char* toString(Interp i) { return kInterpNames[size_t(i)]; }
-bool parse(const std::string& s, BlendMode& out) { return parseEnum(s, out, kBlendNames); }
-bool parse(const std::string& s, TrackType& out) { return parseEnum(s, out, kTrackNames); }
-bool parse(const std::string& s, EmitterShape& out) { return parseEnum(s, out, kShapeNames); }
-bool parse(const std::string& s, Interp& out) { return parseEnum(s, out, kInterpNames); }
+#define FX_ENUM_IO(E) \
+	const char* toString(E v) { return enumName(v); } \
+	bool parse(const std::string& s, E& out) { return parseEnum(s, out); }
+FX_ENUM_IO(BlendMode)
+FX_ENUM_IO(TrackType)
+FX_ENUM_IO(EmitterShape)
+FX_ENUM_IO(EmitDirection)
+FX_ENUM_IO(ParticleOrient)
+FX_ENUM_IO(ParticleShading)
+FX_ENUM_IO(FlipbookMode)
+FX_ENUM_IO(ForceKind)
+FX_ENUM_IO(ForceFalloff)
+FX_ENUM_IO(ColliderShape)
+FX_ENUM_IO(Interp)
+#undef FX_ENUM_IO
 
 glm::mat4 TransformCurves::eval(float t) const
 {
@@ -92,6 +106,8 @@ TrackData defaultTrackData(TrackType type)
 		d.events.push_back({ 0.f, "start", "" });
 		return d;
 	}
+	case TrackType::Force: return ForceTrackData{};
+	case TrackType::Collider: return ColliderTrackData{};
 	}
 	return ParticleTrackData{};
 }
@@ -126,6 +142,84 @@ bool Effect::remove(uint32_t id)
 	const int i = indexOf(id);
 	if (i < 0) return false;
 	tracks.erase(tracks.begin() + i);
+	return true;
+}
+
+int Effect::stageAt(float time) const
+{
+	int found = -1;
+	for (size_t i = 0; i < stages.size(); ++i)
+		if (stages[i].start <= time) found = int(i);
+	return found;
+}
+
+float Effect::stageEnd(int index) const
+{
+	if (index < 0 || index >= int(stages.size())) return duration;
+	if (index + 1 < int(stages.size())) return std::min(stages[size_t(index) + 1].start, duration);
+	return duration;
+}
+
+float Effect::stageCrossfade(int index) const
+{
+	if (index < 0 || index >= int(stages.size()) || !stages[size_t(index)].loop) return 0.f;
+	const float len = stageEnd(index) - stages[size_t(index)].start;
+	return std::clamp(stages[size_t(index)].crossfade, 0.f, std::max(0.f, len * 0.5f));
+}
+
+float Effect::effectCrossfade() const
+{
+	return loop ? std::clamp(loopCrossfade, 0.f, std::max(0.f, duration * 0.5f)) : 0.f;
+}
+
+int Effect::addStage(float start, const std::string& name)
+{
+	Stage s;
+	s.start = std::clamp(start, 0.f, duration);
+	s.name = name.empty() ? "stage " + std::to_string(stages.size() + 1) : name;
+	stages.push_back(s);
+	int index = int(stages.size()) - 1;
+	sortStages(&index);
+	return index;
+}
+
+void Effect::sortStages(int* follow)
+{
+	std::vector<size_t> order(stages.size());
+	std::iota(order.begin(), order.end(), size_t(0));
+	auto clamped = [&](size_t i) { return std::clamp(stages[i].start, 0.f, duration); };
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return clamped(a) < clamped(b); });
+	std::vector<Stage> sorted;
+	sorted.reserve(stages.size());
+	int moved = -1;
+	for (size_t k = 0; k < order.size(); ++k) {
+		sorted.push_back(stages[order[k]]);
+		sorted.back().start = clamped(order[k]);
+		if (follow && int(order[k]) == *follow) moved = int(k);
+	}
+	// Pull stages that start together apart: forward from the first, then
+	// back from the effect's end for those pushed past it (the last one
+	// keeps a step before the end).
+	for (size_t i = 1; i < sorted.size(); ++i)
+		sorted[i].start = std::max(sorted[i].start, sorted[i - 1].start + kMinStageLength);
+	for (size_t i = sorted.size(); i-- > 0;) {
+		const float limit = (i + 1 < sorted.size() ? sorted[i + 1].start : duration) - kMinStageLength;
+		sorted[i].start = std::max(0.f, std::min(sorted[i].start, limit));
+	}
+	stages = std::move(sorted);
+	if (follow && moved >= 0) *follow = moved;
+}
+
+bool Effect::stagesSettled() const
+{
+	// With a little slack, so float rounding in sortStages never makes it
+	// look unsettled again.
+	const bool fit = float(stages.size()) * kMinStageLength <= duration;
+	const float gap = fit ? kMinStageLength - 1e-4f : 0.f;
+	for (size_t i = 0; i < stages.size(); ++i) {
+		if (stages[i].start < 0.f || stages[i].start > duration - gap) return false;
+		if (i > 0 && stages[i].start - stages[i - 1].start < gap) return false;
+	}
 	return true;
 }
 

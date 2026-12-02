@@ -6,6 +6,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <string>
+
 using namespace fx;
 
 namespace {
@@ -15,17 +18,36 @@ namespace {
 		e.name = "test";
 		e.duration = 2.5f;
 		e.loop = false;
-		for (int t = 0; t <= int(TrackType::Events); ++t) e.addTrack(TrackType(t));
+		for (int t = 0; t <= int(TrackType::Collider); ++t) e.addTrack(TrackType(t));
 		Track& p = e.tracks[0];
 		p.weight.keys = { { 0.f, 0.f, Interp::Smooth }, { 0.5f, 1.f, Interp::Linear } };
 		p.transform.position.setKey(1.f, glm::vec3(1.f, 2.f, 3.f));
 		p.as<ParticleTrackData>()->emitter.shape = EmitterShape::Ring;
-		p.as<ParticleTrackData>()->emitter.gravity = glm::vec3(0.f, -9.f, 1.f);
+		p.as<ParticleTrackData>()->emitter.gravity.constant = glm::vec3(0.f, -9.f, 1.f);
 		e.tracks[2].as<MeshTrackData>()->clipB = "run";
 		e.tracks[2].as<MeshTrackData>()->clipBlend.setKey(0.3f, 0.7f, Interp::Step);
 		e.tracks[3].as<SoundTrackData>()->file = "boom.wav";
 		e.tracks[4].as<EventTrackData>()->events.push_back({ 1.25f, "hit", "dmg=3" });
 		e.tracks[1].blend = BlendMode::Multiply;
+		EmitterParams& em = p.as<ParticleTrackData>()->emitter;
+		em.radius.keys = { { 0.f, 0.5f, Interp::Smooth }, { 1.f, 2.f } };
+		em.direction = EmitDirection::Inward;
+		em.orient = ParticleOrient::Vertical;
+		em.shading = ParticleShading::Rim;
+		em.flipMode = FlipbookMode::Loop;
+		em.mesh = "shard.glb";
+		em.erosionOverLife.keys = { { 0.f, 0.f }, { 1.f, 1.f } };
+		e.tracks[0].blend = BlendMode::Cutout;
+		ForceTrackData& f = *e.tracks[5].as<ForceTrackData>();
+		f.kind = ForceKind::Vortex;
+		f.falloff = ForceFalloff::InverseSquare;
+		f.strength.keys = { { 0.f, 1.f }, { 2.f, -3.f } };
+		f.absorbRadius = 0.25f;
+		ColliderTrackData& c = *e.tracks[6].as<ColliderTrackData>();
+		c.shape = ColliderShape::Box;
+		c.size = glm::vec3(1.f, 2.f, 3.f);
+		c.inside = true;
+		c.lifeLoss = 0.5f;
 		return e;
 	}
 }
@@ -77,6 +99,85 @@ TEST_CASE("effects survive a JSON round trip")
 	CHECK(saveEffectString(back) == text);
 }
 
+TEST_CASE("stages that start together are pulled apart")
+{
+	Effect e;
+	e.duration = 3.f;
+	e.stages = { { "a", 1.f }, { "b", 2.f }, { "c", 2.5f }, { "d", 2.f } };
+	CHECK_FALSE(e.stagesSettled());
+	int follow = 3;	// "d"
+	e.sortStages(&follow);
+	REQUIRE(e.stages.size() == 4);
+	CHECK(e.stages[1].name == "b");
+	CHECK(e.stages[2].name == "d");
+	CHECK(follow == 2);
+	CHECK(e.stages[2].start == doctest::Approx(2.f + kMinStageLength));
+	CHECK(e.stagesSettled());
+	for (int i = 0; i < 4; ++i) CHECK(e.stageAt(e.stages[size_t(i)].start) == i);
+
+	// A shorter effect piles the late stages at its end: each keeps a step.
+	e.duration = 1.5f;
+	CHECK_FALSE(e.stagesSettled());
+	e.sortStages();
+	CHECK(e.stagesSettled());
+	CHECK(e.stages.back().start <= 1.5f - kMinStageLength + 1e-5f);
+	for (int i = 0; i < 4; ++i) {
+		CHECK(e.stageAt(e.stages[size_t(i)].start) == i);
+		CHECK(e.stageEnd(i) - e.stages[size_t(i)].start >= kMinStageLength - 1e-4f);
+	}
+	// Sorting again changes nothing.
+	const std::vector<Stage> once = e.stages;
+	e.sortStages();
+	CHECK(e.stages == once);
+
+	// A stage added where one starts still gets its own index.
+	Effect f;
+	f.duration = 2.f;
+	f.addStage(1.f, "x");
+	const int y = f.addStage(1.f, "y");
+	CHECK(f.stages[size_t(y)].name == "y");
+	CHECK(f.stages[0].start != f.stages[1].start);
+}
+
+TEST_CASE("stages survive a round trip and load in order")
+{
+	Effect e = sampleEffect();
+	CHECK(e.addStage(1.f, "hold") == 0);
+	CHECK(e.addStage(0.f) == 0);	// goes first
+	e.stages[1].loop = true;
+	e.stages[1].crossfade = 0.25f;
+	e.loopCrossfade = 0.4f;
+	REQUIRE(e.stages.size() == 2);
+	CHECK(e.stages[0].name == "stage 2");
+	const std::string text = saveEffectString(e);
+	CHECK(text.find("\"crossfade\"") != std::string::npos);
+	CHECK(text.find("\"loopCrossfade\"") != std::string::npos);
+	Effect back;
+	std::string error;
+	REQUIRE(loadEffectString(text, back, error));
+	CHECK(back == e);
+	CHECK(back.stages[1].crossfade == 0.25f);
+	CHECK(back.loopCrossfade == 0.4f);
+
+	// Files list them in any order, and out of range.
+	const char* unordered = R"({"format":"fxforge.effect","version":1,"duration":2,
+		"stages":[{"name":"b","start":1.5,"loop":true},{"name":"a","start":-3},{"name":"c","start":99}]})";
+	REQUIRE(loadEffectString(unordered, back, error));
+	REQUIRE(back.stages.size() == 3);
+	CHECK(back.stages[0].name == "a");
+	CHECK(back.stages[0].start == 0.f);
+	CHECK(back.stages[1].loop);
+	CHECK(back.stages[2].start == doctest::Approx(2.f - kMinStageLength));	// a step before the end
+	// Effects without stages write none, and no crossfades they do not have.
+	CHECK(saveEffectString(sampleEffect()).find("stages") == std::string::npos);
+	CHECK(saveEffectString(sampleEffect()).find("rossfade") == std::string::npos);
+	const char* negative = R"({"format":"fxforge.effect","version":1,"duration":2,"loopCrossfade":-1,
+		"stages":[{"name":"b","start":1,"loop":true,"crossfade":-2}]})";
+	REQUIRE(loadEffectString(negative, back, error));
+	CHECK(back.loopCrossfade == 0.f);
+	CHECK(back.stages[0].crossfade == 0.f);
+}
+
 TEST_CASE("loading rejects other files and repairs ids")
 {
 	Effect e;
@@ -101,9 +202,9 @@ TEST_CASE("properties edit values and key animated curves")
 	const Property* rate = findProperty(props, "emitter.rate");
 	REQUIRE(rate);
 	setComponent(*rate, 0.f, 0, 99.f);
-	CHECK(t.as<ParticleTrackData>()->emitter.rate == 99.f);
+	CHECK(t.as<ParticleTrackData>()->emitter.rate.constant == 99.f);
 	setComponent(*rate, 0.f, 0, -5.f);	// clamped
-	CHECK(t.as<ParticleTrackData>()->emitter.rate == 0.f);
+	CHECK(t.as<ParticleTrackData>()->emitter.rate.constant == 0.f);
 
 	const Property* pos = findProperty(props, "track.position");
 	REQUIRE(pos);
@@ -145,8 +246,95 @@ TEST_CASE("loading clamps values that size work to the inspector's ranges")
 	CHECK(e.tracks[0].start == 0.f);
 	CHECK(e.tracks[0].end == 600.f);
 	const EmitterParams& em = e.tracks[0].as<ParticleTrackData>()->emitter;
-	CHECK(em.rate == 10000.f);
+	CHECK(em.rate.constant == 10000.f);
 	CHECK(em.burstCount == 100000);
 	CHECK(em.maxParticles == 0);
 	CHECK(e.tracks[1].as<BakedParticleTrackData>()->fps == 240.f);
+}
+
+TEST_CASE("every enum value has a name that reads back")
+{
+	auto roundTrips = [](auto last) {
+		using E = decltype(last);
+		for (int i = 0; i <= int(last); ++i) {
+			const std::string name = toString(E(i));
+			CHECK_FALSE(name.empty());
+			E back = E(i == 0 ? 1 : 0);
+			CHECK(parse(name, back));
+			CHECK(int(back) == i);
+		}
+	};
+	roundTrips(BlendMode::Cutout);
+	roundTrips(TrackType::Collider);
+	roundTrips(EmitterShape::Mesh);
+	roundTrips(EmitDirection::Random);
+	roundTrips(ParticleOrient::Vertical);
+	roundTrips(ParticleShading::Rim);
+	roundTrips(FlipbookMode::Loop);
+	roundTrips(ForceKind::Wind);
+	roundTrips(ForceFalloff::InverseSquare);
+	roundTrips(ColliderShape::Box);
+}
+
+TEST_CASE("files from before sprites had an orientation keep their look")
+{
+	Effect e;
+	std::string error;
+	const char* text = R"({"format":"fxforge.effect","version":1,"tracks":[
+		{"type":"particles","data":{"emitter":{"stretch":0.4}}},
+		{"type":"particles","data":{"emitter":{"stretch":0}}},
+		{"type":"particles","data":{"emitter":{"stretch":0.4,"orient":"camera"}}},
+		{"type":"baked","data":{"stretch":0.3,"source":{"stretch":0}}}]})";
+	REQUIRE_MESSAGE(loadEffectString(text, e, error), error);
+	REQUIRE(e.tracks.size() == 4);
+	CHECK((e.tracks[0].as<ParticleTrackData>()->emitter.orient == ParticleOrient::Velocity));
+	CHECK((e.tracks[1].as<ParticleTrackData>()->emitter.orient == ParticleOrient::Camera));
+	CHECK((e.tracks[2].as<ParticleTrackData>()->emitter.orient == ParticleOrient::Camera));
+	// a baked track's own stretch said how its sprites faced
+	CHECK((e.tracks[3].as<BakedParticleTrackData>()->source.orient == ParticleOrient::Velocity));
+}
+
+TEST_CASE("the properties listed follow the emitter's and the collider's shape")
+{
+	Effect e = sampleEffect();
+	Track& t = e.tracks[0];
+	auto has = [&](Track& track, const char* id) {
+		const auto props = trackProperties(track);
+		return findProperty(props, id) != nullptr;
+	};
+	auto setShape = [&](Track& track, const char* id, const char* shape) {
+		const auto props = trackProperties(track);
+		const Property* p = findProperty(props, id);
+		REQUIRE(p);
+		setText(*p, shape);
+	};
+	CHECK(has(t, "emitter.radius"));	// a ring
+	CHECK_FALSE(has(t, "emitter.boxSize"));
+	setShape(t, "emitter.shape", "box");
+	CHECK(has(t, "emitter.boxSize"));
+	CHECK_FALSE(has(t, "emitter.radius"));
+	setShape(t, "emitter.shape", "torus");
+	CHECK(has(t, "emitter.tubeRadius"));
+	CHECK(has(t, "emitter.arc"));
+	setShape(t, "emitter.shape", "line");
+	CHECK(has(t, "emitter.length"));
+	CHECK_FALSE(has(t, "emitter.arc"));
+	setShape(t, "emitter.shape", "mesh");
+	CHECK(has(t, "emitter.shapeMesh"));
+	CHECK((t.as<ParticleTrackData>()->emitter.shape == EmitterShape::Mesh));
+
+	// Forces and colliders draw nothing: no tint, no blend mode.
+	Track& force = e.tracks[5];
+	CHECK(has(force, "force.strength"));
+	CHECK(has(force, "track.position"));
+	CHECK_FALSE(has(force, "track.blend"));
+	Track& collider = e.tracks[6];
+	CHECK(has(collider, "collider.size"));	// a box
+	CHECK_FALSE(has(collider, "collider.radius"));
+	setShape(collider, "collider.shape", "sphere");
+	CHECK(has(collider, "collider.radius"));
+	CHECK_FALSE(has(collider, "collider.size"));
+	setShape(collider, "collider.shape", "plane");
+	CHECK_FALSE(has(collider, "collider.radius"));
+	CHECK(has(collider, "collider.bounce"));
 }

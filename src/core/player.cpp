@@ -2,6 +2,8 @@
 
 #include "core/bake.h"
 
+#include <glm/gtc/constants.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -13,10 +15,16 @@ struct EffectPlayer::TrackState {
 	ParticleSystem sim;
 	EmitterParams simParams;
 	TransformCurves simTransform;
+	float simStart = 0.f;	///< the clip start it ran at; affectors are in effect time
 	bool simValid = false;
-	// sound
-	SoundId sound = 0;
-	std::string soundPath;
+	uint64_t jumpSerial = 0;	///< the last playback jump it has taken
+	// the lap fading in during a loop crossfade
+	ParticleSystem head;
+	bool headLive = false;
+	uint64_t headFade = 0;
+	// sound, and the voice of the lap fading in
+	SoundId sound = 0, headSound = 0;
+	std::string soundPath, headSoundPath;
 	// mesh scratch
 	std::vector<NodePose> pose, poseB;
 	std::vector<glm::mat4> globals, palette;
@@ -39,6 +47,8 @@ void EffectPlayer::reset()
 	stopSounds();
 	m_states.clear();
 	m_problems.clear();
+	m_jumps.clear();
+	m_fade = {};
 	m_time = std::max(0.f, m_time);
 }
 
@@ -47,6 +57,7 @@ EffectPlayer::TrackState& EffectPlayer::state(const Track& t)
 	auto& s = m_states[t.id];
 	if (!s || s->type != t.type()) {
 		if (s && s->sound && m_audio) m_audio->stop(s->sound);
+		if (s && s->headSound && m_audio) m_audio->stop(s->headSound);
 		s = std::make_unique<TrackState>();
 		s->type = t.type();
 	}
@@ -70,37 +81,187 @@ void EffectPlayer::pause()
 void EffectPlayer::stop()
 {
 	pause();
+	m_jumps.clear();
+	dropHeads();
 	m_time = 0.f;
 }
 
 void EffectPlayer::seek(float t)
 {
 	stopSounds();
+	m_jumps.clear();
+	dropHeads();
 	const float d = m_effect ? m_effect->duration : 0.f;
 	m_time = std::clamp(t, 0.f, std::max(0.f, d));
 	if (m_playing) updateSounds();
+}
+
+bool soundRunsThroughLoop(const Track& t, float loopStart, float loopEnd)
+{
+	const auto* snd = t.as<SoundTrackData>();
+	constexpr float eps = 1e-4f;
+	return snd && snd->loop && loopEnd > loopStart && t.start <= loopStart + eps && t.end >= loopEnd - eps;
+}
+
+void EffectPlayer::jump(float from, float to, float keepStart, float keepEnd)
+{
+	stopSounds(keepStart, keepEnd);	// the rest restart where the new time puts them
+	m_time = to;
+	m_jumps.push_back({ ++m_jumpSerial, from, to });
+	if (m_jumps.size() > 64) m_jumps.erase(m_jumps.begin());
+}
+
+void EffectPlayer::dropHeads()
+{
+	m_fade = {};
+	for (auto& [id, s] : m_states) {
+		s->headLive = false;
+		s->head = ParticleSystem();
+	}
+}
+
+float EffectPlayer::fadeWeight() const
+{
+	if (!m_fade.active || m_fade.length <= 0.f) return 0.f;
+	return std::clamp((m_time - m_fade.tail) / m_fade.length, 0.f, 1.f);
+}
+
+float EffectPlayer::headTime() const { return m_fade.head + std::max(0.f, m_time - m_fade.tail); }
+
+void EffectPlayer::beginFade(float regionStart, float regionEnd, float length)
+{
+	m_fade.active = true;
+	m_fade.tail = regionEnd - length;
+	m_fade.end = regionEnd;
+	m_fade.head = regionStart;
+	m_fade.length = length;
+	m_fade.id = ++m_fadeSerial;
+}
+
+void EffectPlayer::overlapJump()
+{
+	// The lap that faded in carries on: its voices take over, the ending
+	// lap's stop.
+	for (auto& [id, s] : m_states) {
+		const Track* t = m_effect ? m_effect->find(id) : nullptr;
+		if (t && soundRunsThroughLoop(*t, m_fade.head, m_fade.end)) continue;	// one voice throughout
+		if (s->sound && m_audio) m_audio->stop(s->sound);
+		s->sound = s->headSound;
+		s->soundPath = s->headSoundPath;
+		s->headSound = 0;
+		s->headSoundPath.clear();
+	}
+	const float to = m_fade.head + m_fade.length;
+	m_jumps.push_back({ ++m_jumpSerial, m_fade.end, to, m_fade.length, m_fade.head, m_fade.id });
+	if (m_jumps.size() > 64) m_jumps.erase(m_jumps.begin());
+	m_time = to;
+	m_fade.active = false;
+}
+
+void EffectPlayer::fireLap(float from, float to)
+{
+	fireEvents(from, to);
+	// The lap fading in fires its own start, so each event fires once a lap.
+	if (m_fade.active) fireEvents(m_fade.head + (from - m_fade.tail), m_fade.head + (to - m_fade.tail));
+}
+
+bool EffectPlayer::nextStage()
+{
+	if (!m_effect) return false;
+	const int next = m_effect->stageAt(m_time) + 1;
+	if (next >= int(m_effect->stages.size())) return false;
+	m_fade.active = false;	// what the fading-in lap has in the air carries on
+	jump(m_time, m_effect->stages[size_t(next)].start);
+	if (m_playing) updateSounds();
+	return true;
+}
+
+void EffectPlayer::seekStage(int index)
+{
+	if (!m_effect || index < 0 || index >= int(m_effect->stages.size())) return;
+	seek(m_effect->stages[size_t(index)].start);
 }
 
 void EffectPlayer::advance(float dt)
 {
 	if (!m_playing || !m_effect || dt <= 0.f) return;
 	const float d = std::max(1e-3f, m_effect->duration);
-	float from = m_time;
-	float to = m_time + dt;
-	if (to >= d) {
-		fireEvents(from, d);
+	float left = dt;
+	// Each round reaches the next boundary: where a crossfade starts, a
+	// looping stage's end, where it goes round, or the effect's end. The
+	// guard bounds huge steps.
+	for (int guard = 0; guard < 128 && left > 0.f; ++guard) {
+		float boundary = d;
+		// The loop the time is in: a looping stage, or the effect itself.
+		float loopStart = -1.f, loopEnd = -1.f, crossfade = 0.f;
+		bool stageLoop = false;
+		const int si = m_effect->stageAt(m_time);
+		if (si >= 0 && m_effect->stages[size_t(si)].loop) {
+			const float s0 = m_effect->stages[size_t(si)].start;
+			const float s1 = m_effect->stageEnd(si);
+			if (s1 - s0 > 1e-3f && m_time < s1) {
+				boundary = loopEnd = s1;
+				loopStart = s0;
+				crossfade = m_effect->stageCrossfade(si);
+				stageLoop = true;
+			}
+		} else if (si + 1 < int(m_effect->stages.size())) {
+			// Stop where the next stage starts, to see whether it holds.
+			const float next = m_effect->stages[size_t(si) + 1].start;
+			if (next > m_time && next < d) boundary = next;
+		}
+		if (!stageLoop && m_effect->loop) {
+			loopStart = 0.f;
+			loopEnd = d;
+			crossfade = m_effect->effectCrossfade();
+		}
+		// A crossfade of another loop (the effect was edited) stops.
+		if (m_fade.active && (loopEnd < 0.f || m_fade.end != loopEnd || m_fade.head != loopStart))
+			m_fade.active = false;
+		bool fadeStarts = false;
+		if (loopEnd >= 0.f && crossfade > 0.f && !m_fade.active) {
+			if (m_time >= loopEnd - crossfade) {
+				beginFade(loopStart, loopEnd, crossfade);
+			} else if (loopEnd - crossfade <= boundary) {
+				boundary = loopEnd - crossfade;
+				fadeStarts = true;
+			}
+		}
+		const float to = m_time + left;
+		if (to < boundary) {
+			fireLap(m_time, to);
+			m_time = to;
+			break;
+		}
+		fireLap(m_time, boundary);
+		left = to - boundary;
+		if (fadeStarts) {
+			m_time = boundary;
+			beginFade(loopStart, loopEnd, crossfade);
+			continue;
+		}
+		if (m_fade.active && boundary >= loopEnd) {
+			overlapJump();	// the lap that faded in plays on
+			continue;
+		}
+		if (stageLoop) {
+			jump(boundary, loopStart, loopStart, loopEnd);
+			continue;
+		}
+		if (boundary < d) {
+			m_time = boundary;
+			continue;
+		}
 		if (!m_effect->loop) {
 			m_time = d;
 			m_playing = false;
 			stopSounds();
 			return;
 		}
-		stopSounds();	// they restart from their clip start on the next lap
-		to = std::fmod(to - d, d);
-		from = 0.f;
+		stopSounds(0.f, d);	// they restart from their clip start on the next lap
+		m_jumps.clear();	// the simulations start over anyway
+		m_time = 0.f;
 	}
-	fireEvents(from, to);
-	m_time = to;
 	updateSounds();
 }
 
@@ -121,37 +282,57 @@ void EffectPlayer::fireEvents(float from, float to)
 void EffectPlayer::updateSounds()
 {
 	if (!m_audio || !m_effect) return;
+	const bool fading = m_fade.active;
+	const float u = fadeWeight();
+	const float h = fading ? headTime() : 0.f;
 	for (const Track& t : m_effect->tracks) {
 		const auto* snd = t.as<SoundTrackData>();
 		if (!snd) continue;
 		TrackState& s = state(t);
-		const bool on = m_playing && m_effect->audible(t) && t.contains(m_time) && !snd->file.empty();
-		const std::string path = on && m_assets ? m_assets->resolve(snd->file) : snd->file;
-		if (s.sound && (!on || path != s.soundPath || !m_audio->playing(s.sound))) {
-			const bool ended = on && path == s.soundPath && !m_audio->playing(s.sound);
-			m_audio->stop(s.sound);
-			s.sound = 0;
-			if (ended) continue;	// played to its end; do not restart this lap
-		}
-		if (!on) {
-			s.soundPath.clear();
-			continue;
-		}
-		const float local = t.localTime(m_time);
-		const float vol = std::max(0.f, snd->volume.eval(local)) * t.envelope(local);
-		if (!s.sound && s.soundPath != path) {
-			s.sound = m_audio->play(path, vol, snd->pitch, snd->loop, local * snd->pitch);
-			s.soundPath = path;
-		} else if (s.sound) {
-			m_audio->setVolume(s.sound, vol);
-			m_audio->setPitch(s.sound, snd->pitch);
-		}
+		const bool live = m_playing && m_effect->audible(t) && !snd->file.empty();
+		// A sound running through the loop keeps one voice: no second voice
+		// fades in, and the one playing stays at full gain.
+		const bool through = fading && soundRunsThroughLoop(t, m_fade.head, m_fade.end);
+		const bool on = live && t.contains(m_time);
+		const bool headOn = live && fading && !through && t.contains(h);
+		const std::string path = (on || headOn) && m_assets ? m_assets->resolve(snd->file) : snd->file;
+		// One voice: the lap playing, or the one fading in. Equal-power gains
+		// keep the loudness through a crossfade.
+		auto voice = [&](SoundId& id, std::string& voicePath, bool voiceOn, float at, float gain) {
+			if (id && (!voiceOn || path != voicePath || !m_audio->playing(id))) {
+				const bool ended = voiceOn && path == voicePath && !m_audio->playing(id);
+				m_audio->stop(id);
+				id = 0;
+				if (ended) return;	// played to its end; do not restart this lap
+			}
+			if (!voiceOn) {
+				voicePath.clear();
+				return;
+			}
+			const float local = t.localTime(at);
+			const float vol = std::max(0.f, snd->volume.eval(local)) * t.envelope(local) * gain;
+			if (!id && voicePath != path) {
+				id = m_audio->play(path, vol, snd->pitch, snd->loop, local * snd->pitch);
+				voicePath = path;
+			} else if (id) {
+				m_audio->setVolume(id, vol);
+				m_audio->setPitch(id, snd->pitch);
+			}
+		};
+		const float halfPi = glm::half_pi<float>();
+		voice(s.sound, s.soundPath, on, m_time, fading && !through ? std::cos(u * halfPi) : 1.f);
+		voice(s.headSound, s.headSoundPath, headOn, h, std::sin(u * halfPi));
 	}
 }
 
-void EffectPlayer::stopSounds()
+void EffectPlayer::stopSounds(float keepStart, float keepEnd)
 {
 	for (auto& [id, s] : m_states) {
+		if (s->headSound && m_audio) m_audio->stop(s->headSound);
+		s->headSound = 0;
+		s->headSoundPath.clear();
+		const Track* t = keepEnd > keepStart && m_effect ? m_effect->find(id) : nullptr;
+		if (t && soundRunsThroughLoop(*t, keepStart, keepEnd)) continue;
 		if (s->sound && m_audio) m_audio->stop(s->sound);
 		s->sound = 0;
 		s->soundPath.clear();
@@ -159,23 +340,51 @@ void EffectPlayer::stopSounds()
 }
 
 namespace {
-	void addParticles(RenderList& out, const Track& t, std::vector<ParticleVisual>& scratch,
-		const std::string& texture, float stretch, const glm::vec4& tint)
-	{
-		ParticleBatch b;
-		b.trackId = t.id;
-		b.texture = texture;
-		b.stretch = stretch;
-		b.blend = t.blend;
-		b.tint = tint;
-		b.first = out.particles.size();
-		b.count = scratch.size();
-		out.particles.insert(out.particles.end(), scratch.begin(), scratch.end());
-		if (b.count) out.batches.push_back(std::move(b));
-	}
-
 	glm::vec3 transformPoint(const glm::mat4& m, const glm::vec3& p) { return glm::vec3(m * glm::vec4(p, 1.f)); }
 	glm::vec3 transformDir(const glm::mat4& m, const glm::vec3& d) { return glm::vec3(m * glm::vec4(d, 0.f)); }
+
+	glm::vec3 upOf(const glm::mat4& m)
+	{
+		const glm::vec3 up = transformDir(m, glm::vec3(0.f, 1.f, 0.f));
+		const float len = glm::length(up);
+		return len > 1e-6f ? up / len : glm::vec3(0.f, 1.f, 0.f);
+	}
+
+	/// Whether two versions of a force or collider track push particles the
+	/// same way: what buildEnvironment reads, not the name, colour or solo.
+	bool sameOnParticles(const Track& a, const Track& b)
+	{
+		return a.enabled == b.enabled && a.start == b.start && a.end == b.end && a.fadeIn == b.fadeIn
+			&& a.fadeOut == b.fadeOut && a.weight == b.weight && a.transform == b.transform && a.data == b.data;
+	}
+}
+
+void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
+	const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up)
+{
+	if (particles.empty()) return;
+	ParticleBatch b;
+	b.trackId = t.id;
+	b.texture = texture;
+	if (!look.mesh.empty() && m_assets) {
+		std::string err;
+		b.mesh = m_assets->model(look.mesh, &err);
+		if (!b.mesh) m_problems[t.id] = err;	// and draw sprites instead
+	}
+	b.blend = t.blend;
+	b.tint = tint;
+	b.orient = look.orient;
+	b.stretch = stretch;
+	b.up = up;
+	b.shading = look.shading;
+	b.emissive = look.emissive;
+	b.tilesX = std::clamp(look.tilesX, 1, 64);
+	b.tilesY = std::clamp(look.tilesY, 1, 64);
+	b.softEdge = look.softEdge;
+	b.first = out.particles.size();
+	b.count = particles.size();
+	out.particles.insert(out.particles.end(), particles.begin(), particles.end());
+	out.batches.push_back(std::move(b));
 }
 
 void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
@@ -186,6 +395,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	for (auto it = m_states.begin(); it != m_states.end();) {
 		if (!m_effect->find(it->first)) {
 			if (it->second->sound && m_audio) m_audio->stop(it->second->sound);
+			if (it->second->headSound && m_audio) m_audio->stop(it->second->headSound);
 			it = m_states.erase(it);
 		} else {
 			++it;
@@ -193,34 +403,163 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	}
 	m_problems.clear();
 
+	// Simulations depend on the force and collider tracks: start them over
+	// when one of those changes.
+	{
+		size_t n = 0;
+		bool same = true;
+		for (const Track& t : m_effect->tracks) {
+			if (!t.affector() || !t.enabled) continue;
+			same = same && n < m_affectors.size() && sameOnParticles(m_affectors[n], t);
+			++n;
+		}
+		if (!same || n != m_affectors.size()) {
+			m_affectors.clear();
+			for (const Track& t : m_effect->tracks)
+				if (t.affector() && t.enabled) m_affectors.push_back(t);
+			for (auto& [id, s] : m_states) s->simValid = false;
+		}
+	}
+	const bool affected = !m_affectors.empty();
+
+	// During a loop crossfade the lap fading in plays beside the one ending:
+	// emitters hand over their emission, meshes and baked particles blend.
+	const bool fading = m_fade.active;
+	const float u = fadeWeight();
+	const float headAt = fading ? headTime() : 0.f;
+	struct Voice {
+		float time;		///< effect time
+		float weight;	///< of the tint alpha
+	};
+
 	std::vector<ParticleVisual> scratch;
 	for (const Track& t : m_effect->tracks) {
-		if (!m_effect->audible(t) || !t.contains(m_time)) continue;
-		const float local = t.localTime(m_time);
-		const float env = t.envelope(local);
-		glm::vec4 tint = t.tint.eval(local);
-		tint.a *= env;
-		const glm::mat4 xform = world * t.transform.eval(local);
+		if (!m_effect->audible(t)) continue;
+		const bool mainOn = t.contains(m_time);
+		const bool headOn = fading && t.contains(headAt);
+		if (!mainOn && !headOn) continue;
+		Voice voices[2];
+		int voiceCount = 0;
+		if (mainOn) voices[voiceCount++] = { m_time, fading ? 1.f - u : 1.f };
+		if (headOn) voices[voiceCount++] = { headAt, u };
+		auto tintAt = [&](float local) {
+			glm::vec4 tint = t.tint.eval(local);
+			tint.a *= t.envelope(local);
+			return tint;
+		};
 
 		if (const auto* p = t.as<ParticleTrackData>()) {
 			TrackState& s = state(t);
-			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)) {
-				s.sim.reset(p->emitter.seed);
-				s.simParams = p->emitter;
-				s.simTransform = t.transform;
-				s.simValid = true;
-			}
-			s.sim.simulateTo(p->emitter, local, [&](float tt) { return t.transform.eval(tt); });
-			scratch.clear();
-			s.sim.visuals(p->emitter, t.transform.eval(local), scratch);
-			if (world != glm::mat4(1.f)) {
-				for (auto& v : scratch) {
-					v.pos = transformPoint(world, v.pos);
-					v.vel = transformDir(world, v.vel);
+			std::shared_ptr<const EmitSurface> surface;
+			if (p->emitter.shape == EmitterShape::Mesh) {
+				std::string err;
+				if (m_assets) {
+					surface = m_assets->emitSurface(p->emitter.shapeMesh, &err);
+					if (!surface) m_problems[t.id] = p->emitter.shapeMesh.empty() ? "no mesh to emit from" : err;
 				}
 			}
-			m_particleCount += scratch.size();
-			addParticles(out, t, scratch, p->emitter.texture, p->emitter.stretch, tint);
+			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)
+				|| s.sim.emitSurface() != surface || (affected && s.simStart != t.start)) {
+				s.sim.reset(p->emitter.seed);
+				s.sim.setEmitSurface(surface);
+				s.simParams = p->emitter;
+				s.simTransform = t.transform;
+				s.simStart = t.start;
+				s.simValid = true;
+				s.jumpSerial = m_jumpSerial;
+				s.headLive = false;
+			}
+			auto emitterAt = [&](float tt) { return t.transform.eval(tt); };
+			auto environmentAt = [&](float tt) -> const SimEnvironment* {
+				if (!affected) return nullptr;
+				buildEnvironment(*m_effect, t.start + tt, m_env);
+				return &m_env;
+			};
+			// Emission through a crossfade: the ending lap's fades out from
+			// `tail`, the new lap's fades in from its start.
+			auto fadeOut = [&t](float tail, float length) {
+				return [&t, tail, length](float tt) { return 1.f - std::clamp((t.start + tt - tail) / length, 0.f, 1.f); };
+			};
+			auto fadeIn = [&t](float from, float length) {
+				return [&t, from, length](float tt) { return std::clamp((t.start + tt - from) / length, 0.f, 1.f); };
+			};
+			// The new lap gets its own random sequence and ids past the
+			// ending lap's; it starts with no bursts before the loop's start.
+			auto startHead = [&](float loopStart, uint64_t fade) {
+				s.head.reset(p->emitter.seed ^ (uint32_t(fade) * 2654435761u), s.sim.nextId() + 65536u);
+				s.head.setEmitSurface(surface);
+				const float at = std::max(0.f, loopStart - t.start);
+				if (at > 0.f) s.head.jumpTo(p->emitter, at);
+				s.headLive = true;
+				s.headFade = fade;
+			};
+			// Take the jumps playback made since, where the clip spans both
+			// ends: play up to where it jumped from, then carry on from where
+			// it landed with the particles still in the air. At the end of a
+			// crossfade the lap that faded in takes over the ending lap's
+			// particles.
+			const float eps = 1e-5f;
+			for (const Jump& j : m_jumps) {
+				if (j.serial <= s.jumpSerial) continue;
+				if (j.overlap > 0.f) {
+					if (t.start > j.to + eps || t.end < j.to - eps) {
+						s.headLive = false;	// nothing of the new lap at the landing
+						continue;
+					}
+					if (!s.headLive || s.headFade != j.fade) startHead(j.head, j.fade);
+					s.head.simulateTo(p->emitter, j.to - t.start, emitterAt, environmentAt, fadeIn(j.head, j.overlap));
+					const float from = j.from - t.start;
+					if (t.start <= j.from + eps && t.end >= j.from - eps && from >= s.sim.time() - 1e-4f) {
+						s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt, fadeOut(j.from - j.overlap, j.overlap));
+						s.head.absorb(s.sim, p->emitter.maxParticles);
+					}
+					s.sim = std::move(s.head);
+					s.head = ParticleSystem();
+					s.headLive = false;
+					continue;
+				}
+				if (t.start > std::min(j.from, j.to) + eps || t.end < std::max(j.from, j.to) - eps) continue;
+				const float from = j.from - t.start;
+				if (from < s.sim.time() - 1e-4f) continue;
+				s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt);
+				s.sim.jumpTo(p->emitter, j.to - t.start);
+			}
+			s.jumpSerial = m_jumpSerial;
+			// A crossfade cut short (nextStage): what its lap has in the air
+			// carries on.
+			if (s.headLive && !(fading && s.headFade == m_fade.id)) {
+				s.sim.absorb(s.head, p->emitter.maxParticles);
+				s.head = ParticleSystem();
+				s.headLive = false;
+			}
+			auto draw = [&](ParticleSystem& sim, float at) {
+				const float local = t.localTime(at);
+				scratch.clear();
+				sim.visuals(p->emitter, t.transform.eval(local), scratch);
+				if (world != glm::mat4(1.f)) {
+					for (auto& v : scratch) {
+						v.pos = transformPoint(world, v.pos);
+						v.vel = transformDir(world, v.vel);
+					}
+				}
+				m_particleCount += scratch.size();
+				addParticles(out, t, scratch, p->emitter, p->emitter.texture, p->emitter.stretch, tintAt(local),
+					upOf(world * t.transform.eval(local)));
+			};
+			if (mainOn) {
+				const float local = t.localTime(m_time);
+				if (fading)
+					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt, fadeOut(m_fade.tail, m_fade.length));
+				else
+					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt);
+				draw(s.sim, m_time);
+			}
+			if (headOn) {
+				if (!s.headLive || s.headFade != m_fade.id) startHead(m_fade.head, m_fade.id);
+				s.head.simulateTo(p->emitter, t.localTime(headAt), emitterAt, environmentAt,
+					fadeIn(m_fade.head, m_fade.length));
+				draw(s.head, headAt);
+			}
 		} else if (const auto* b = t.as<BakedParticleTrackData>()) {
 			if (!m_assets) continue;
 			std::string err;
@@ -229,14 +568,21 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				m_problems[t.id] = b->cacheFile.empty() ? "not baked yet" : err;
 				continue;
 			}
-			scratch.clear();
-			cache->sample(local, b->loopCache, scratch);
-			for (auto& v : scratch) {
-				v.pos = transformPoint(xform, v.pos);
-				v.vel = transformDir(xform, v.vel);
+			for (int vi = 0; vi < voiceCount; ++vi) {
+				const float local = t.localTime(voices[vi].time);
+				const glm::mat4 xform = world * t.transform.eval(local);
+				glm::vec4 tint = tintAt(local);
+				tint.a *= voices[vi].weight;
+				scratch.clear();
+				cache->sample(local, b->loopCache, scratch);
+				for (auto& v : scratch) {
+					v.pos = transformPoint(xform, v.pos);
+					v.vel = transformDir(xform, v.vel);
+				}
+				m_particleCount += scratch.size();
+				addParticles(out, t, scratch, b->source, b->texture, b->stretch, tint,
+					upOf(xform * b->sourceTransform.eval(local)));
 			}
-			m_particleCount += scratch.size();
-			addParticles(out, t, scratch, b->texture, b->stretch, tint);
 		} else if (const auto* m = t.as<MeshTrackData>()) {
 			if (!m_assets) continue;
 			std::string err;
@@ -246,55 +592,61 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				continue;
 			}
 			TrackState& s = state(t);
-			s.pose = model->restPose();
-			auto clipTime = [&](int anim) {
-				const float dur = model->animations[size_t(anim)].duration;
-				float at = m->clipOffset + local * m->speed;
-				if (dur <= 0.f) return 0.f;
-				if (m->loop) {
-					at = std::fmod(at, dur);
-					if (at < 0.f) at += dur;
-				} else {
-					at = std::clamp(at, 0.f, dur);
+			for (int vi = 0; vi < voiceCount; ++vi) {
+				const float local = t.localTime(voices[vi].time);
+				const glm::mat4 xform = world * t.transform.eval(local);
+				glm::vec4 tint = tintAt(local);
+				tint.a *= voices[vi].weight;
+				s.pose = model->restPose();
+				auto clipTime = [&](int anim) {
+					const float dur = model->animations[size_t(anim)].duration;
+					float at = m->clipOffset + local * m->speed;
+					if (dur <= 0.f) return 0.f;
+					if (m->loop) {
+						at = std::fmod(at, dur);
+						if (at < 0.f) at += dur;
+					} else {
+						at = std::clamp(at, 0.f, dur);
+					}
+					return at;
+				};
+				int a = -1;
+				if (m->clipA.empty()) a = model->animations.empty() ? -1 : 0;
+				else if (m->clipA != "-") a = model->findAnimation(m->clipA);
+				if (a >= 0) model->sample(a, clipTime(a), s.pose);
+				const int bClip = m->clipB.empty() || m->clipB == "-" ? -1 : model->findAnimation(m->clipB);
+				const float w = std::clamp(m->clipBlend.eval(local), 0.f, 1.f);
+				if (bClip >= 0 && w > 0.f) {
+					s.poseB = model->restPose();
+					model->sample(bClip, clipTime(bClip), s.poseB);
+					Model::blend(s.pose, s.poseB, w);
 				}
-				return at;
-			};
-			int a = -1;
-			if (m->clipA.empty()) a = model->animations.empty() ? -1 : 0;
-			else if (m->clipA != "-") a = model->findAnimation(m->clipA);
-			if (a >= 0) model->sample(a, clipTime(a), s.pose);
-			const int bClip = m->clipB.empty() || m->clipB == "-" ? -1 : model->findAnimation(m->clipB);
-			const float w = std::clamp(m->clipBlend.eval(local), 0.f, 1.f);
-			if (bClip >= 0 && w > 0.f) {
-				s.poseB = model->restPose();
-				model->sample(bClip, clipTime(bClip), s.poseB);
-				Model::blend(s.pose, s.poseB, w);
-			}
-			model->globals(s.pose, s.globals);
+				model->globals(s.pose, s.globals);
 
-			MeshDraw draw;
-			draw.trackId = t.id;
-			draw.model = model;
-			draw.tint = tint;
-			draw.blend = t.blend;
-			draw.emissive = m->emissive;
-			draw.unlit = m->unlit;
-			for (size_t n = 0; n < model->nodes.size(); ++n) {
-				const ModelNode& node = model->nodes[n];
-				if (node.mesh < 0) continue;
-				MeshNodeDraw nd;
-				nd.node = int(n);
-				nd.mesh = node.mesh;
-				nd.world = xform * s.globals[n];
-				if (node.skin >= 0) {
-					model->jointMatrices(node.skin, int(n), s.globals, s.palette);
-					nd.jointOffset = int(out.joints.size());
-					nd.jointCount = int(s.palette.size());
-					out.joints.insert(out.joints.end(), s.palette.begin(), s.palette.end());
+				MeshDraw draw;
+				draw.trackId = t.id;
+				draw.model = model;
+				draw.tint = tint;
+				draw.blend = t.blend;
+				draw.emissive = m->emissive;
+				draw.unlit = m->unlit;
+				for (size_t n = 0; n < model->nodes.size(); ++n) {
+					const ModelNode& node = model->nodes[n];
+					if (node.mesh < 0) continue;
+					MeshNodeDraw nd;
+					nd.node = int(n);
+					nd.mesh = node.mesh;
+					nd.world = xform * s.globals[n];
+					if (node.skin >= 0) {
+						model->jointMatrices(node.skin, int(n), s.globals, s.palette);
+						nd.jointOffset = int(out.joints.size());
+						nd.jointCount = int(s.palette.size());
+						out.joints.insert(out.joints.end(), s.palette.begin(), s.palette.end());
+					}
+					draw.nodes.push_back(nd);
 				}
-				draw.nodes.push_back(nd);
+				out.meshes.push_back(std::move(draw));
 			}
-			out.meshes.push_back(std::move(draw));
 		} else if (const auto* snd = t.as<SoundTrackData>()) {
 			if (m_assets && !snd->file.empty() && !fileExists(m_assets->resolve(snd->file)))
 				m_problems[t.id] = "missing " + snd->file;
@@ -302,7 +654,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	}
 }
 
-bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error)
+bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error,
+	const Effect* effect, AssetCache* assets)
 {
 	EmitterParams source;
 	TransformCurves sourceTransform;
@@ -318,7 +671,21 @@ bool bakeTrack(Track& track, const std::string& cachePath, const std::string& ca
 		error = "only particle tracks can be baked";
 		return false;
 	}
-	const BakeCache cache = BakeCache::bake(source, sourceTransform, track.length(), baked.fps);
+	std::shared_ptr<const EmitSurface> surface;
+	if (source.shape == EmitterShape::Mesh && assets) {
+		std::string err;
+		surface = assets->emitSurface(source.shapeMesh, &err);
+		if (!surface) {
+			error = source.shapeMesh.empty() ? "no mesh to emit from" : err;
+			return false;
+		}
+	}
+	BakeCache::Environment environment;
+	if (effect) {
+		const float start = track.start;
+		environment = [effect, start](float t, SimEnvironment& out) { buildEnvironment(*effect, start + t, out); };
+	}
+	const BakeCache cache = BakeCache::bake(source, sourceTransform, track.length(), baked.fps, environment, surface);
 	if (!cache.save(cachePath, error)) return false;
 	// The cache holds effect-space positions, so a converted track's own
 	// transform starts as identity.

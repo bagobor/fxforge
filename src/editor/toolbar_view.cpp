@@ -28,6 +28,7 @@ ToolbarView::ToolbarView(EditorServices& app) : View(app)
 	add("redo", "Redo", Icon::Redo);
 	add("play", "Play", Icon::Play, true);
 	add("stop", "Stop", Icon::Stop);
+	add("next-stage", "Next stage", Icon::Next);
 	add("add", "Track", Icon::Add, true);
 	add("duplicate", "Duplicate", Icon::Duplicate);
 	add("delete", "Delete", Icon::Delete);
@@ -44,6 +45,7 @@ bool ToolbarView::enabled(const Button& b)
 	if (b.command == "duplicate" || b.command == "delete") return t != nullptr;
 	if (b.command == "bake") return t && (t->type() == TrackType::Particles || t->type() == TrackType::BakedParticles);
 	if (b.command == "unbake") return t && t->type() == TrackType::BakedParticles;
+	if (b.command == "next-stage") return doc.effect.stageAt(m_app.time()) + 1 < int(doc.effect.stages.size());
 	return true;
 }
 
@@ -165,6 +167,10 @@ void drawIcon(Painter& p, ToolbarView::Icon icon, glm::vec2 at, const glm::vec4&
 		break;
 	case I::Stop:
 		p.rect(box(3.f, 3.f, 13.f, 13.f), c);
+		break;
+	case I::Next:	// skip forward: a triangle up to a bar
+		p.triangle(P(2.5f, 2.5f), P(11.f, 8.f), P(2.5f, 13.5f), c);
+		p.rect(box(11.5f, 2.5f, 14.f, 13.5f), c);
 		break;
 	case I::Add:
 		p.line(P(8.f, 2.f), P(8.f, 14.f), c, 2.f);
