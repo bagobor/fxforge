@@ -549,6 +549,31 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		}
 	} else if (name == "stop") {
 		m_player.stop();
+	} else if (name == "next-stage") {
+		if (m_player.nextStage()) status("Stage " + std::to_string(m_player.stage() + 1) + ": " + m_doc.effect.stages[size_t(m_player.stage())].name);
+		else status(m_doc.effect.stages.empty() ? "No stages: double-click the stage strip to add one" : "No next stage", true);
+	} else if (name == "add-stage") {
+		const float at = args.empty() ? snapTime(m_player.time()) : float(std::atof(args[0].c_str()));
+		for (const Stage& s : m_doc.effect.stages)
+			if (std::abs(s.start - at) < 1e-4f) { status("A stage already starts there", true); return; }
+		const int i = m_doc.effect.addStage(at);
+		m_doc.select(0);
+		m_doc.sel.stage = i;
+		m_doc.refresh();
+		status("Added " + m_doc.effect.stages[size_t(i)].name + " at " + formatNumber(at) + " s");
+	} else if (name == "stage-loop" || name == "delete-stage") {
+		const int i = args.empty() ? m_doc.sel.stage : std::atoi(args[0].c_str());
+		if (i < 0 || i >= int(m_doc.effect.stages.size())) { status("Select a stage first", true); return; }
+		if (name == "stage-loop") {
+			Stage& s = m_doc.effect.stages[size_t(i)];
+			s.loop = !s.loop;
+			status(s.name + (s.loop ? " loops" : " plays once"));
+		} else {
+			status("Deleted " + m_doc.effect.stages[size_t(i)].name);
+			m_doc.effect.stages.erase(m_doc.effect.stages.begin() + i);
+			m_doc.sel.stage = -1;
+		}
+		m_doc.refresh();
 	} else if (name == "add") {
 		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider" });
 	} else if (name == "duplicate") {
@@ -860,7 +885,7 @@ void EditorApp::onKey(int key, int action, int mods)
 		if (cmd) command("open");
 		break;
 	case GLFW_KEY_N:
-		if (cmd) command("new");
+		command(cmd ? "new" : "next-stage");
 		break;
 	case GLFW_KEY_D:
 		if (cmd) command("duplicate");
@@ -895,6 +920,8 @@ void EditorApp::onKey(int key, int action, int mods)
 			auto& evs = t->as<EventTrackData>()->events;
 			evs.erase(evs.begin() + m_doc.sel.event);
 			m_doc.sel.event = -1;
+		} else if (m_doc.sel.track == 0 && m_doc.sel.stage >= 0) {
+			command("delete-stage");
 		} else {
 			command("delete");
 		}

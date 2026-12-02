@@ -91,12 +91,21 @@ public:
 	void stop();	///< pause and go to 0
 	bool playing() const { return m_playing; }
 
-	/// Moves time while playing: fires events crossed and runs sounds. Wraps
-	/// at the effect's end when it loops, else stops there.
+	/// Moves time while playing: fires events crossed and runs sounds. A
+	/// looping stage goes round until nextStage(); past the last stage the
+	/// effect wraps when it loops, else stops at its end.
 	void advance(float dt);
 	/// Jumps without firing events; sounds stop.
 	void seek(float t);
 	float time() const { return m_time; }
+
+	/// The stage playing now (-1 with none, or before the first).
+	int stage() const { return m_effect ? m_effect->stageAt(m_time) : -1; }
+	/// Moves on to the start of the next stage at once; the particles in the
+	/// air carry on. False when there is no next stage.
+	bool nextStage();
+	/// Seeks to a stage's start.
+	void seekStage(int index);
 
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
@@ -114,6 +123,7 @@ private:
 	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
 		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
 	void fireEvents(float from, float to);
+	void jump(float from, float to);
 	void updateSounds();
 	void stopSounds();
 
@@ -128,6 +138,14 @@ private:
 	std::map<uint32_t, std::string> m_problems;
 	std::vector<Track> m_affectors;	///< the force and collider tracks the simulations ran with
 	SimEnvironment m_env;
+	/// Recent playback jumps (a looping stage going round, nextStage), which
+	/// particle simulations replay so their particles carry on.
+	struct Jump {
+		uint64_t serial;
+		float from, to;
+	};
+	std::vector<Jump> m_jumps;
+	uint64_t m_jumpSerial = 0;
 };
 
 /// Bakes a particle track (or re-bakes a baked one from its source) into

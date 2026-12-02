@@ -99,6 +99,33 @@ TEST_CASE("effects survive a JSON round trip")
 	CHECK(saveEffectString(back) == text);
 }
 
+TEST_CASE("stages survive a round trip and load in order")
+{
+	Effect e = sampleEffect();
+	CHECK(e.addStage(1.f, "hold") == 0);
+	CHECK(e.addStage(0.f) == 0);	// goes first
+	e.stages[1].loop = true;
+	REQUIRE(e.stages.size() == 2);
+	CHECK(e.stages[0].name == "stage 2");
+	const std::string text = saveEffectString(e);
+	Effect back;
+	std::string error;
+	REQUIRE(loadEffectString(text, back, error));
+	CHECK(back == e);
+
+	// Files list them in any order, and out of range.
+	const char* unordered = R"({"format":"fxforge.effect","version":1,"duration":2,
+		"stages":[{"name":"b","start":1.5,"loop":true},{"name":"a","start":-3},{"name":"c","start":99}]})";
+	REQUIRE(loadEffectString(unordered, back, error));
+	REQUIRE(back.stages.size() == 3);
+	CHECK(back.stages[0].name == "a");
+	CHECK(back.stages[0].start == 0.f);
+	CHECK(back.stages[1].loop);
+	CHECK(back.stages[2].start == 2.f);
+	// Effects without stages write none.
+	CHECK(saveEffectString(sampleEffect()).find("stages") == std::string::npos);
+}
+
 TEST_CASE("loading rejects other files and repairs ids")
 {
 	Effect e;

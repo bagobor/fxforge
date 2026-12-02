@@ -1,8 +1,9 @@
 #pragma once
 
-// The timeline: a ruler to scrub, one row per track with its clip bar,
-// fades, key ticks and event diamonds, and the playhead. Bars move and trim
-// by dragging; events move by dragging and are added by double-click.
+// The timeline: a ruler to scrub, a strip of the effect's stages, one row
+// per track with its clip bar, fades, key ticks and event diamonds, and the
+// playhead. Bars move and trim by dragging; events and stage starts move by
+// dragging and are added by double-click.
 
 #include "editor/view.h"
 
@@ -12,6 +13,7 @@ class TimelineView : public View {
 public:
 	static constexpr float kHeaderWidth = 200.f;	///< track names; the curve view uses the same
 	static constexpr float kRulerHeight = 22.f;
+	static constexpr float kStageHeight = 20.f;	///< the stage strip under the ruler
 	static constexpr float kRowHeight = 24.f;
 
 	using View::View;
@@ -24,13 +26,16 @@ public:
 	void menu(const std::string& id, int index) override;
 
 private:
-	enum class Drag { None, Scrub, Move, TrimStart, TrimEnd, Event, Pan };
+	enum class Drag { None, Scrub, Move, TrimStart, TrimEnd, Event, Stage, Pan };
 
 	float contentX0() const { return m_area.x0 + kHeaderWidth; }
+	float rowsTop() const { return m_area.y0 + kRulerHeight + kStageHeight; }
 	int rowAt(float y) const;	///< track index, -1 for none
 	Box rowBox(int index) const;
 	void drawRuler(Painter& p, const Box& r);
 	void drawTrack(Painter& p, const Track& t, int index);
+	void drawStages(Painter& p, const Box& r);
+	void stageMouseDown(const MouseEvent& e, float t);
 
 	Drag m_drag = Drag::None;
 	uint32_t m_dragTrack = 0;
@@ -40,6 +45,10 @@ private:
 	float m_grabX = 0.f, m_origT0 = 0.f;
 	float m_scroll = 0.f;		///< rows scrolled, in pixels
 	uint32_t m_menuTrack = 0;
+	int m_dragStage = -1;
+	std::vector<std::string> m_stageMenu;	///< the commands of the open stage menu
+	int m_menuStage = -1;
+	float m_menuTime = 0.f;
 };
 
 } // namespace fx

@@ -347,11 +347,17 @@ json toJson(const Effect& e)
 		jt["data"] = std::visit([](const auto& d) { return data(d); }, t.data);
 		tracks.push_back(std::move(jt));
 	}
-	return {
+	json out = {
 		{ "format", "fxforge.effect" }, { "version", kEffectFormatVersion },
 		{ "name", e.name }, { "duration", e.duration }, { "loop", e.loop },
 		{ "background", value(e.previewBackground) }, { "nextId", e.nextId }, { "tracks", tracks },
 	};
+	if (!e.stages.empty()) {
+		json stages = json::array();
+		for (const Stage& st : e.stages) stages.push_back({ { "name", st.name }, { "start", st.start }, { "loop", st.loop } });
+		out["stages"] = std::move(stages);
+	}
+	return out;
 }
 
 bool fromJson(const json& j, Effect& out, std::string& error)
@@ -405,6 +411,17 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 		bool clash = e.tracks[i].id == 0;
 		for (size_t k = 0; k < i && !clash; ++k) clash = e.tracks[k].id == e.tracks[i].id;
 		if (clash) e.tracks[i].id = ++maxId;
+	}
+	if (auto it = j.find("stages"); it != j.end() && it->is_array()) {
+		for (const json& js : *it) {
+			if (!js.is_object()) continue;
+			Stage st;
+			get(js, "name", st.name);
+			get(js, "start", st.start);
+			get(js, "loop", st.loop);
+			e.stages.push_back(std::move(st));
+		}
+		e.sortStages();
 	}
 	get(j, "nextId", e.nextId);
 	e.nextId = std::max(e.nextId, maxId + 1);

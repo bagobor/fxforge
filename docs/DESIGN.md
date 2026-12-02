@@ -30,7 +30,8 @@ library the editor uses.
 ## Effect model
 
 ```
-Effect { name, duration, loop, tracks[] }
+Effect { name, duration, loop, tracks[], stages[] }
+Stage  { name, start, loop }
 Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
          weight: Curve<float>, tint: Curve<vec4>, blend: BlendMode,
          transform: { position, rotation (Euler degrees), scale : Curve<vec3> },
@@ -46,6 +47,9 @@ spin, erosion) run on normalised age 0..1.
 A track is active while `start <= t < end`. Its *envelope* is
 `weight(local) * fadeIn ramp * fadeOut ramp`, and scales the alpha of what it draws and the volume
 of what it plays. When any track is soloed, only soloed tracks play.
+
+Stages are kept sorted by start. A stage runs to the next stage's start, or to the effect's end.
+The file stores them as an optional `stages` array, so effects without stages are unchanged.
 
 ### Track kinds
 
@@ -98,6 +102,13 @@ acceleration; colliders run after the move, push the particle back to the surfac
 velocity. Emitter-space particles are taken to effect space for both. The player keeps a copy of
 the affector tracks its simulations ran with and re-simulates every particle track when one of
 them changes. A bake gets the same environment, so a baked track matches the live one.
+
+While playing inside a looping stage, `advance` fires events up to the stage's end, then jumps back
+to its start; `nextStage()` jumps to the next stage's start instead. The player records each jump
+(from, to). A particle track whose clip spans both points replays it: it simulates to `from`, then
+shifts its clock to `to` (`ParticleSystem::jumpTo`), so live particles carry on across a lap and
+bursts fire again. Sounds are stopped at a jump and start again when playback reaches them. The
+effect-level loop wrap still resets every simulation.
 
 Assets (models, textures, bake caches) load through an `AssetCache` that resolves relative paths
 against the effect's folder, then the search paths the host adds.

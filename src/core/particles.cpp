@@ -259,6 +259,7 @@ void ParticleSystem::reset(uint32_t seed)
 	m_time = 0.f;
 	m_emitCarry = 0.f;
 	m_steps = 0;
+	m_shift = 0.f;
 	m_nextId = 1;
 	m_bursts = 0;
 	m_haveLastXform = false;
@@ -383,7 +384,7 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env)
 {
 	const float dt = kParticleStep;
-	const float t0 = float(m_steps) * dt;
+	const float t0 = float(m_steps) * dt - m_shift;
 	const float t1 = t0 + dt;
 	if (!m_haveLastXform) {
 		m_lastXform = emitter;
@@ -489,7 +490,22 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 
 	m_lastXform = emitter;
 	++m_steps;
-	m_time = float(m_steps) * dt;
+	m_time = float(m_steps) * dt - m_shift;
+}
+
+void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime)
+{
+	m_shift += m_time - trackTime;
+	m_time = trackTime;
+	m_haveLastXform = false;	// no emitter velocity across the jump
+	if (p.burstCount > 0) {
+		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, kParticleStep) : 0.f;
+		const float last = trackTime - 1e-6f;	// a burst at exactly trackTime fires on the next step
+		int fired = 0;
+		if (p.burstTime < last)
+			fired = interval > 0.f ? int(std::floor((last - p.burstTime) / interval)) + 1 : 1;
+		m_bursts = fired;
+	}
 }
 
 void ParticleSystem::visuals(const EmitterParams& p, const glm::mat4& toEffect, std::vector<ParticleVisual>& out) const

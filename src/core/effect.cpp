@@ -144,6 +144,39 @@ bool Effect::remove(uint32_t id)
 	return true;
 }
 
+int Effect::stageAt(float time) const
+{
+	int found = -1;
+	for (size_t i = 0; i < stages.size(); ++i)
+		if (stages[i].start <= time) found = int(i);
+	return found;
+}
+
+float Effect::stageEnd(int index) const
+{
+	if (index < 0 || index >= int(stages.size())) return duration;
+	if (index + 1 < int(stages.size())) return std::min(stages[size_t(index) + 1].start, duration);
+	return duration;
+}
+
+int Effect::addStage(float start, const std::string& name)
+{
+	Stage s;
+	s.start = std::clamp(start, 0.f, duration);
+	s.name = name.empty() ? "stage " + std::to_string(stages.size() + 1) : name;
+	stages.push_back(s);
+	sortStages();
+	for (size_t i = 0; i < stages.size(); ++i)
+		if (stages[i].start == s.start && stages[i].name == s.name) return int(i);
+	return int(stages.size()) - 1;
+}
+
+void Effect::sortStages()
+{
+	for (Stage& s : stages) s.start = std::clamp(s.start, 0.f, duration);
+	std::stable_sort(stages.begin(), stages.end(), [](const Stage& a, const Stage& b) { return a.start < b.start; });
+}
+
 bool Effect::anySolo() const
 {
 	return std::any_of(tracks.begin(), tracks.end(), [](const Track& t) { return t.solo && t.enabled; });

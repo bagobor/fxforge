@@ -15,6 +15,7 @@ struct EffectPlayer::TrackState {
 	TransformCurves simTransform;
 	float simStart = 0.f;	///< the clip start it ran at; affectors are in effect time
 	bool simValid = false;
+	uint64_t jumpSerial = 0;	///< the last playback jump it has taken
 	// sound
 	SoundId sound = 0;
 	std::string soundPath;
@@ -40,6 +41,7 @@ void EffectPlayer::reset()
 	stopSounds();
 	m_states.clear();
 	m_problems.clear();
+	m_jumps.clear();
 	m_time = std::max(0.f, m_time);
 }
 
@@ -71,25 +73,82 @@ void EffectPlayer::pause()
 void EffectPlayer::stop()
 {
 	pause();
+	m_jumps.clear();
 	m_time = 0.f;
 }
 
 void EffectPlayer::seek(float t)
 {
 	stopSounds();
+	m_jumps.clear();
 	const float d = m_effect ? m_effect->duration : 0.f;
 	m_time = std::clamp(t, 0.f, std::max(0.f, d));
 	if (m_playing) updateSounds();
+}
+
+void EffectPlayer::jump(float from, float to)
+{
+	stopSounds();	// they restart where the new time puts them
+	m_time = to;
+	m_jumps.push_back({ ++m_jumpSerial, from, to });
+	if (m_jumps.size() > 64) m_jumps.erase(m_jumps.begin());
+}
+
+bool EffectPlayer::nextStage()
+{
+	if (!m_effect) return false;
+	const int next = m_effect->stageAt(m_time) + 1;
+	if (next >= int(m_effect->stages.size())) return false;
+	jump(m_time, m_effect->stages[size_t(next)].start);
+	if (m_playing) updateSounds();
+	return true;
+}
+
+void EffectPlayer::seekStage(int index)
+{
+	if (!m_effect || index < 0 || index >= int(m_effect->stages.size())) return;
+	seek(m_effect->stages[size_t(index)].start);
 }
 
 void EffectPlayer::advance(float dt)
 {
 	if (!m_playing || !m_effect || dt <= 0.f) return;
 	const float d = std::max(1e-3f, m_effect->duration);
-	float from = m_time;
-	float to = m_time + dt;
-	if (to >= d) {
-		fireEvents(from, d);
+	float left = dt;
+	// Each round reaches the next boundary: a looping stage's end, where it
+	// goes round, or the effect's end. The guard bounds huge steps.
+	for (int guard = 0; guard < 64 && left > 0.f; ++guard) {
+		float boundary = d;
+		float holdStart = -1.f;
+		const int si = m_effect->stageAt(m_time);
+		if (si >= 0 && m_effect->stages[size_t(si)].loop) {
+			const float s0 = m_effect->stages[size_t(si)].start;
+			const float s1 = m_effect->stageEnd(si);
+			if (s1 - s0 > 1e-3f && m_time < s1) {
+				boundary = s1;
+				holdStart = s0;
+			}
+		} else if (si + 1 < int(m_effect->stages.size())) {
+			// Stop where the next stage starts, to see whether it holds.
+			const float next = m_effect->stages[size_t(si) + 1].start;
+			if (next > m_time && next < d) boundary = next;
+		}
+		const float to = m_time + left;
+		if (to < boundary) {
+			fireEvents(m_time, to);
+			m_time = to;
+			break;
+		}
+		fireEvents(m_time, boundary);
+		left = to - boundary;
+		if (holdStart >= 0.f) {
+			jump(boundary, holdStart);
+			continue;
+		}
+		if (boundary < d) {
+			m_time = boundary;
+			continue;
+		}
 		if (!m_effect->loop) {
 			m_time = d;
 			m_playing = false;
@@ -97,11 +156,9 @@ void EffectPlayer::advance(float dt)
 			return;
 		}
 		stopSounds();	// they restart from their clip start on the next lap
-		to = std::fmod(to - d, d);
-		from = 0.f;
+		m_jumps.clear();	// the simulations start over anyway
+		m_time = 0.f;
 	}
-	fireEvents(from, to);
-	m_time = to;
 	updateSounds();
 }
 
@@ -260,13 +317,27 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				s.simTransform = t.transform;
 				s.simStart = t.start;
 				s.simValid = true;
+				s.jumpSerial = m_jumpSerial;
 			}
-			s.sim.simulateTo(p->emitter, local, [&](float tt) { return t.transform.eval(tt); },
-				[&](float tt) -> const SimEnvironment* {
-					if (!affected) return nullptr;
-					buildEnvironment(*m_effect, t.start + tt, m_env);
-					return &m_env;
-				});
+			auto emitterAt = [&](float tt) { return t.transform.eval(tt); };
+			auto environmentAt = [&](float tt) -> const SimEnvironment* {
+				if (!affected) return nullptr;
+				buildEnvironment(*m_effect, t.start + tt, m_env);
+				return &m_env;
+			};
+			// Take the jumps playback made since, where the clip spans both
+			// ends: play up to where it jumped from, then carry on from where
+			// it landed with the particles still in the air.
+			for (const Jump& j : m_jumps) {
+				if (j.serial <= s.jumpSerial) continue;
+				if (t.start > std::min(j.from, j.to) + 1e-5f || t.end < std::max(j.from, j.to) - 1e-5f) continue;
+				const float from = j.from - t.start;
+				if (from < s.sim.time() - 1e-4f) continue;
+				s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt);
+				s.sim.jumpTo(p->emitter, j.to - t.start);
+			}
+			s.jumpSerial = m_jumpSerial;
+			s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt);
 			scratch.clear();
 			s.sim.visuals(p->emitter, t.transform.eval(local), scratch);
 			if (world != glm::mat4(1.f)) {

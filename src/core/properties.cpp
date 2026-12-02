@@ -207,6 +207,14 @@ std::vector<Property> effectProperties(Effect& e)
 	bg.isColor = true;
 	bg.min = 0.f;
 	bg.max = 1.f;
+	for (size_t i = 0; i < e.stages.size(); ++i) {
+		Stage& s = e.stages[i];
+		b.prefix = "stage" + std::to_string(i) + ".";
+		b.section("Stage " + std::to_string(i + 1));
+		b.text("name", "name", &s.name);
+		b.num("start", "start", &s.start, 0.f, 600.f, 0.05f);
+		b.flag("loop", "loop", &s.loop);
+	}
 	return props;
 }
 

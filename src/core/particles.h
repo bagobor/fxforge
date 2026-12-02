@@ -132,11 +132,17 @@ public:
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter, Environment&& environment)
 	{
 		if (trackTime < m_time - 1e-6f) reset(p.seed);
-		while (float(m_steps + 1) * kParticleStep <= trackTime + 1e-6f) {
-			const float t = float(m_steps + 1) * kParticleStep;
+		while (float(m_steps + 1) * kParticleStep - m_shift <= trackTime + 1e-6f) {
+			const float t = float(m_steps + 1) * kParticleStep - m_shift;
 			step(p, emitter(t), environment(t));
 		}
 	}
+
+	/// Moves the track time to `trackTime` without simulating the gap and
+	/// without touching the particles: playback jumped (a looping stage went
+	/// round), and what is in the air carries on. Bursts already due by then
+	/// count as fired.
+	void jumpTo(const EmitterParams& p, float trackTime);
 	template <class EmitterXform>
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter)
 	{
@@ -162,6 +168,7 @@ private:
 	float m_time = 0.f;
 	float m_emitCarry = 0.f;
 	uint64_t m_steps = 0;
+	float m_shift = 0.f;	///< steps * kParticleStep - track time, after jumps
 	uint32_t m_nextId = 1;
 	int m_bursts = 0;
 	bool m_haveLastXform = false;
