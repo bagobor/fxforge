@@ -132,7 +132,7 @@ void Inspector::draw(Painter& p, const Box& area)
 		const float frac = body.h() / m_contentHeight;
 		// at least as long as it is wide once inset, or a long list would hide it
 		const float len = std::max(frac * body.h(), 7.f);
-		const float top = std::min(body.y0 + (m_scroll / m_contentHeight) * body.h(), body.y1 - len);
+		const float top = std::max(std::min(body.y0 + (m_scroll / m_contentHeight) * body.h(), body.y1 - len), body.y0);
 		p.roundRect({ body.x1 - 5.f, top + 2.f, body.x1 - 2.f, top + len - 2.f }, theme::withAlpha(theme::text, 0.25f), 1.5f);
 	}
 	p.frame(area, theme::border);

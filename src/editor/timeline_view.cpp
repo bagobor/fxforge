@@ -178,7 +178,8 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	// key ticks of the track's curves over track time
 	Track& mt = *doc.effect.find(t.id);
 	for (const Property& prop : trackProperties(mt)) {
-		if (!isCurve(prop) || prop.normalized)
+		// a clip too short for a tick inside its border shows none
+		if (inside.w() <= 2.f || !isCurve(prop) || prop.normalized)
 			continue;
 		const size_t n = keyCount(prop);
 		for (size_t k = 0; k < n; ++k) {

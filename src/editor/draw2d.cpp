@@ -68,6 +68,14 @@ const gui::Image* ShapeImages::rounded(float radius)
 
 // ---- painter ------------------------------------------------------------------
 
+namespace {
+// whether b shows through the clip c: an empty (or inverted) clip shows nothing
+bool overlaps(const Box& b, const Box& c)
+{
+	return c.w() > 0.f && c.h() > 0.f && b.x1 > c.x0 && b.x0 < c.x1 && b.y1 > c.y0 && b.y0 < c.y1;
+}
+}
+
 void Painter::begin(gui::Renderer& r, const gui::Image* white, ShapeImages* shapes, gui::Font* font, gui::Font* small,
 	const Box& clip)
 {
@@ -84,7 +92,7 @@ void Painter::rect(const Box& b, const glm::vec4& color)
 	if (!m_white || b.w() <= 0.f || b.h() <= 0.f)
 		return;
 	const Box c = clip();
-	if (b.x1 <= c.x0 || b.x0 >= c.x1 || b.y1 <= c.y0 || b.y0 >= c.y1)
+	if (!overlaps(b, c))
 		return;
 	m_r->draw(*m_white, toRect(b), 0.f, toRect(c), gui::ColorRect(toColor(color)));
 }
@@ -94,7 +102,7 @@ void Painter::field(const gui::Image* img, const Box& b, const glm::vec4& color)
 	if (b.w() <= 0.f || b.h() <= 0.f)
 		return;
 	const Box c = clip();
-	if (b.x1 <= c.x0 || b.x0 >= c.x1 || b.y1 <= c.y0 || b.y0 >= c.y1)
+	if (!overlaps(b, c))
 		return;
 	m_r->draw(*img, toRect(b), 0.f, toRect(c), gui::ColorRect(toColor(color)));
 }
@@ -184,16 +192,11 @@ void Painter::line(glm::vec2 a, glm::vec2 b, const glm::vec4& color, float width
 
 void Painter::polyline(const std::vector<glm::vec2>& pts, const glm::vec4& color, float width)
 {
-	if (!m_white || pts.size() < 2)
-		return;
 	// gamegui's Renderer::drawLine takes its points as separate pairs (and
-	// reads past the end for more than two), so each segment goes on its own
-	const gui::Rect c = toRect(clip());
-	const gui::Color col = toColor(color);
-	for (size_t i = 0; i + 1 < pts.size(); ++i) {
-		gui::vec2 seg[2] = { gui::vec2(pts[i].x, pts[i].y), gui::vec2(pts[i + 1].x, pts[i + 1].y) };
-		m_r->drawLine(*m_white, seg, 2, 0.f, c, col, width);
-	}
+	// reads past the end for more than two), so each segment goes on its own,
+	// through line() so it is clipped
+	for (size_t i = 0; i + 1 < pts.size(); ++i)
+		line(pts[i], pts[i + 1], color, width);
 }
 
 void Painter::diamond(glm::vec2 c, float r, const glm::vec4& color)
