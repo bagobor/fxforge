@@ -63,6 +63,8 @@ add_library(fxcore STATIC
 	src/core/audio.h src/core/audio.cpp
 	src/core/player.h src/core/player.cpp
 	src/core/properties.h src/core/properties.cpp
+	src/core/gizmo.h src/core/gizmo.cpp
+	src/core/view_gizmo.h src/core/view_gizmo.cpp
 	src/core/third_party.cpp)
 target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
@@ -98,7 +100,9 @@ if(FXFORGE_BUILD_TESTS)
 		tests/effect_test.cpp
 		tests/particles_test.cpp
 		tests/model_test.cpp
-		tests/player_test.cpp)
+		tests/player_test.cpp
+		tests/gizmo_test.cpp
+		tests/view_gizmo_test.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")

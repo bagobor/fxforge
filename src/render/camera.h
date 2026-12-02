@@ -2,6 +2,8 @@
 
 // An orbit camera for the preview: yaw and pitch around a target.
 
+#include "core/view_gizmo.h"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -35,7 +37,7 @@ struct OrbitCamera {
 	void orbit(float dx, float dy)
 	{
 		yaw -= dx * 0.4f;
-		pitch = std::clamp(pitch + dy * 0.4f, -89.f, 89.f);
+		pitch = std::clamp(pitch + dy * 0.4f, -gizmo::kMaxPitch, gizmo::kMaxPitch);
 	}
 	void pan(float dx, float dy, float viewHeightPx)
 	{
