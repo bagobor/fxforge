@@ -50,7 +50,7 @@ ninja -C build
 
 ### Panels
 
-- **Toolbar**: New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, + Track, Duplicate, Delete, Bake, Unbake.
+- **Toolbar**: icon buttons for New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, Track (add one), Duplicate, Delete, Bake, Unbake. Buttons that can't run now are dimmed.
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.

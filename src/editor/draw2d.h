@@ -42,6 +42,8 @@ public:
 	void polyline(const std::vector<glm::vec2>& pts, const glm::vec4& color, float width = 1.f);
 	/// A square turned 45 degrees, `r` from the centre to a corner.
 	void diamond(glm::vec2 c, float r, const glm::vec4& color);
+	/// A filled triangle.
+	void triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color);
 	/// Text in `b`, centred vertically. Small uses the small font.
 	void text(const Box& b, const std::string& s, const glm::vec4& color, Align align = Align::Left, bool small = false);
 	float textWidth(const std::string& s, bool small = false) const;
