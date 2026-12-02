@@ -4,6 +4,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
+#include <string>
+
 using namespace fx::gizmo;
 
 namespace {

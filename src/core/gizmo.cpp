@@ -364,7 +364,7 @@ Transform Gizmo::drag(const Camera& cam, glm::vec2 mouse, const Snap* snap)
 		return out;
 	glm::vec3 ro, rd;
 	cam.ray(mouse, ro, rd);
-	glm::vec3 hit;
+	glm::vec3 hit{ 0.f };
 	const bool hitOk = rayPlane(ro, rd, m_start.position, m_normal, hit);
 	const int ai = axisOf(m_active);
 
