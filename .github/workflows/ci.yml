@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (GCC)
+            os: ubuntu-latest
+          - name: macOS (Clang)
+            os: macos-latest
+          - name: Windows (MSVC)
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesa's lavapipe is a software Vulkan driver, so the editor can draw
+      # frames on the Linux runner under Xvfb.
+      - name: Install Vulkan and windowing packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build libgl-dev libegl-dev xorg-dev libwayland-dev libxkbcommon-dev \
+            wayland-protocols libgl1-mesa-dri xvfb xauth \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
+
+      # MoltenVK runs Vulkan on the runner's Metal device.
+      - name: Install Vulkan (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja vulkan-headers vulkan-loader molten-vk glslang vulkan-validationlayers
+
+      - name: Install the Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+          stripdown: true
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # Draw each sample for a few frames with the validation layers on and
+      # fail on any validation error, then bake a copy of the baked track
+      # again through the editor's command and check the cache came back.
+      - name: Run the editor (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p shots
+          for fx in fire_fountain tentacle_summon arcane_burst; do
+            xvfb-run -a ./build/fxforge samples/effects/$fx.fxeffect --time 0.8 --validation \
+              --screenshot shots/$fx.png 2> >(tee -a vulkan.log >&2)
+            test -s shots/$fx.png
+          done
+          if grep -q "Validation Error" vulkan.log; then exit 1; fi
+          cp -R samples "$RUNNER_TEMP/samples"
+          rm "$RUNNER_TEMP"/samples/effects/*.fxbake
+          xvfb-run -a ./build/fxforge "$RUNNER_TEMP/samples/effects/fire_fountain.fxeffect" \
+            --select 1 --cmd bake --mute --frames 3
+          test -s "$RUNNER_TEMP/samples/effects/fire_fountain_flames.fxbake"
+
+      - name: Run the editor (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p shots
+          ./build/fxforge samples/effects/arcane_burst.fxeffect --time 0.6 --screenshot shots/arcane_burst_macos.png
+          test -s shots/arcane_burst_macos.png
+
+      - name: Upload screenshots
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ runner.os }}
+          path: shots/
+          if-no-files-found: ignore
