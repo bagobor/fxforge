@@ -130,3 +130,15 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 - Mesh textures come from glTF base colour textures only.
 - No HDR. Over-bright colours are compressed per mesh, and additive particles clip.
 - gamegui's `Renderer::drawLine` treats its points as separate pairs and reads past the end for more than two points. The editor works around this by drawing polylines one segment at a time.
+
+## License
+
+FX Forge is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- the MIT licence ([LICENSE-MIT](LICENSE-MIT)),
+
+at your option. Unless you state otherwise, any contribution you submit for inclusion in
+FX Forge is dual licensed as above, without additional terms.
+
+Fetched dependencies, including gamegui and its DejaVu Sans font, keep their own licenses.
