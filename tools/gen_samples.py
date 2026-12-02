@@ -522,6 +522,42 @@ def torch_wind(path, seconds=5.0):
     write_wav(path, mix)
 
 
+def fire_explosion(path, seconds=2.6):
+    """A fireball bursting: a deep boom that drops in pitch and is driven
+    into saturation so it is felt, a sharp blast on top, the fire rolling out
+    and darkening, a long rumble and falling debris."""
+    rnd = random.Random(51)
+    n = int(RATE * seconds)
+    out = [0.0] * n
+    roar_f, rumble_f, blast_f = Svf(), Svf(), Svf()
+    flick = smooth_noise(rnd, n, 11, periodic=False)
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        attack = min(1.0, t / 0.004)
+        # the boom: 95 Hz falling to 34 Hz, overdriven for weight
+        phase += 2 * math.pi * (34 + 61 * math.exp(-t * 7)) / RATE
+        boom = math.tanh(3.2 * math.sin(phase) * math.exp(-t * 2.4)) * attack
+        # the blast: a bright crack for the first few tens of milliseconds
+        _, hp_bp, _ = blast_f.run(rnd.uniform(-1, 1), 2400, 0.6)
+        blast = hp_bp * attack * math.exp(-t * 55)
+        # the fireball rolling out: noise whose brightness falls as it cools
+        lp, _, _ = roar_f.run(rnd.uniform(-1, 1), 180 + 2200 * math.exp(-t * 3.0), 0.75)
+        roar = lp * attack * math.exp(-t * 1.6) * (0.75 + 0.25 * flick[i])
+        # a long low rumble under everything
+        rlp, _, _ = rumble_f.run(rnd.uniform(-1, 1), 90, 0.9)
+        rumble = rlp * min(1.0, t / 0.05) * math.exp(-t * 1.1)
+        out[i] = boom * 1.0 + blast * 0.9 + roar * 1.6 + rumble * 2.4
+    crackles(rnd, out, 45, int(RATE * 0.15), int(RATE * 1.4), 0.35, wrap=False)
+    crackles(rnd, out, 20, int(RATE * 1.4), n - RATE // 10, 0.15, wrap=False)
+    # glue it together: a soft limiter brings the tail up under the peak
+    out = [math.tanh(1.6 * v) for v in out]
+    fade = int(RATE * 0.25)
+    for i in range(fade):
+        out[n - 1 - i] *= i / fade
+    write_wav(path, out)
+
+
 # ---------------------------------------------------------------------------
 # Effects
 # ---------------------------------------------------------------------------
@@ -1042,18 +1078,18 @@ def effects(dirpath):
             position=fly)
 
     e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.35, "friction": 0.3})
-    e.track("sound", "ignite", 0.0, 1.0, {"file": "../sounds/fire_ignite.wav", "volume": 0.8})
+    e.track("sound", "ignite", 0.0, 1.0, {"file": "../sounds/fire_ignite.wav", "volume": 0.4})
     # Rises without end while the cast is held; it carries a short tail into the release.
     e.track("sound", "flame build-up", 0.15, 1.75, {"file": "../sounds/fire_charge.wav", "loop": True,
-                                                   "volume": keys((0, 0.3, "smooth"), (0.45, 0.85))},
+                                                   "volume": keys((0, 0.15, "smooth"), (0.45, 0.42))},
             fade=(0.3, 0.15))
     # Sounds end before the flying loop, or each lap would play them again.
-    e.track("sound", "release", 1.6, 2.0, {"file": "../sounds/whoosh.wav", "volume": 1.0, "pitch": 2.2},
+    e.track("sound", "release", 1.6, 2.0, {"file": "../sounds/whoosh.wav", "volume": 0.5, "pitch": 2.2},
             fade=(0.0, 0.12))
     # Starts before the flying stage, so its fade-in is over when the laps begin.
-    e.track("sound", "torch in the wind", 1.85, 2.6, {"file": "../sounds/torch_wind.wav", "volume": 0.95, "loop": True},
+    e.track("sound", "torch in the wind", 1.85, 2.6, {"file": "../sounds/torch_wind.wav", "volume": 0.45, "loop": True},
             fade=(0.15, 0.0))
-    e.track("sound", "impact", 2.6, D, {"file": "../sounds/impact.wav", "volume": 1.0})
+    e.track("sound", "explosion", 2.6, D, {"file": "../sounds/fire_explosion.wav", "volume": 1.0})
     e.track("events", "gameplay", 0.0, D, {"events": [
         {"time": 0.0, "name": "cast_begin", "payload": ""},
         {"time": 1.6, "name": "launch", "payload": "speed=12"},
@@ -1075,6 +1111,7 @@ def main():
     fire_ignite(os.path.join(ROOT, "sounds", "fire_ignite.wav"))
     fire_charge(os.path.join(ROOT, "sounds", "fire_charge.wav"))
     torch_wind(os.path.join(ROOT, "sounds", "torch_wind.wav"))
+    fire_explosion(os.path.join(ROOT, "sounds", "fire_explosion.wav"))
     effects(os.path.join(ROOT, "effects"))
     print("samples written to", os.path.abspath(ROOT))
 
