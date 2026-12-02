@@ -84,6 +84,8 @@ Box TimelineView::scrollThumb() const
 		return {};
 	const float total = visible + maxScroll();
 	const float len = std::max(visible * visible / total, 16.f);
+	if (len + 4.f >= visible)
+		return {};	// rows too short to carry a thumb
 	const float top = rowsTop() + (visible - len) * (m_scroll / maxScroll());
 	return { m_area.x1 - kScrollBarWidth + 2.f, top + 2.f, m_area.x1 - 3.f, top + len - 2.f };
 }
@@ -367,9 +369,21 @@ void TimelineView::mouseDown(const MouseEvent& e)
 		stageMouseDown(e, t);
 		return;
 	}
-	// the scroll bar: drag the thumb, or click above or below it to jump there
-	if (const Box thumb = scrollThumb(); e.button == 0 && thumb.h() > 0.f && e.pos.x >= m_area.x1 - kScrollBarWidth) {
-		if (e.pos.y < thumb.y0 || e.pos.y > thumb.y1) {
+	// the scroll bar: drag the thumb, or click above or below it to jump there;
+	// off the thumb, a clip or event under the pointer keeps the click
+	auto overClip = [&] {
+		const int r = rowAt(e.pos.y);
+		if (r < 0) return false;
+		const Track& tr = doc.effect.tracks[size_t(r)];
+		if (const auto* ev = tr.as<EventTrackData>())
+			for (const EventKey& k : ev->events)
+				if (std::abs(e.pos.x - doc.view.toX(tr.start + k.time, cx)) <= 7.f) return true;
+		return e.pos.x >= doc.view.toX(tr.start, cx) - 6.f && e.pos.x <= doc.view.toX(tr.end, cx) + 6.f;
+	};
+	const Box thumb = scrollThumb();
+	const bool onThumb = e.pos.y >= thumb.y0 - 2.f && e.pos.y <= thumb.y1 + 2.f;
+	if (e.button == 0 && thumb.h() > 0.f && e.pos.x >= m_area.x1 - kScrollBarWidth && (onThumb || !overClip())) {
+		if (!onThumb) {
 			const float visible = m_area.y1 - rowsTop(), len = thumb.h() + 4.f;
 			const float u = (e.pos.y - rowsTop() - len * 0.5f) / std::max(visible - len, 1.f);
 			m_scroll = std::clamp(u, 0.f, 1.f) * maxScroll();
@@ -518,7 +532,7 @@ void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 {
 	Document& doc = m_app.doc();
 	// over the track names or the scroll bar, or with shift: scroll the rows
-	if (pos.x < contentX0() || pos.x >= m_area.x1 - kScrollBarWidth || mods.shift) {
+	if (pos.x < contentX0() || (pos.x >= m_area.x1 - kScrollBarWidth && pos.y >= rowsTop()) || mods.shift) {
 		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, maxScroll());
 		return;
 	}

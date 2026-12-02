@@ -140,7 +140,8 @@ void Inspector::draw(Painter& p, const Box& area)
 	p.popClip();
 
 	// scroll bar
-	if (m_contentHeight > body.h()) {
+	// (none when the list is shorter than the smallest thumb)
+	if (m_contentHeight > body.h() && body.h() > 7.f) {
 		const float frac = body.h() / m_contentHeight;
 		// at least as long as it is wide once inset, or a long list would hide it
 		const float len = std::max(frac * body.h(), 7.f);
