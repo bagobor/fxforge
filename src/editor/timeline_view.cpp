@@ -110,7 +110,7 @@ void TimelineView::draw(Painter& p, const Box& area)
 		p.rect({ std::max(endX, contentX0()), rows.y0, area.x1, rows.y1 }, theme::withAlpha(theme::border, 0.45f));
 	// the scroll bar, over the rows' right edge
 	if (const Box thumb = scrollThumb(); thumb.h() > 0.f)
-		p.rect(thumb, theme::withAlpha(theme::text, m_drag == Drag::ScrollBar ? 0.5f : 0.3f));
+		p.roundRect(thumb, theme::withAlpha(theme::text, m_drag == Drag::ScrollBar ? 0.5f : 0.3f), 2.5f);
 	p.popClip();
 
 	drawRuler(p, { area.x0, area.y0, area.x1, area.y0 + kRulerHeight });
