@@ -2,165 +2,39 @@
   "format": "fxforge.effect",
   "version": 1,
   "name": "Fireball",
-  "duration": 4.2,
+  "duration": 5.2,
   "loop": false,
   "background": [
-    0.06,
-    0.055,
-    0.06
+    0.045,
+    0.04,
+    0.045
   ],
   "tracks": [
     {
       "id": 1,
-      "name": "orb",
-      "type": "mesh",
+      "name": "floor light",
+      "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 0.0,
       "end": 2.6,
       "fadeIn": 0,
       "fadeOut": 0,
-      "weight": 1.0,
-      "tint": [
-        1.0,
-        0.42,
-        0.1,
-        1.0
-      ],
-      "blend": "additive",
-      "transform": {
-        "position": {
-          "value": [
-            -1.3,
-            1.1,
-            0.0
+      "weight": {
+        "value": 0.0,
+        "keys": [
+          [
+            0,
+            0.0,
+            "smooth"
           ],
-          "keys": [
-            [
-              0,
-              [
-                -1.3,
-                1.1,
-                0.0
-              ],
-              "linear"
-            ],
-            [
-              1.6,
-              [
-                -1.3,
-                1.1,
-                0.0
-              ],
-              "smooth"
-            ],
-            [
-              2.0,
-              [
-                1.4,
-                1.0,
-                0.0
-              ],
-              "linear"
-            ]
+          [
+            0.6,
+            1.0,
+            "linear"
           ]
-        },
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": {
-          "value": [
-            0.05,
-            0.05,
-            0.05
-          ],
-          "keys": [
-            [
-              0,
-              [
-                0.05,
-                0.05,
-                0.05
-              ],
-              "smooth"
-            ],
-            [
-              0.6,
-              [
-                0.5,
-                0.5,
-                0.5
-              ],
-              "smooth"
-            ],
-            [
-              1.1,
-              [
-                0.62,
-                0.62,
-                0.62
-              ],
-              "smooth"
-            ],
-            [
-              1.6,
-              [
-                0.5,
-                0.5,
-                0.5
-              ],
-              "smooth"
-            ],
-            [
-              2.0,
-              [
-                0.42,
-                0.42,
-                0.42
-              ],
-              "smooth"
-            ],
-            [
-              2.3,
-              [
-                0.5,
-                0.5,
-                0.5
-              ],
-              "smooth"
-            ],
-            [
-              2.6,
-              [
-                0.42,
-                0.42,
-                0.42
-              ],
-              "linear"
-            ]
-          ]
-        }
+        ]
       },
-      "data": {
-        "model": "../models/orb.glb",
-        "loop": true,
-        "emissive": 3.0,
-        "unlit": true
-      }
-    },
-    {
-      "id": 2,
-      "name": "core glow",
-      "type": "particles",
-      "enabled": true,
-      "solo": false,
-      "start": 0.0,
-      "end": 2.6,
-      "fadeIn": 0.5,
-      "fadeOut": 0,
-      "weight": 1.0,
       "tint": [
         1,
         1,
@@ -172,16 +46,16 @@
         "position": {
           "value": [
             -1.3,
-            1.1,
-            0.0
+            0.01,
+            0
           ],
           "keys": [
             [
               0,
               [
                 -1.3,
-                1.1,
-                0.0
+                0.01,
+                0
               ],
               "linear"
             ],
@@ -189,8 +63,8 @@
               1.6,
               [
                 -1.3,
-                1.1,
-                0.0
+                0.01,
+                0
               ],
               "smooth"
             ],
@@ -198,8 +72,8 @@
               2.0,
               [
                 1.4,
-                1.0,
-                0.0
+                0.01,
+                0
               ],
               "linear"
             ]
@@ -218,12 +92,12 @@
       },
       "data": {
         "emitter": {
-          "rate": 90,
+          "rate": 30,
           "shape": "point",
           "radius": 0.2,
           "coneAngle": 25,
-          "lifeMin": 0.12,
-          "lifeMax": 0.22,
+          "lifeMin": 0.3,
+          "lifeMax": 0.3,
           "speedMin": 0,
           "speedMax": 0,
           "gravity": [
@@ -232,22 +106,160 @@
             0
           ],
           "drag": 0,
-          "texture": "smoke",
-          "seed": 41,
+          "texture": "glow",
+          "seed": 31,
           "worldSpace": false,
-          "spinMin": -180,
-          "spinMax": 180,
           "sizeOverLife": {
-            "value": 0.9,
+            "value": 3.2,
             "keys": [
               [
                 0,
-                0.9,
+                3.2,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1.2,
+              0.45,
+              0.12,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.2,
+                  0.45,
+                  0.12,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  1.2,
+                  0.45,
+                  0.12,
+                  0.1
+                ],
                 "linear"
               ],
               [
                 1,
-                0.6,
+                [
+                  1.2,
+                  0.45,
+                  0.12,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "horizontal",
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "held smoke",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.3,
+      "end": 2.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          -1.3,
+          1.35,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 4,
+            "keys": [
+              [
+                0,
+                4,
+                "linear"
+              ],
+              [
+                0.3,
+                16,
+                "linear"
+              ],
+              [
+                1.3,
+                16,
+                "linear"
+              ],
+              [
+                1.32,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 0.15,
+          "coneAngle": 25,
+          "lifeMin": 1.0,
+          "lifeMax": 1.4,
+          "speedMin": 0.4,
+          "speedMax": 0.7,
+          "gravity": [
+            0,
+            0.8,
+            0
+          ],
+          "drag": 0.6,
+          "texture": "billow",
+          "seed": 33,
+          "direction": "up",
+          "turbulence": 1.0,
+          "spinMin": -30,
+          "spinMax": 30,
+          "sizeOverLife": {
+            "value": 0.2,
+            "keys": [
+              [
+                0,
+                0.2,
+                "smooth"
+              ],
+              [
+                1,
+                0.75,
                 "linear"
               ]
             ]
@@ -255,34 +267,78 @@
           "sizeRandom": 0.3,
           "colorOverLife": {
             "value": [
-              1.5,
-              0.75,
-              0.25,
-              0.5
+              0.9,
+              0.45,
+              0.2,
+              0
             ],
             "keys": [
               [
                 0,
                 [
-                  1.5,
-                  0.75,
-                  0.25,
+                  0.9,
+                  0.45,
+                  0.2,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.1,
+                [
+                  0.45,
+                  0.3,
+                  0.22,
                   0.5
+                ],
+                "linear"
+              ],
+              [
+                0.4,
+                [
+                  0.2,
+                  0.18,
+                  0.17,
+                  0.4
                 ],
                 "linear"
               ],
               [
                 1,
                 [
-                  1.0,
-                  0.25,
-                  0.05,
+                  0.22,
+                  0.21,
+                  0.2,
                   0
                 ],
                 "linear"
               ]
             ]
           },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.6,
+                0.2,
+                "linear"
+              ],
+              [
+                1,
+                1,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
           "forceScale": 0,
           "collide": false
         }
@@ -290,6 +346,196 @@
     },
     {
       "id": 3,
+      "name": "swirl",
+      "type": "force",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 1.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -1.3,
+          1.1,
+          0.0
+        ],
+        "rotation": [
+          90,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "kind": "vortex",
+        "strength": 3.5,
+        "radius": 1.6,
+        "falloff": "linear"
+      }
+    },
+    {
+      "id": 4,
+      "name": "gathering wisps",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 1.9,
+      "fadeIn": 0,
+      "fadeOut": 0.3,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -1.3,
+          1.1,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 30,
+            "keys": [
+              [
+                0,
+                30,
+                "linear"
+              ],
+              [
+                0.6,
+                45,
+                "linear"
+              ],
+              [
+                1.6,
+                45,
+                "linear"
+              ],
+              [
+                1.62,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 1.2,
+          "coneAngle": 25,
+          "lifeMin": 0.6,
+          "lifeMax": 0.75,
+          "speedMin": 1.2,
+          "speedMax": 1.7,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "flames",
+          "seed": 35,
+          "direction": "inward",
+          "orient": "velocity",
+          "stretch": 1.4,
+          "sizeOverLife": {
+            "value": 0.03,
+            "keys": [
+              [
+                0,
+                0.03,
+                "smooth"
+              ],
+              [
+                0.5,
+                0.13,
+                "smooth"
+              ],
+              [
+                1,
+                0.05,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1.2,
+              0.4,
+              0.08,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.2,
+                  0.4,
+                  0.08,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  1.6,
+                  0.6,
+                  0.15,
+                  0.5
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  2.4,
+                  1.3,
+                  0.5,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "loop",
+          "flipFps": 18,
+          "collide": false,
+          "tilesX": 4,
+          "tilesY": 4
+        }
+      }
+    },
+    {
+      "id": 5,
       "name": "gathering embers",
       "type": "particles",
       "enabled": true,
@@ -326,21 +572,21 @@
       "data": {
         "emitter": {
           "rate": {
-            "value": 40,
+            "value": 60,
             "keys": [
               [
                 0,
-                40,
+                60,
                 "linear"
               ],
               [
                 0.6,
-                70,
+                110,
                 "linear"
               ],
               [
                 1.6,
-                70,
+                110,
                 "linear"
               ],
               [
@@ -351,12 +597,12 @@
             ]
           },
           "shape": "sphere",
-          "radius": 1.1,
+          "radius": 1.4,
           "coneAngle": 25,
-          "lifeMin": 0.55,
-          "lifeMax": 0.75,
-          "speedMin": 1.2,
-          "speedMax": 1.8,
+          "lifeMin": 0.5,
+          "lifeMax": 0.7,
+          "speedMin": 1.6,
+          "speedMax": 2.4,
           "gravity": [
             0,
             0,
@@ -364,7 +610,7 @@
           ],
           "drag": 0,
           "texture": "spark",
-          "seed": 43,
+          "seed": 37,
           "direction": "inward",
           "sizeOverLife": {
             "value": 0.02,
@@ -376,7 +622,7 @@
               ],
               [
                 0.7,
-                0.06,
+                0.05,
                 "linear"
               ],
               [
@@ -388,18 +634,18 @@
           },
           "colorOverLife": {
             "value": [
-              1.6,
-              0.8,
-              0.25,
+              1.8,
+              0.9,
+              0.3,
               0
             ],
             "keys": [
               [
                 0,
                 [
-                  1.6,
-                  0.8,
-                  0.25,
+                  1.8,
+                  0.9,
+                  0.3,
                   0
                 ],
                 "linear"
@@ -407,8 +653,8 @@
               [
                 0.2,
                 [
-                  1.6,
-                  0.7,
+                  2.0,
+                  0.8,
                   0.2,
                   1
                 ],
@@ -427,19 +673,497 @@
             ]
           },
           "orient": "velocity",
-          "stretch": 0.05,
+          "stretch": 0.08,
           "collide": false
         }
       }
     },
     {
-      "id": 4,
-      "name": "swirl",
-      "type": "force",
+      "id": 6,
+      "name": "orb core",
+      "type": "mesh",
       "enabled": true,
       "solo": false,
       "start": 0.0,
-      "end": 1.6,
+      "end": 2.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1.0,
+        0.75,
+        0.45,
+        1.0
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": {
+          "value": [
+            -1.3,
+            1.1,
+            0.0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "linear"
+            ],
+            [
+              1.6,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "smooth"
+            ],
+            [
+              2.0,
+              [
+                1.4,
+                0.8,
+                0.0
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": {
+          "value": [
+            0.01,
+            0.01,
+            0.01
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0.01,
+                0.01,
+                0.01
+              ],
+              "smooth"
+            ],
+            [
+              0.6,
+              [
+                0.16,
+                0.16,
+                0.16
+              ],
+              "smooth"
+            ],
+            [
+              1.1,
+              [
+                0.18,
+                0.18,
+                0.18
+              ],
+              "smooth"
+            ],
+            [
+              1.6,
+              [
+                0.16,
+                0.16,
+                0.16
+              ],
+              "smooth"
+            ],
+            [
+              2.0,
+              [
+                0.14,
+                0.14,
+                0.14
+              ],
+              "smooth"
+            ],
+            [
+              2.3,
+              [
+                0.16,
+                0.16,
+                0.16
+              ],
+              "smooth"
+            ],
+            [
+              2.6,
+              [
+                0.14,
+                0.14,
+                0.14
+              ],
+              "linear"
+            ]
+          ]
+        }
+      },
+      "data": {
+        "model": "../models/orb.glb",
+        "loop": true,
+        "emissive": 1.6,
+        "unlit": true
+      }
+    },
+    {
+      "id": 7,
+      "name": "orb fire",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": {
+        "value": 0.0,
+        "keys": [
+          [
+            0,
+            0.0,
+            "smooth"
+          ],
+          [
+            0.6,
+            1.0,
+            "linear"
+          ]
+        ]
+      },
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": {
+          "value": [
+            -1.3,
+            1.1,
+            0.0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "linear"
+            ],
+            [
+              1.6,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "smooth"
+            ],
+            [
+              2.0,
+              [
+                1.4,
+                0.8,
+                0.0
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 40,
+          "shape": "sphere",
+          "radius": 0.05,
+          "coneAngle": 25,
+          "lifeMin": 0.25,
+          "lifeMax": 0.4,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "flames",
+          "seed": 39,
+          "worldSpace": false,
+          "spinMin": -60,
+          "spinMax": 60,
+          "sizeOverLife": {
+            "value": 0.42,
+            "keys": [
+              [
+                0,
+                0.42,
+                "smooth"
+              ],
+              [
+                0.5,
+                0.58,
+                "smooth"
+              ],
+              [
+                1,
+                0.5,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.2,
+          "colorOverLife": {
+            "value": [
+              2.0,
+              1.1,
+              0.4,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  2.0,
+                  1.1,
+                  0.4,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  1.8,
+                  0.8,
+                  0.22,
+                  0.55
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.2,
+                  0.35,
+                  0.06,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "loop",
+          "flipFps": 20,
+          "tilesX": 4,
+          "tilesY": 4,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "orb halo",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 2.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": {
+        "value": 0.0,
+        "keys": [
+          [
+            0,
+            0.0,
+            "smooth"
+          ],
+          [
+            0.6,
+            1.0,
+            "linear"
+          ]
+        ]
+      },
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": {
+          "value": [
+            -1.3,
+            1.1,
+            0.0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "linear"
+            ],
+            [
+              1.6,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "smooth"
+            ],
+            [
+              2.0,
+              [
+                1.4,
+                0.8,
+                0.0
+              ],
+              "linear"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 40,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.25,
+          "lifeMax": 0.3,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "glow",
+          "seed": 41,
+          "worldSpace": false,
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeOverLife": {
+            "value": 1.6,
+            "keys": [
+              [
+                0,
+                1.6,
+                "smooth"
+              ],
+              [
+                0.5,
+                1.9,
+                "smooth"
+              ],
+              [
+                1,
+                1.7,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.1,
+          "colorOverLife": {
+            "value": [
+              1.0,
+              0.4,
+              0.1,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.0,
+                  0.4,
+                  0.1,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  1.0,
+                  0.4,
+                  0.1,
+                  0.12
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.0,
+                  0.45,
+                  0.12,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 9,
+      "name": "orb licks",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.3,
+      "end": 2.6,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -451,13 +1175,44 @@
       ],
       "blend": "additive",
       "transform": {
-        "position": [
-          -1.3,
-          1.1,
-          0.0
-        ],
+        "position": {
+          "value": [
+            -1.3,
+            1.1,
+            0.0
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "linear"
+            ],
+            [
+              1.6,
+              [
+                -1.3,
+                1.1,
+                0.0
+              ],
+              "smooth"
+            ],
+            [
+              2.0,
+              [
+                1.4,
+                0.8,
+                0.0
+              ],
+              "linear"
+            ]
+          ]
+        },
         "rotation": [
-          90,
+          0,
           0,
           0
         ],
@@ -468,22 +1223,142 @@
         ]
       },
       "data": {
-        "kind": "vortex",
-        "strength": 3.0,
-        "radius": 1.4,
-        "falloff": "linear"
+        "emitter": {
+          "rate": {
+            "value": 15,
+            "keys": [
+              [
+                0,
+                15,
+                "linear"
+              ],
+              [
+                0.3,
+                40,
+                "linear"
+              ],
+              [
+                2.3,
+                40,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 0.16,
+          "coneAngle": 25,
+          "lifeMin": 0.3,
+          "lifeMax": 0.5,
+          "speedMin": 0.3,
+          "speedMax": 0.7,
+          "gravity": [
+            0,
+            2.5,
+            0
+          ],
+          "drag": 0.8,
+          "texture": "flames",
+          "seed": 43,
+          "emitFromSurface": true,
+          "direction": "outward",
+          "turbulence": 2.0,
+          "spinMin": -90,
+          "spinMax": 90,
+          "sizeOverLife": {
+            "value": 0.24,
+            "keys": [
+              [
+                0,
+                0.24,
+                "smooth"
+              ],
+              [
+                1,
+                0.06,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.4,
+              1.6,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.4,
+                  1.6,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.08,
+                [
+                  3.0,
+                  2.2,
+                  1.3,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.4,
+                  1.1,
+                  0.35,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  1.3,
+                  0.38,
+                  0.07,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.3,
+                  0.04,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "loop",
+          "flipFps": 20,
+          "tilesX": 4,
+          "tilesY": 4,
+          "forceScale": 0,
+          "collide": false
+        }
       }
     },
     {
-      "id": 5,
-      "name": "held flames",
+      "id": 10,
+      "name": "orb crackle",
       "type": "particles",
       "enabled": true,
       "solo": false,
-      "start": 0.4,
-      "end": 1.9,
-      "fadeIn": 0.2,
-      "fadeOut": 0.3,
+      "start": 0.6,
+      "end": 1.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
       "weight": 1.0,
       "tint": [
         1,
@@ -511,115 +1386,338 @@
       },
       "data": {
         "emitter": {
-          "rate": {
-            "value": 20,
-            "keys": [
-              [
-                0,
-                20,
-                "linear"
-              ],
-              [
-                0.3,
-                90,
-                "linear"
-              ],
-              [
-                1.2,
-                90,
-                "linear"
-              ],
-              [
-                1.22,
-                0,
-                "linear"
-              ]
-            ]
-          },
+          "rate": 22,
           "shape": "sphere",
-          "radius": 0.14,
+          "radius": 0.15,
           "coneAngle": 25,
-          "lifeMin": 0.35,
+          "lifeMin": 0.3,
           "lifeMax": 0.6,
-          "speedMin": 0.6,
-          "speedMax": 1.2,
+          "speedMin": 1.5,
+          "speedMax": 3.2,
           "gravity": [
             0,
-            1.5,
+            -4,
             0
           ],
-          "drag": 0.8,
-          "texture": "smoke",
-          "seed": 47,
-          "direction": "up",
-          "turbulence": 2.0,
-          "spinMin": -90,
-          "spinMax": 90,
+          "drag": 0.5,
+          "texture": "spark",
+          "seed": 45,
+          "direction": "outward",
           "sizeOverLife": {
-            "value": 0.22,
+            "value": 0.04,
             "keys": [
               [
                 0,
-                0.22,
-                "smooth"
-              ],
-              [
-                0.3,
-                0.3,
-                "smooth"
+                0.04,
+                "linear"
               ],
               [
                 1,
-                0.05,
+                0.0,
                 "linear"
               ]
             ]
           },
-          "sizeRandom": 0.35,
           "colorOverLife": {
             "value": [
-              2.2,
+              3.0,
+              2.4,
               1.5,
-              0.7,
               1
             ],
             "keys": [
               [
                 0,
                 [
-                  2.2,
+                  3.0,
+                  2.4,
                   1.5,
-                  0.7,
                   1
                 ],
                 "linear"
               ],
               [
-                0.2,
+                0.3,
                 [
-                  1.6,
-                  0.6,
-                  0.12,
-                  0.95
-                ],
-                "linear"
-              ],
-              [
-                0.6,
-                [
-                  0.8,
-                  0.16,
-                  0.03,
-                  0.6
+                  2.6,
+                  1.1,
+                  0.3,
+                  1
                 ],
                 "linear"
               ],
               [
                 1,
                 [
-                  0.25,
+                  1.0,
+                  0.2,
                   0.03,
-                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "velocity",
+          "stretch": 0.05,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "name": "release smoke",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 1.6,
+      "end": 3.4,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          -1.3,
+          1.1,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          -90
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "cone",
+          "radius": 0.15,
+          "coneAngle": 35,
+          "lifeMin": 1.0,
+          "lifeMax": 1.6,
+          "speedMin": 0.5,
+          "speedMax": 1.6,
+          "gravity": [
+            0,
+            0.6,
+            0
+          ],
+          "drag": 2.0,
+          "texture": "billow",
+          "seed": 51,
+          "burstCount": 16,
+          "burstTime": 0.04,
+          "turbulence": 0.6,
+          "spinMin": -30,
+          "spinMax": 30,
+          "sizeOverLife": {
+            "value": 0.3,
+            "keys": [
+              [
+                0,
+                0.3,
+                "smooth"
+              ],
+              [
+                1,
+                1.1,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              0.9,
+              0.45,
+              0.2,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.9,
+                  0.45,
+                  0.2,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.1,
+                [
+                  0.45,
+                  0.3,
+                  0.22,
+                  0.5
+                ],
+                "linear"
+              ],
+              [
+                0.4,
+                [
+                  0.2,
+                  0.18,
+                  0.17,
+                  0.4
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.22,
+                  0.21,
+                  0.2,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.5,
+                0.15,
+                "linear"
+              ],
+              [
+                1,
+                1,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "name": "release flash",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 1.6,
+      "end": 1.9,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -1.3,
+          1.1,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.25,
+          "lifeMax": 0.25,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "glow",
+          "seed": 53,
+          "burstCount": 1,
+          "burstTime": 0.0,
+          "sizeRandom": 0,
+          "sizeOverLife": {
+            "value": 1.0,
+            "keys": [
+              [
+                0,
+                1.0,
+                "smooth"
+              ],
+              [
+                0.3,
+                3.0,
+                "smooth"
+              ],
+              [
+                1,
+                3.4,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.0,
+              1.0,
+              0.8
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.0,
+                  1.0,
+                  0.8
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.0,
+                  0.3,
+                  0.05,
                   0
                 ],
                 "linear"
@@ -632,7 +1730,153 @@
       }
     },
     {
-      "id": 6,
+      "id": 13,
+      "name": "release blast",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 1.6,
+      "end": 2.3,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          -1.3,
+          1.1,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          -90
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "cone",
+          "radius": 0.12,
+          "coneAngle": 25,
+          "lifeMin": 0.3,
+          "lifeMax": 0.55,
+          "speedMin": 3.0,
+          "speedMax": 7.0,
+          "gravity": [
+            0,
+            1.0,
+            0
+          ],
+          "drag": 4.0,
+          "texture": "flames",
+          "seed": 55,
+          "burstCount": 40,
+          "burstTime": 0.0,
+          "spinMin": -90,
+          "spinMax": 90,
+          "sizeOverLife": {
+            "value": 0.25,
+            "keys": [
+              [
+                0,
+                0.25,
+                "smooth"
+              ],
+              [
+                0.4,
+                0.55,
+                "smooth"
+              ],
+              [
+                1,
+                0.6,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.4,
+              1.6,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.4,
+                  1.6,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.08,
+                [
+                  3.0,
+                  2.2,
+                  1.3,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.4,
+                  1.1,
+                  0.35,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  1.3,
+                  0.38,
+                  0.07,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.3,
+                  0.04,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "life",
+          "tilesX": 4,
+          "tilesY": 4,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 14,
       "name": "release sparks",
       "type": "particles",
       "enabled": true,
@@ -675,7 +1919,7 @@
           "lifeMin": 0.25,
           "lifeMax": 0.55,
           "speedMin": 4,
-          "speedMax": 7.5,
+          "speedMax": 8.5,
           "gravity": [
             0,
             -2,
@@ -683,8 +1927,8 @@
           ],
           "drag": 1.6,
           "texture": "spark",
-          "seed": 53,
-          "burstCount": 70,
+          "seed": 57,
+          "burstCount": 90,
           "burstTime": 0.0,
           "sizeOverLife": {
             "value": 0.06,
@@ -703,28 +1947,28 @@
           },
           "colorOverLife": {
             "value": [
-              1.6,
-              0.8,
-              0.25,
-              0
+              3.0,
+              2.4,
+              1.5,
+              1
             ],
             "keys": [
               [
                 0,
                 [
-                  1.6,
-                  0.8,
-                  0.25,
-                  0
+                  3.0,
+                  2.4,
+                  1.5,
+                  1
                 ],
                 "linear"
               ],
               [
-                0.2,
+                0.3,
                 [
-                  1.6,
-                  0.7,
-                  0.2,
+                  2.6,
+                  1.1,
+                  0.3,
                   1
                 ],
                 "linear"
@@ -734,7 +1978,7 @@
                 [
                   1.0,
                   0.2,
-                  0.02,
+                  0.03,
                   0
                 ],
                 "linear"
@@ -742,214 +1986,20 @@
             ]
           },
           "orient": "velocity",
-          "stretch": 0.05,
+          "stretch": 0.06,
           "forceScale": 0,
           "collide": false
         }
       }
     },
     {
-      "id": 7,
-      "name": "release ring",
-      "type": "mesh",
-      "enabled": true,
-      "solo": false,
-      "start": 1.6,
-      "end": 2.1,
-      "fadeIn": 0,
-      "fadeOut": 0.35,
-      "weight": 1.0,
-      "tint": [
-        1.0,
-        0.55,
-        0.2,
-        0.7
-      ],
-      "blend": "additive",
-      "transform": {
-        "position": [
-          -1.3,
-          1.1,
-          0.0
-        ],
-        "rotation": [
-          0,
-          0,
-          -90
-        ],
-        "scale": [
-          0.4,
-          0.4,
-          0.4
-        ]
-      },
-      "data": {
-        "model": "../models/shockwave.glb",
-        "clipA": "expand",
-        "loop": false,
-        "emissive": 2.0,
-        "unlit": true
-      }
-    },
-    {
-      "id": 8,
-      "name": "trail flames",
-      "type": "particles",
-      "enabled": true,
-      "solo": false,
-      "start": 2.0,
-      "end": 2.9,
-      "fadeIn": 0.05,
-      "fadeOut": 0.3,
-      "weight": 1.0,
-      "tint": [
-        1,
-        1,
-        1,
-        1
-      ],
-      "blend": "additive",
-      "transform": {
-        "position": [
-          1.4,
-          1.0,
-          0.0
-        ],
-        "rotation": [
-          0,
-          0,
-          90
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "data": {
-        "emitter": {
-          "rate": {
-            "value": 150,
-            "keys": [
-              [
-                0,
-                150,
-                "linear"
-              ],
-              [
-                0.6,
-                150,
-                "linear"
-              ],
-              [
-                0.62,
-                0,
-                "linear"
-              ]
-            ]
-          },
-          "shape": "cone",
-          "radius": 0.16,
-          "coneAngle": 10,
-          "lifeMin": 0.3,
-          "lifeMax": 0.55,
-          "speedMin": 4.5,
-          "speedMax": 6.5,
-          "gravity": [
-            0,
-            0.8,
-            0
-          ],
-          "drag": 1.2,
-          "texture": "smoke",
-          "seed": 59,
-          "turbulence": 1.5,
-          "spinMin": -120,
-          "spinMax": 120,
-          "sizeOverLife": {
-            "value": 0.3,
-            "keys": [
-              [
-                0,
-                0.3,
-                "smooth"
-              ],
-              [
-                0.25,
-                0.38,
-                "smooth"
-              ],
-              [
-                1,
-                0.06,
-                "linear"
-              ]
-            ]
-          },
-          "sizeRandom": 0.3,
-          "colorOverLife": {
-            "value": [
-              2.2,
-              1.5,
-              0.7,
-              1
-            ],
-            "keys": [
-              [
-                0,
-                [
-                  2.2,
-                  1.5,
-                  0.7,
-                  1
-                ],
-                "linear"
-              ],
-              [
-                0.2,
-                [
-                  1.6,
-                  0.6,
-                  0.12,
-                  0.95
-                ],
-                "linear"
-              ],
-              [
-                0.6,
-                [
-                  0.8,
-                  0.16,
-                  0.03,
-                  0.6
-                ],
-                "linear"
-              ],
-              [
-                1,
-                [
-                  0.25,
-                  0.03,
-                  0.0,
-                  0
-                ],
-                "linear"
-              ]
-            ]
-          },
-          "forceScale": 0,
-          "collide": false
-        }
-      }
-    },
-    {
-      "id": 9,
+      "id": 15,
       "name": "trail smoke",
       "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 2.0,
-      "end": 3.4,
+      "end": 3.6,
       "fadeIn": 0.05,
       "fadeOut": 0.4,
       "weight": 1.0,
@@ -963,7 +2013,7 @@
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.8,
           0.0
         ],
         "rotation": [
@@ -980,16 +2030,16 @@
       "data": {
         "emitter": {
           "rate": {
-            "value": 45,
+            "value": 60,
             "keys": [
               [
                 0,
-                45,
+                60,
                 "linear"
               ],
               [
                 0.6,
-                45,
+                60,
                 "linear"
               ],
               [
@@ -1001,33 +2051,33 @@
           },
           "shape": "cone",
           "radius": 0.15,
-          "coneAngle": 14,
-          "lifeMin": 0.7,
-          "lifeMax": 1.1,
-          "speedMin": 2.5,
-          "speedMax": 3.8,
+          "coneAngle": 12,
+          "lifeMin": 0.8,
+          "lifeMax": 1.3,
+          "speedMin": 3.0,
+          "speedMax": 4.0,
           "gravity": [
             0,
             0.6,
             0
           ],
-          "drag": 1.5,
-          "texture": "puffs",
+          "drag": 1.8,
+          "texture": "billow",
           "seed": 61,
-          "turbulence": 0.8,
+          "turbulence": 1.0,
           "spinMin": -40,
           "spinMax": 40,
           "sizeOverLife": {
-            "value": 0.15,
+            "value": 0.25,
             "keys": [
               [
                 0,
-                0.15,
+                0.25,
                 "smooth"
               ],
               [
                 1,
-                0.55,
+                1.0,
                 "linear"
               ]
             ]
@@ -1035,47 +2085,54 @@
           "sizeRandom": 0.3,
           "colorOverLife": {
             "value": [
-              0.32,
-              0.28,
-              0.26,
+              0.9,
+              0.45,
+              0.2,
               0
             ],
             "keys": [
               [
                 0,
                 [
-                  0.32,
-                  0.28,
-                  0.26,
+                  0.9,
+                  0.45,
+                  0.2,
                   0
                 ],
                 "linear"
               ],
               [
-                0.12,
+                0.1,
                 [
-                  0.4,
-                  0.36,
-                  0.34,
-                  0.6
+                  0.45,
+                  0.3,
+                  0.22,
+                  0.5
+                ],
+                "linear"
+              ],
+              [
+                0.4,
+                [
+                  0.2,
+                  0.18,
+                  0.17,
+                  0.4
                 ],
                 "linear"
               ],
               [
                 1,
                 [
+                  0.22,
+                  0.21,
                   0.2,
-                  0.19,
-                  0.19,
                   0
                 ],
                 "linear"
               ]
             ]
           },
-          "tilesX": 4,
-          "tilesY": 4,
-          "flipMode": "life",
           "erosionOverLife": {
             "value": 0,
             "keys": [
@@ -1096,14 +2153,307 @@
               ]
             ]
           },
-          "softEdge": 0.25,
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
           "forceScale": 0,
           "collide": false
         }
       }
     },
     {
-      "id": 10,
+      "id": 16,
+      "name": "trail glow",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.0,
+      "end": 2.9,
+      "fadeIn": 0.05,
+      "fadeOut": 0.3,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          90
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 40,
+            "keys": [
+              [
+                0,
+                40,
+                "linear"
+              ],
+              [
+                0.6,
+                40,
+                "linear"
+              ],
+              [
+                0.62,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "cone",
+          "radius": 0.1,
+          "coneAngle": 6,
+          "lifeMin": 0.3,
+          "lifeMax": 0.35,
+          "speedMin": 4.0,
+          "speedMax": 5.0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 1.5,
+          "texture": "glow",
+          "seed": 63,
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeOverLife": {
+            "value": 1.2,
+            "keys": [
+              [
+                0,
+                1.2,
+                "linear"
+              ],
+              [
+                1,
+                0.9,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.1,
+          "colorOverLife": {
+            "value": [
+              1.0,
+              0.4,
+              0.1,
+              0.16
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.0,
+                  0.4,
+                  0.1,
+                  0.16
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.8,
+                  0.15,
+                  0.02,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 17,
+      "name": "trail fire",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.0,
+      "end": 2.9,
+      "fadeIn": 0.05,
+      "fadeOut": 0.3,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          90
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 200,
+            "keys": [
+              [
+                0,
+                200,
+                "linear"
+              ],
+              [
+                0.6,
+                200,
+                "linear"
+              ],
+              [
+                0.62,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "cone",
+          "radius": 0.15,
+          "coneAngle": 8,
+          "lifeMin": 0.35,
+          "lifeMax": 0.6,
+          "speedMin": 5.0,
+          "speedMax": 7.0,
+          "gravity": [
+            0,
+            1.0,
+            0
+          ],
+          "drag": 2.0,
+          "texture": "flames",
+          "seed": 65,
+          "turbulence": 2.0,
+          "spinMin": -120,
+          "spinMax": 120,
+          "sizeOverLife": {
+            "value": 0.42,
+            "keys": [
+              [
+                0,
+                0.42,
+                "smooth"
+              ],
+              [
+                0.3,
+                0.55,
+                "smooth"
+              ],
+              [
+                1,
+                0.25,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.2,
+              1.3,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.2,
+                  1.3,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.06,
+                [
+                  3.0,
+                  2.0,
+                  1.1,
+                  0.7
+                ],
+                "linear"
+              ],
+              [
+                0.25,
+                [
+                  2.2,
+                  0.9,
+                  0.25,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  1.1,
+                  0.3,
+                  0.05,
+                  0.4
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.3,
+                  0.04,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "loop",
+          "flipFps": 24,
+          "tilesX": 4,
+          "tilesY": 4,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 18,
       "name": "trail sparks",
       "type": "particles",
       "enabled": true,
@@ -1123,7 +2473,7 @@
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.8,
           0.0
         ],
         "rotation": [
@@ -1140,16 +2490,16 @@
       "data": {
         "emitter": {
           "rate": {
-            "value": 45,
+            "value": 70,
             "keys": [
               [
                 0,
-                45,
+                70,
                 "linear"
               ],
               [
                 0.6,
-                45,
+                70,
                 "linear"
               ],
               [
@@ -1161,25 +2511,25 @@
           },
           "shape": "cone",
           "radius": 0.12,
-          "coneAngle": 25,
-          "lifeMin": 0.25,
-          "lifeMax": 0.5,
+          "coneAngle": 30,
+          "lifeMin": 0.3,
+          "lifeMax": 0.6,
           "speedMin": 2.0,
-          "speedMax": 4.0,
+          "speedMax": 5.0,
           "gravity": [
             0,
-            -2,
+            -3,
             0
           ],
           "drag": 0.6,
           "texture": "spark",
           "seed": 67,
           "sizeOverLife": {
-            "value": 0.04,
+            "value": 0.05,
             "keys": [
               [
                 0,
-                0.04,
+                0.05,
                 "linear"
               ],
               [
@@ -1191,28 +2541,28 @@
           },
           "colorOverLife": {
             "value": [
-              1.6,
-              0.8,
-              0.25,
-              0
+              3.0,
+              2.4,
+              1.5,
+              1
             ],
             "keys": [
               [
                 0,
                 [
-                  1.6,
-                  0.8,
-                  0.25,
-                  0
+                  3.0,
+                  2.4,
+                  1.5,
+                  1
                 ],
                 "linear"
               ],
               [
-                0.2,
+                0.3,
                 [
-                  1.6,
-                  0.7,
-                  0.2,
+                  2.6,
+                  1.1,
+                  0.3,
                   1
                 ],
                 "linear"
@@ -1222,7 +2572,7 @@
                 [
                   1.0,
                   0.2,
-                  0.02,
+                  0.03,
                   0
                 ],
                 "linear"
@@ -1230,20 +2580,532 @@
             ]
           },
           "orient": "velocity",
-          "stretch": 0.04,
+          "stretch": 0.05,
           "forceScale": 0,
           "collide": false
         }
       }
     },
     {
-      "id": 11,
-      "name": "flash",
+      "id": 19,
+      "name": "dust ring",
       "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 2.6,
-      "end": 2.95,
+      "end": 5.2,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          1.4,
+          0.08,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "ring",
+          "radius": 0.5,
+          "coneAngle": 80,
+          "lifeMin": 1.0,
+          "lifeMax": 1.6,
+          "speedMin": 3.0,
+          "speedMax": 5.0,
+          "gravity": [
+            0,
+            0.3,
+            0
+          ],
+          "drag": 3.0,
+          "texture": "billow",
+          "seed": 71,
+          "burstCount": 50,
+          "burstTime": 0.04,
+          "turbulence": 0.5,
+          "spinMin": -30,
+          "spinMax": 30,
+          "sizeOverLife": {
+            "value": 0.3,
+            "keys": [
+              [
+                0,
+                0.3,
+                "smooth"
+              ],
+              [
+                1,
+                1.2,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              0.5,
+              0.4,
+              0.32,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.5,
+                  0.4,
+                  0.32,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.1,
+                [
+                  0.42,
+                  0.35,
+                  0.3,
+                  0.55
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.33,
+                  0.3,
+                  0.28,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.5,
+                0.15,
+                "linear"
+              ],
+              [
+                1,
+                1,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 20,
+      "name": "explosion smoke",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 5.2,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.1,
+                30,
+                "linear"
+              ],
+              [
+                0.5,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 0.5,
+          "coneAngle": 25,
+          "lifeMin": 2.0,
+          "lifeMax": 2.6,
+          "speedMin": 0.8,
+          "speedMax": 2.2,
+          "gravity": [
+            0,
+            1.4,
+            0
+          ],
+          "drag": 1.6,
+          "texture": "billow",
+          "seed": 73,
+          "burstCount": 45,
+          "burstTime": 0.1,
+          "direction": "outward",
+          "turbulence": 0.7,
+          "spinMin": -20,
+          "spinMax": 20,
+          "sizeOverLife": {
+            "value": 0.7,
+            "keys": [
+              [
+                0,
+                0.7,
+                "smooth"
+              ],
+              [
+                1,
+                2.6,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              1.1,
+              0.55,
+              0.25,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.1,
+                  0.55,
+                  0.25,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.06,
+                [
+                  0.8,
+                  0.4,
+                  0.2,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.22,
+                [
+                  0.24,
+                  0.19,
+                  0.17,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  0.2,
+                  0.19,
+                  0.19,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.25,
+                  0.24,
+                  0.24,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.6,
+                0.15,
+                "linear"
+              ],
+              [
+                1,
+                1,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 21,
+      "name": "smoke column",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 5.2,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          1.4,
+          0.5,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.25,
+                22,
+                "linear"
+              ],
+              [
+                1.0,
+                22,
+                "linear"
+              ],
+              [
+                1.3,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 0.3,
+          "coneAngle": 25,
+          "lifeMin": 1.4,
+          "lifeMax": 1.8,
+          "speedMin": 1.0,
+          "speedMax": 1.6,
+          "gravity": [
+            0,
+            0.8,
+            0
+          ],
+          "drag": 0.8,
+          "texture": "billow",
+          "seed": 75,
+          "direction": "up",
+          "turbulence": 0.8,
+          "spinMin": -20,
+          "spinMax": 20,
+          "sizeOverLife": {
+            "value": 0.5,
+            "keys": [
+              [
+                0,
+                0.5,
+                "smooth"
+              ],
+              [
+                1,
+                1.6,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              1.1,
+              0.55,
+              0.25,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.1,
+                  0.55,
+                  0.25,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.06,
+                [
+                  0.8,
+                  0.4,
+                  0.2,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.22,
+                [
+                  0.24,
+                  0.19,
+                  0.17,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  0.2,
+                  0.19,
+                  0.19,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.25,
+                  0.24,
+                  0.24,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.6,
+                0.15,
+                "linear"
+              ],
+              [
+                1,
+                1,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "flipMode": "life",
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 22,
+      "name": "floor glow",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 5.2,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -1257,7 +3119,7 @@
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.01,
           0.0
         ],
         "rotation": [
@@ -1277,8 +3139,8 @@
           "shape": "point",
           "radius": 0.2,
           "coneAngle": 25,
-          "lifeMin": 0.3,
-          "lifeMax": 0.3,
+          "lifeMin": 1.8,
+          "lifeMax": 1.8,
           "speedMin": 0,
           "speedMax": 0,
           "gravity": [
@@ -1287,45 +3149,173 @@
             0
           ],
           "drag": 0,
-          "texture": "dot",
-          "seed": 71,
+          "texture": "glow",
+          "seed": 77,
           "burstCount": 1,
           "burstTime": 0.0,
-          "sizeRandom": 0,
           "sizeOverLife": {
-            "value": 1.6,
+            "value": 3.0,
             "keys": [
               [
                 0,
-                1.6,
+                3.0,
                 "smooth"
               ],
               [
-                0.25,
-                3.2,
+                0.08,
+                6.5,
                 "smooth"
               ],
               [
                 1,
-                3.6,
+                5.0,
                 "linear"
               ]
             ]
           },
           "colorOverLife": {
             "value": [
-              3.0,
-              2.2,
-              1.2,
-              1
+              2.0,
+              0.9,
+              0.3,
+              0.9
             ],
             "keys": [
               [
                 0,
                 [
-                  3.0,
-                  2.2,
-                  1.2,
+                  2.0,
+                  0.9,
+                  0.3,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.15,
+                [
+                  1.6,
+                  0.5,
+                  0.1,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.4,
+                  0.08,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "horizontal",
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 23,
+      "name": "ground embers",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 5.2,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.01,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 2.5,
+          "lifeMax": 2.5,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "scorch",
+          "seed": 79,
+          "burstCount": 1,
+          "burstTime": 0.05,
+          "sizeOverLife": {
+            "value": 2.4,
+            "keys": [
+              [
+                0,
+                2.4,
+                "smooth"
+              ],
+              [
+                0.1,
+                3.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              2.4,
+              0.9,
+              0.2,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  2.4,
+                  0.9,
+                  0.2,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.04,
+                [
+                  2.4,
+                  0.9,
+                  0.2,
                   1
                 ],
                 "linear"
@@ -1334,9 +3324,9 @@
                 0.4,
                 [
                   1.6,
-                  0.6,
-                  0.15,
-                  0.6
+                  0.35,
+                  0.05,
+                  0.8
                 ],
                 "linear"
               ],
@@ -1344,7 +3334,241 @@
                 1,
                 [
                   0.6,
-                  0.1,
+                  0.08,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "horizontal",
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 24,
+      "name": "ground shock",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 3.3,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.03,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.5,
+          "lifeMax": 0.5,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "ring",
+          "seed": 81,
+          "burstCount": 1,
+          "burstTime": 0.02,
+          "sizeOverLife": {
+            "value": 0.5,
+            "keys": [
+              [
+                0,
+                0.5,
+                "smooth"
+              ],
+              [
+                1,
+                5.5,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              2.0,
+              1.0,
+              0.4,
+              0.9
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  2.0,
+                  1.0,
+                  0.4,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.6,
+                  0.2,
+                  0.05,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "horizontal",
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 25,
+      "name": "impact flash",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 3.1,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.35,
+          "lifeMax": 0.35,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "glow",
+          "seed": 83,
+          "burstCount": 1,
+          "burstTime": 0.0,
+          "sizeRandom": 0,
+          "sizeOverLife": {
+            "value": 2.0,
+            "keys": [
+              [
+                0,
+                2.0,
+                "smooth"
+              ],
+              [
+                0.2,
+                4.5,
+                "smooth"
+              ],
+              [
+                1,
+                5.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.6,
+              2.0,
+              0.8
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.6,
+                  2.0,
+                  0.8
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.0,
+                  0.9,
+                  0.3,
+                  0.35
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.6,
+                  0.15,
                   0.0,
                   0
                 ],
@@ -1358,15 +3582,15 @@
       }
     },
     {
-      "id": 12,
-      "name": "explosion flames",
+      "id": 26,
+      "name": "fireball",
       "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 2.6,
-      "end": 3.8,
+      "end": 4.4,
       "fadeIn": 0,
-      "fadeOut": 0.3,
+      "fadeOut": 0,
       "weight": 1.0,
       "tint": [
         1,
@@ -1374,11 +3598,11 @@
         1,
         1
       ],
-      "blend": "additive",
+      "blend": "alpha",
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.8,
           0.0
         ],
         "rotation": [
@@ -1396,26 +3620,215 @@
         "emitter": {
           "rate": 0,
           "shape": "sphere",
-          "radius": 0.3,
+          "radius": 0.25,
           "coneAngle": 25,
-          "lifeMin": 0.55,
-          "lifeMax": 1.15,
-          "speedMin": 3.5,
-          "speedMax": 7.5,
+          "lifeMin": 0.8,
+          "lifeMax": 1.4,
+          "speedMin": 2.5,
+          "speedMax": 5.5,
           "gravity": [
             0,
-            1.6,
+            1.5,
             0
           ],
-          "drag": 2.6,
-          "texture": "smoke",
-          "seed": 73,
-          "burstCount": 200,
+          "drag": 3.5,
+          "texture": "flames",
+          "seed": 85,
+          "burstCount": 70,
           "burstTime": 0.0,
           "direction": "outward",
-          "turbulence": 1.5,
-          "spinMin": -90,
-          "spinMax": 90,
+          "turbulence": 1.0,
+          "spinMin": -40,
+          "spinMax": 40,
+          "sizeOverLife": {
+            "value": 0.5,
+            "keys": [
+              [
+                0,
+                0.5,
+                "smooth"
+              ],
+              [
+                0.25,
+                1.3,
+                "smooth"
+              ],
+              [
+                1,
+                1.6,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.35,
+          "colorOverLife": {
+            "value": [
+              6.0,
+              4.5,
+              3.4,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  6.0,
+                  4.5,
+                  3.4,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.06,
+                [
+                  6.0,
+                  4.2,
+                  2.8,
+                  0.85
+                ],
+                "linear"
+              ],
+              [
+                0.16,
+                [
+                  2.4,
+                  1.3,
+                  0.45,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.35,
+                [
+                  1.4,
+                  0.45,
+                  0.1,
+                  0.8
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  0.7,
+                  0.16,
+                  0.04,
+                  0.65
+                ],
+                "linear"
+              ],
+              [
+                0.8,
+                [
+                  0.18,
+                  0.08,
+                  0.05,
+                  0.45
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.1,
+                  0.08,
+                  0.07,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "life",
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.5,
+                0.1,
+                "linear"
+              ],
+              [
+                1,
+                0.8,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.3,
+          "tilesX": 4,
+          "tilesY": 4,
+          "forceScale": 0,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 27,
+      "name": "fireball core",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 4.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "sphere",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.6,
+          "lifeMax": 1.0,
+          "speedMin": 1.5,
+          "speedMax": 3.0,
+          "gravity": [
+            0,
+            1.8,
+            0
+          ],
+          "drag": 3.0,
+          "texture": "flames",
+          "seed": 87,
+          "burstCount": 24,
+          "burstTime": 0.08,
+          "direction": "outward",
+          "turbulence": 1.0,
+          "spinMin": -60,
+          "spinMax": 60,
           "sizeOverLife": {
             "value": 0.4,
             "keys": [
@@ -1425,61 +3838,61 @@
                 "smooth"
               ],
               [
-                0.35,
-                1.0,
+                0.3,
+                0.9,
                 "smooth"
               ],
               [
                 1,
-                1.2,
+                1.0,
                 "linear"
               ]
             ]
           },
-          "sizeRandom": 0.4,
+          "sizeRandom": 0.3,
           "colorOverLife": {
             "value": [
-              2.2,
-              1.5,
-              0.7,
-              1
+              3.0,
+              2.6,
+              1.8,
+              0.8
             ],
             "keys": [
               [
                 0,
                 [
-                  2.2,
-                  1.5,
-                  0.7,
-                  1
+                  3.0,
+                  2.6,
+                  1.8,
+                  0.8
                 ],
                 "linear"
               ],
               [
                 0.2,
                 [
-                  1.6,
-                  0.6,
-                  0.12,
-                  0.95
+                  2.4,
+                  1.4,
+                  0.5,
+                  0.6
                 ],
                 "linear"
               ],
               [
                 0.6,
                 [
-                  0.8,
-                  0.16,
-                  0.03,
-                  0.6
+                  1.2,
+                  0.35,
+                  0.06,
+                  0.3
                 ],
                 "linear"
               ],
               [
                 1,
                 [
-                  0.25,
-                  0.03,
+                  0.3,
+                  0.05,
                   0.0,
                   0
                 ],
@@ -1487,21 +3900,24 @@
               ]
             ]
           },
+          "flipMode": "life",
+          "tilesX": 4,
+          "tilesY": 4,
           "forceScale": 0,
           "collide": false
         }
       }
     },
     {
-      "id": 13,
-      "name": "explosion smoke",
+      "id": 28,
+      "name": "burning debris",
       "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 2.6,
-      "end": 4.2,
+      "end": 4.4,
       "fadeIn": 0,
-      "fadeOut": 0.4,
+      "fadeOut": 0,
       "weight": 1.0,
       "tint": [
         1,
@@ -1509,12 +3925,275 @@
         1,
         1
       ],
-      "blend": "alpha",
+      "blend": "additive",
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.8,
           0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "hemisphere",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.9,
+          "lifeMax": 1.4,
+          "speedMin": 3.0,
+          "speedMax": 6.0,
+          "gravity": [
+            0,
+            -7,
+            0
+          ],
+          "drag": 0.3,
+          "texture": "flames",
+          "seed": 89,
+          "burstCount": 16,
+          "burstTime": 0.0,
+          "direction": "outward",
+          "spinMin": -180,
+          "spinMax": 180,
+          "sizeOverLife": {
+            "value": 0.25,
+            "keys": [
+              [
+                0,
+                0.25,
+                "linear"
+              ],
+              [
+                1,
+                0.08,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.4,
+              1.6,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.4,
+                  1.6,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.08,
+                [
+                  3.0,
+                  2.2,
+                  1.3,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.4,
+                  1.1,
+                  0.35,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  1.3,
+                  0.38,
+                  0.07,
+                  0.6
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.3,
+                  0.04,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "flipMode": "loop",
+          "flipFps": 20,
+          "forceScale": 0,
+          "collide": true,
+          "collisionRadius": 0.05,
+          "tilesX": 4,
+          "tilesY": 4
+        }
+      }
+    },
+    {
+      "id": 29,
+      "name": "debris sparks",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 5.2,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.8,
+          0.0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 0,
+          "shape": "sphere",
+          "radius": 0.15,
+          "coneAngle": 25,
+          "lifeMin": 0.7,
+          "lifeMax": 1.5,
+          "speedMin": 4.0,
+          "speedMax": 10.0,
+          "gravity": [
+            0,
+            -9,
+            0
+          ],
+          "drag": 0.5,
+          "texture": "spark",
+          "seed": 91,
+          "burstCount": 140,
+          "burstTime": 0.0,
+          "direction": "outward",
+          "sizeOverLife": {
+            "value": 0.07,
+            "keys": [
+              [
+                0,
+                0.07,
+                "linear"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              3.0,
+              2.4,
+              1.5,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  3.0,
+                  2.4,
+                  1.5,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.6,
+                  1.1,
+                  0.3,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.0,
+                  0.2,
+                  0.03,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "velocity",
+          "stretch": 0.06,
+          "forceScale": 0,
+          "collide": true,
+          "collisionRadius": 0.02
+        }
+      }
+    },
+    {
+      "id": 30,
+      "name": "ground fire",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 2.6,
+      "end": 4.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          1.4,
+          0.05,
+          0
         ],
         "rotation": [
           0,
@@ -1539,77 +4218,100 @@
               ],
               [
                 0.15,
-                25,
+                60,
                 "linear"
               ],
               [
-                0.5,
+                1.0,
+                40,
+                "linear"
+              ],
+              [
+                1.6,
                 0,
                 "linear"
               ]
             ]
           },
-          "shape": "sphere",
-          "radius": 0.4,
-          "coneAngle": 25,
-          "lifeMin": 1.3,
-          "lifeMax": 2.0,
-          "speedMin": 1.0,
-          "speedMax": 2.4,
+          "shape": "ring",
+          "radius": 0.7,
+          "coneAngle": 90,
+          "lifeMin": 0.3,
+          "lifeMax": 0.6,
+          "speedMin": 0.4,
+          "speedMax": 0.9,
           "gravity": [
             0,
-            0.9,
+            1.5,
             0
           ],
-          "drag": 2.0,
-          "texture": "puffs",
-          "seed": 79,
-          "burstCount": 40,
-          "burstTime": 0.08,
-          "direction": "outward",
-          "turbulence": 0.8,
-          "spinMin": -30,
-          "spinMax": 30,
+          "drag": 0.5,
+          "texture": "flames",
+          "seed": 93,
+          "direction": "up",
+          "turbulence": 1.5,
+          "spinMin": -60,
+          "spinMax": 60,
           "sizeOverLife": {
-            "value": 0.4,
+            "value": 0.28,
             "keys": [
               [
                 0,
-                0.4,
+                0.28,
                 "smooth"
               ],
               [
                 1,
-                1.4,
+                0.08,
                 "linear"
               ]
             ]
           },
-          "sizeRandom": 0.35,
+          "sizeRandom": 0.4,
           "colorOverLife": {
             "value": [
-              0.32,
-              0.28,
-              0.26,
+              3.0,
+              2.4,
+              1.6,
               0
             ],
             "keys": [
               [
                 0,
                 [
-                  0.32,
-                  0.28,
-                  0.26,
+                  3.0,
+                  2.4,
+                  1.6,
                   0
                 ],
                 "linear"
               ],
               [
-                0.12,
+                0.08,
                 [
-                  0.4,
-                  0.36,
-                  0.34,
+                  3.0,
+                  2.2,
+                  1.3,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.3,
+                [
+                  2.4,
+                  1.1,
+                  0.35,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  1.3,
+                  0.38,
+                  0.07,
                   0.6
                 ],
                 "linear"
@@ -1617,217 +4319,34 @@
               [
                 1,
                 [
-                  0.2,
-                  0.19,
-                  0.19,
+                  0.3,
+                  0.04,
+                  0.0,
                   0
                 ],
                 "linear"
               ]
             ]
           },
+          "flipMode": "loop",
+          "flipFps": 20,
           "tilesX": 4,
           "tilesY": 4,
-          "flipMode": "life",
-          "shading": "lit",
-          "erosionOverLife": {
-            "value": 0,
-            "keys": [
-              [
-                0,
-                0,
-                "linear"
-              ],
-              [
-                0.5,
-                0.1,
-                "linear"
-              ],
-              [
-                1,
-                1,
-                "linear"
-              ]
-            ]
-          },
-          "softEdge": 0.25,
           "forceScale": 0,
           "collide": false
         }
       }
     },
     {
-      "id": 14,
-      "name": "explosion sparks",
-      "type": "particles",
-      "enabled": true,
-      "solo": false,
-      "start": 2.6,
-      "end": 4.2,
-      "fadeIn": 0,
-      "fadeOut": 0.3,
-      "weight": 1.0,
-      "tint": [
-        1,
-        1,
-        1,
-        1
-      ],
-      "blend": "additive",
-      "transform": {
-        "position": [
-          1.4,
-          1.0,
-          0.0
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "data": {
-        "emitter": {
-          "rate": 0,
-          "shape": "sphere",
-          "radius": 0.15,
-          "coneAngle": 25,
-          "lifeMin": 0.8,
-          "lifeMax": 1.4,
-          "speedMin": 3.0,
-          "speedMax": 8.0,
-          "gravity": [
-            0,
-            -9,
-            0
-          ],
-          "drag": 0.5,
-          "texture": "spark",
-          "seed": 83,
-          "burstCount": 110,
-          "burstTime": 0.0,
-          "direction": "outward",
-          "sizeOverLife": {
-            "value": 0.06,
-            "keys": [
-              [
-                0,
-                0.06,
-                "linear"
-              ],
-              [
-                1,
-                0.0,
-                "linear"
-              ]
-            ]
-          },
-          "colorOverLife": {
-            "value": [
-              1.6,
-              0.8,
-              0.25,
-              0
-            ],
-            "keys": [
-              [
-                0,
-                [
-                  1.6,
-                  0.8,
-                  0.25,
-                  0
-                ],
-                "linear"
-              ],
-              [
-                0.2,
-                [
-                  1.6,
-                  0.7,
-                  0.2,
-                  1
-                ],
-                "linear"
-              ],
-              [
-                1,
-                [
-                  1.0,
-                  0.2,
-                  0.02,
-                  0
-                ],
-                "linear"
-              ]
-            ]
-          },
-          "orient": "velocity",
-          "stretch": 0.04,
-          "forceScale": 0,
-          "collide": true,
-          "collisionRadius": 0.02
-        }
-      }
-    },
-    {
-      "id": 15,
-      "name": "blast ring",
-      "type": "mesh",
-      "enabled": true,
-      "solo": false,
-      "start": 2.6,
-      "end": 3.3,
-      "fadeIn": 0,
-      "fadeOut": 0.4,
-      "weight": 1.0,
-      "tint": [
-        1.0,
-        0.45,
-        0.12,
-        1.0
-      ],
-      "blend": "additive",
-      "transform": {
-        "position": [
-          1.4,
-          1.0,
-          0.0
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1.4,
-          1.4,
-          1.4
-        ]
-      },
-      "data": {
-        "model": "../models/shockwave.glb",
-        "clipA": "expand",
-        "loop": false,
-        "emissive": 2.2,
-        "unlit": true
-      }
-    },
-    {
-      "id": 16,
+      "id": 31,
       "name": "drifting embers",
       "type": "particles",
       "enabled": true,
       "solo": false,
       "start": 2.7,
-      "end": 4.2,
+      "end": 5.2,
       "fadeIn": 0,
-      "fadeOut": 0.4,
+      "fadeOut": 0,
       "weight": 1.0,
       "tint": [
         1,
@@ -1839,7 +4358,7 @@
       "transform": {
         "position": [
           1.4,
-          1.0,
+          0.8,
           0.0
         ],
         "rotation": [
@@ -1856,25 +4375,30 @@
       "data": {
         "emitter": {
           "rate": {
-            "value": 70,
+            "value": 90,
             "keys": [
               [
                 0,
-                70,
+                90,
                 "linear"
               ],
               [
-                0.6,
+                1.0,
+                30,
+                "linear"
+              ],
+              [
+                1.6,
                 0,
                 "linear"
               ]
             ]
           },
           "shape": "sphere",
-          "radius": 0.7,
+          "radius": 0.8,
           "coneAngle": 25,
-          "lifeMin": 0.8,
-          "lifeMax": 1.4,
+          "lifeMin": 1.2,
+          "lifeMax": 2.2,
           "speedMin": 0.2,
           "speedMax": 0.8,
           "gravity": [
@@ -1883,15 +4407,15 @@
             0
           ],
           "drag": 0.4,
-          "texture": "dot",
-          "seed": 89,
-          "turbulence": 2.0,
+          "texture": "spark",
+          "seed": 95,
+          "turbulence": 2.5,
           "sizeOverLife": {
-            "value": 0.05,
+            "value": 0.045,
             "keys": [
               [
                 0,
-                0.05,
+                0.045,
                 "linear"
               ],
               [
@@ -1903,18 +4427,18 @@
           },
           "colorOverLife": {
             "value": [
-              1.6,
-              0.8,
-              0.25,
+              1.8,
+              0.9,
+              0.3,
               0
             ],
             "keys": [
               [
                 0,
                 [
-                  1.6,
-                  0.8,
-                  0.25,
+                  1.8,
+                  0.9,
+                  0.3,
                   0
                 ],
                 "linear"
@@ -1922,8 +4446,8 @@
               [
                 0.2,
                 [
-                  1.6,
-                  0.7,
+                  2.0,
+                  0.8,
                   0.2,
                   1
                 ],
@@ -1947,13 +4471,13 @@
       }
     },
     {
-      "id": 17,
+      "id": 32,
       "name": "floor",
       "type": "collider",
       "enabled": true,
       "solo": false,
       "start": 0.0,
-      "end": 4.2,
+      "end": 5.2,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -1988,7 +4512,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 33,
       "name": "gather",
       "type": "sound",
       "enabled": true,
@@ -2029,7 +4553,7 @@
       }
     },
     {
-      "id": 19,
+      "id": 34,
       "name": "held crackle",
       "type": "sound",
       "enabled": true,
@@ -2071,7 +4595,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 35,
       "name": "release",
       "type": "sound",
       "enabled": true,
@@ -2112,7 +4636,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 36,
       "name": "flight",
       "type": "sound",
       "enabled": true,
@@ -2154,13 +4678,13 @@
       }
     },
     {
-      "id": 22,
+      "id": 37,
       "name": "impact",
       "type": "sound",
       "enabled": true,
       "solo": false,
       "start": 2.6,
-      "end": 4.2,
+      "end": 5.2,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -2194,13 +4718,13 @@
       }
     },
     {
-      "id": 23,
+      "id": 38,
       "name": "gameplay",
       "type": "events",
       "enabled": true,
       "solo": false,
       "start": 0.0,
-      "end": 4.2,
+      "end": 5.2,
       "fadeIn": 0,
       "fadeOut": 0,
       "weight": 1.0,
@@ -2276,5 +4800,5 @@
       "loop": false
     }
   ],
-  "nextId": 24
+  "nextId": 39
 }

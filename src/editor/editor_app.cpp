@@ -212,6 +212,12 @@ int EditorApp::run(const EditorOptions& o)
 		m_viewport.frame(m_list);
 		m_player.seek(m_player.time());
 	}
+	if (o.camera) {
+		m_viewport.camera.target = o.cameraTarget;
+		m_viewport.camera.distance = o.cameraDistance;
+		m_viewport.camera.yaw = o.cameraYaw;
+		m_viewport.camera.pitch = o.cameraPitch;
+	}
 
 	double last = glfwGetTime();
 	double fpsTime = last;

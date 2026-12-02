@@ -30,7 +30,7 @@ It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https:/
 
 ![Gravity well: mesh particles, a vortex and an attractor, floor and sphere colliders, the emitter radius curve](docs/gravity_well.png)
 
-![Fireball: five stages (cast start, casting, cast out, flying, hit), two of them looping, held in the flying stage](docs/fireball.png)
+![Fireball: five stages (cast start, casting, cast out, flying, hit), two of them looping, here at the hit](docs/fireball.png)
 
 ## Particles
 
@@ -50,6 +50,7 @@ An emitter is set up in the inspector, section by section.
   - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
   - Emissive adds glow to lit and rim particles.
   - A texture can be an atlas of tiles, played over the particle's life, picked at random per particle, or looped at a frame rate.
+  - The builtin `flames` (churning fire that loops), `billow` (rolling smoke) and `puffs` textures are 4x4 atlases; `glow` is a soft halo and `scorch` a burn mark.
   - Erosion dissolves a particle from its faint parts, with a soft edge width.
 
 Any value with a ◇ diamond can be keyed. Click its label to edit the curve.
@@ -172,6 +173,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
 | `--width W --height H` | Window size |
+| `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 

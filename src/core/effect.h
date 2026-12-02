@@ -137,7 +137,7 @@ struct EmitterParams {
 	ColorCurve colorOverLife{ glm::vec4(1.f) };	///< over normalised age
 	ParticleOrient orient = ParticleOrient::Camera;
 	float stretch = 0.f;				///< lengthens velocity-oriented sprites with their speed
-	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, puffs (a 4x4 atlas); or a file
+	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, glow, scorch, puffs, flames, billow (the last three 4x4 atlases); or a file
 	std::string mesh;					///< model drawn for every particle; empty = sprites
 
 	// material

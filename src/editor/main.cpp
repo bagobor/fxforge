@@ -12,9 +12,12 @@
 //   --width W --height H
 //   --validation        enable the Vulkan validation layers
 //   --input "STEPS"     scripted input, ';'-separated (see EditorOptions::input)
+//   --camera "X Y Z D YAW PITCH"  look at X Y Z from D units away, yaw and
+//                       pitch in degrees, instead of framing the effect
 
 #include "editor/editor_app.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -25,7 +28,8 @@ void usage()
 {
 	std::cout << "usage: fxforge [effect.fxeffect] [--time T] [--play] [--select N] [--curve ID]\n"
 				 "               [--cmd NAME]... [--frames N] [--screenshot out.png] [--mute]\n"
-				 "               [--width W] [--height H] [--validation] [--input \"steps\"]\n";
+				 "               [--width W] [--height H] [--validation] [--input \"steps\"]\n"
+				 "               [--camera \"X Y Z DIST YAW PITCH\"]\n";
 }
 
 } // namespace
@@ -53,6 +57,15 @@ int main(int argc, char** argv)
 		else if (a == "--width") o.width = std::atoi(next());
 		else if (a == "--height") o.height = std::atoi(next());
 		else if (a == "--validation") o.validation = true;
+		else if (a == "--camera") {
+			const char* v = next();
+			if (std::sscanf(v, "%f %f %f %f %f %f", &o.cameraTarget.x, &o.cameraTarget.y, &o.cameraTarget.z,
+					&o.cameraDistance, &o.cameraYaw, &o.cameraPitch) != 6) {
+				std::cerr << "fxforge: --camera needs \"X Y Z DIST YAW PITCH\"\n";
+				return 2;
+			}
+			o.camera = true;
+		}
 		else if (a == "--input") {
 			// steps separated by ';'
 			std::string all = next(), step;

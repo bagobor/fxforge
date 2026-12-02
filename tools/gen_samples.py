@@ -589,141 +589,303 @@ def effects(dirpath):
 
     # 5. Fireball: one effect in stages. The cast gathers, then holds (looping)
     # until the game lets it go; it flies (looping) until it hits something.
-    # In the editor, N or "Next stage" moves on.
-    e = EffectBuilder("Fireball", 4.2, loop=False, background=(0.06, 0.055, 0.06))
+    # In the editor, N or "Next stage" moves on. Rates are level across each
+    # looping stage, so a lap joins up; smoke tracks come before the fire
+    # tracks so the fire draws over them.
+    D = 5.2
+    e = EffectBuilder("Fireball", D, loop=False, background=(0.045, 0.04, 0.045))
     e.stage("cast start", 0.0)
     e.stage("casting", 0.6, loop=True)
     e.stage("cast out", 1.6)
     e.stage("flying", 2.0, loop=True)
     e.stage("hit", 2.6)
-    hand, fly = (-1.3, 1.1, 0.0), (1.4, 1.0, 0.0)
-    hot = keys((0, (2.2, 1.5, 0.7, 1)), (0.2, (1.6, 0.6, 0.12, 0.95)), (0.6, (0.8, 0.16, 0.03, 0.6)),
-               (1, (0.25, 0.03, 0.0, 0)))
-    embers_col = keys((0, (1.6, 0.8, 0.25, 0)), (0.2, (1.6, 0.7, 0.2, 1)), (1, (1.0, 0.2, 0.02, 0)))
-    smoke_dark = keys((0, (0.32, 0.28, 0.26, 0)), (0.12, (0.4, 0.36, 0.34, 0.6)), (1, (0.2, 0.19, 0.19, 0)))
+    hand, fly = (-1.3, 1.1, 0.0), (1.4, 0.8, 0.0)
+    orb_path = keys((0, hand), (1.6, hand, "smooth"), (2.0, fly))
+    floor_path = keys((0, (hand[0], 0.01, 0)), (1.6, (hand[0], 0.01, 0), "smooth"), (2.0, (fly[0], 0.01, 0)))
+    ground = (fly[0], 0.01, 0.0)
+    grow = keys((0, 0.0, "smooth"), (0.6, 1.0))
+    # Fire burns white, then yellow, orange and a deep red as it cools; the
+    # colours go past 1 so the hottest parts clip to white.
+    fire = keys((0, (3.0, 2.4, 1.6, 0)), (0.08, (3.0, 2.2, 1.3, 1)), (0.3, (2.4, 1.1, 0.35, 0.9)),
+                (0.6, (1.3, 0.38, 0.07, 0.6)), (1, (0.3, 0.04, 0.0, 0)))
+    blast = keys((0, (6.0, 4.5, 3.4, 0)), (0.06, (6.0, 4.2, 2.8, 0.85)), (0.16, (2.4, 1.3, 0.45, 0.9)), (0.35, (1.4, 0.45, 0.1, 0.8)),
+                 (0.6, (0.7, 0.16, 0.04, 0.65)), (0.8, (0.18, 0.08, 0.05, 0.45)), (1, (0.1, 0.08, 0.07, 0)))
+    core = keys((0, (3.0, 2.6, 1.8, 0.8)), (0.2, (2.4, 1.4, 0.5, 0.6)), (0.6, (1.2, 0.35, 0.06, 0.3)),
+                (1, (0.3, 0.05, 0.0, 0)))
+    trail_fire = keys((0, (3.0, 2.2, 1.3, 0)), (0.06, (3.0, 2.0, 1.1, 0.7)), (0.25, (2.2, 0.9, 0.25, 0.6)),
+                      (0.6, (1.1, 0.3, 0.05, 0.4)), (1, (0.3, 0.04, 0.0, 0)))
+    sparks_col = keys((0, (3.0, 2.4, 1.5, 1)), (0.3, (2.6, 1.1, 0.3, 1)), (1, (1.0, 0.2, 0.03, 0)))
+    embers_col = keys((0, (1.8, 0.9, 0.3, 0)), (0.2, (2.0, 0.8, 0.2, 1)), (1, (1.0, 0.2, 0.02, 0)))
+    # Smoke starts lit by the fire, goes sooty, then thins to grey.
+    smoke = keys((0, (1.1, 0.55, 0.25, 0)), (0.06, (0.8, 0.4, 0.2, 0.9)), (0.22, (0.24, 0.19, 0.17, 0.9)),
+                 (0.6, (0.2, 0.19, 0.19, 0.6)), (1, (0.25, 0.24, 0.24, 0)))
+    thin_smoke = keys((0, (0.9, 0.45, 0.2, 0)), (0.1, (0.45, 0.3, 0.22, 0.5)), (0.4, (0.2, 0.18, 0.17, 0.4)),
+                      (1, (0.22, 0.21, 0.2, 0)))
+    dust = keys((0, (0.5, 0.4, 0.32, 0)), (0.1, (0.42, 0.35, 0.3, 0.55)), (1, (0.33, 0.3, 0.28, 0)))
     still = dict(forceScale=0, collide=False)
-    # The orb: grows in the hand, pulses while held (the keys at either end of
-    # each looping stage match), flies out, flickers in flight.
-    e.track("mesh", "orb", 0.0, 2.6, {"model": "../models/orb.glb", "loop": True, "emissive": 3.0, "unlit": True},
-            blend="additive", tint=(1.0, 0.42, 0.1, 1.0),
-            position=keys((0, hand), (1.6, hand, "smooth"), (2.0, fly)),
-            scale=keys((0, (0.05, 0.05, 0.05), "smooth"), (0.6, (0.5, 0.5, 0.5), "smooth"),
-                       (1.1, (0.62, 0.62, 0.62), "smooth"), (1.6, (0.5, 0.5, 0.5), "smooth"),
-                       (2.0, (0.42, 0.42, 0.42), "smooth"), (2.3, (0.5, 0.5, 0.5), "smooth"),
-                       (2.6, (0.42, 0.42, 0.42))))
-    # A glow that rides on the orb (emitter-space particles go where it goes).
-    e.track("particles", "core glow", 0.0, 2.6,
-            {"emitter": emitter(rate=90, shape="point", speedMin=0, speedMax=0, lifeMin=0.12, lifeMax=0.22,
-                                gravity=[0, 0, 0], drag=0, worldSpace=False, spinMin=-180, spinMax=180,
-                                sizeOverLife=keys((0, 0.9), (1, 0.6)), sizeRandom=0.3,
-                                colorOverLife=keys((0, (1.5, 0.75, 0.25, 0.5)), (1, (1.0, 0.25, 0.05, 0))),
-                                texture="smoke", seed=41, **still)},
-            fade=(0.5, 0), position=keys((0, hand), (1.6, hand, "smooth"), (2.0, fly)))
-    # Gathering: embers drawn in from all round the hand, wound by a vortex.
-    e.track("particles", "gathering embers", 0.0, 1.9,
-            {"emitter": emitter(rate=keys((0, 40), (0.6, 70), (1.6, 70), (1.62, 0)), shape="sphere", radius=1.1,
-                                direction="inward", speedMin=1.2, speedMax=1.8, lifeMin=0.55, lifeMax=0.75,
-                                gravity=[0, 0, 0], drag=0, sizeOverLife=keys((0, 0.02), (0.7, 0.06), (1, 0.0)),
-                                colorOverLife=embers_col, orient="velocity", stretch=0.05, texture="spark",
-                                collide=False, seed=43)},
-            fade=(0, 0.3), position=hand)
-    e.track("force", "swirl", 0.0, 1.6, {"kind": "vortex", "strength": 3.0, "radius": 1.4, "falloff": "linear"},
+    flames = dict(texture="flames", tilesX=4, tilesY=4)
+    billow = dict(texture="billow", tilesX=4, tilesY=4, flipMode="life")
+    flat = dict(orient="horizontal", spinMin=0, spinMax=0, sizeRandom=0)
+
+    # --- on the hand, cast start and casting ---------------------------------
+    # Light thrown on the floor under the orb, wherever it is.
+    e.track("particles", "floor light", 0.0, 2.6,
+            {"emitter": emitter(rate=30, shape="point", speedMin=0, speedMax=0, lifeMin=0.3, lifeMax=0.3,
+                                gravity=[0, 0, 0], drag=0, worldSpace=False, sizeOverLife=keys((0, 3.2)),
+                                colorOverLife=keys((0, (1.2, 0.45, 0.12, 0)), (0.5, (1.2, 0.45, 0.12, 0.1)),
+                                                   (1, (1.2, 0.45, 0.12, 0))),
+                                texture="glow", seed=31, **flat, **still)},
+            weight=grow, position=floor_path)
+    # Thin smoke curling up off the held orb.
+    e.track("particles", "held smoke", 0.3, 2.0,
+            {"emitter": emitter(rate=keys((0, 4), (0.3, 16), (1.3, 16), (1.32, 0)), shape="sphere", radius=0.15,
+                                direction="up", speedMin=0.4, speedMax=0.7, lifeMin=1.0, lifeMax=1.4,
+                                gravity=[0, 0.8, 0], drag=0.6, turbulence=1.0, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.2, "smooth"), (1, 0.75)), sizeRandom=0.3,
+                                colorOverLife=thin_smoke, erosionOverLife=keys((0, 0), (0.6, 0.2), (1, 1)),
+                                softEdge=0.3, seed=33, **billow, **still)},
+            blend="alpha", position=(hand[0], hand[1] + 0.25, 0))
+    # Embers and wisps of fire pulled in from all round, wound by a vortex.
+    e.track("force", "swirl", 0.0, 1.6, {"kind": "vortex", "strength": 3.5, "radius": 1.6, "falloff": "linear"},
             position=hand, rotation=(90, 0, 0))
-    # Held: flames lick up off the orb.
-    e.track("particles", "held flames", 0.4, 1.9,
-            {"emitter": emitter(rate=keys((0, 20), (0.3, 90), (1.2, 90), (1.22, 0)), shape="sphere", radius=0.14,
-                                direction="up", speedMin=0.6, speedMax=1.2, lifeMin=0.35, lifeMax=0.6,
-                                gravity=[0, 1.5, 0], drag=0.8, turbulence=2.0, spinMin=-90, spinMax=90,
-                                sizeOverLife=keys((0, 0.22, "smooth"), (0.3, 0.3, "smooth"), (1, 0.05)),
-                                sizeRandom=0.35, colorOverLife=hot, texture="smoke", seed=47, **still)},
-            fade=(0.2, 0.3), position=hand)
-    # Cast out: a cone of sparks and a ring blown forward from the hand.
-    e.track("particles", "release sparks", 1.6, 2.4,
-            {"emitter": emitter(rate=0, burstCount=70, burstTime=0.0, shape="cone", radius=0.1, coneAngle=22,
-                                speedMin=4, speedMax=7.5, lifeMin=0.25, lifeMax=0.55, gravity=[0, -2, 0], drag=1.6,
-                                sizeOverLife=keys((0, 0.06), (1, 0.0)), colorOverLife=embers_col,
-                                orient="velocity", stretch=0.05, texture="spark", seed=53, **still)},
-            position=hand, rotation=(0, 0, -90))
-    e.track("mesh", "release ring", 1.6, 2.1, {"model": "../models/shockwave.glb", "clipA": "expand", "loop": False,
-                                                "emissive": 2.0, "unlit": True},
-            blend="additive", fade=(0, 0.35), tint=(1.0, 0.55, 0.2, 0.7), position=hand, rotation=(0, 0, -90),
-            scale=(0.4, 0.4, 0.4))
-    # Flying: the orb holds still in the effect and its trail streams back,
-    # so a game moves the effect along the path. Trails stop emitting when
-    # the flight ends and their particles play out.
-    trail_at = dict(position=fly, rotation=(0, 0, 90))
-    e.track("particles", "trail flames", 2.0, 2.9,
-            {"emitter": emitter(rate=keys((0, 150), (0.6, 150), (0.62, 0)), shape="cone", radius=0.16, coneAngle=10,
-                                speedMin=4.5, speedMax=6.5, lifeMin=0.3, lifeMax=0.55, gravity=[0, 0.8, 0],
-                                drag=1.2, turbulence=1.5, spinMin=-120, spinMax=120,
-                                sizeOverLife=keys((0, 0.3, "smooth"), (0.25, 0.38, "smooth"), (1, 0.06)),
-                                sizeRandom=0.3, colorOverLife=hot, texture="smoke", seed=59, **still)},
-            fade=(0.05, 0.3), **trail_at)
-    e.track("particles", "trail smoke", 2.0, 3.4,
-            {"emitter": emitter(rate=keys((0, 45), (0.6, 45), (0.62, 0)), shape="cone", radius=0.15, coneAngle=14,
-                                speedMin=2.5, speedMax=3.8, lifeMin=0.7, lifeMax=1.1, gravity=[0, 0.6, 0],
-                                drag=1.5, turbulence=0.8, spinMin=-40, spinMax=40,
-                                sizeOverLife=keys((0, 0.15, "smooth"), (1, 0.55)), sizeRandom=0.3,
-                                colorOverLife=smoke_dark, texture="puffs", tilesX=4, tilesY=4, flipMode="life",
-                                erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)), softEdge=0.25, seed=61, **still)},
-            blend="alpha", fade=(0.05, 0.4), **trail_at)
-    e.track("particles", "trail sparks", 2.0, 2.9,
-            {"emitter": emitter(rate=keys((0, 45), (0.6, 45), (0.62, 0)), shape="cone", radius=0.12, coneAngle=25,
-                                speedMin=2.0, speedMax=4.0, lifeMin=0.25, lifeMax=0.5, gravity=[0, -2, 0], drag=0.6,
-                                sizeOverLife=keys((0, 0.04), (1, 0.0)), colorOverLife=embers_col,
-                                orient="velocity", stretch=0.04, texture="spark", seed=67, **still)},
-            **trail_at)
-    # Hit: a flash, a ball of flame that blooms and slows, smoke rolling up,
-    # sparks bouncing on the floor, a ring, and embers drifting after.
-    e.track("particles", "flash", 2.6, 2.95,
+    e.track("particles", "gathering wisps", 0.0, 1.9,
+            {"emitter": emitter(rate=keys((0, 30), (0.6, 45), (1.6, 45), (1.62, 0)), shape="sphere", radius=1.2,
+                                direction="inward", speedMin=1.2, speedMax=1.7, lifeMin=0.6, lifeMax=0.75,
+                                gravity=[0, 0, 0], drag=0, orient="velocity", stretch=1.4,
+                                sizeOverLife=keys((0, 0.03, "smooth"), (0.5, 0.13, "smooth"), (1, 0.05)),
+                                colorOverLife=keys((0, (1.2, 0.4, 0.08, 0)), (0.5, (1.6, 0.6, 0.15, 0.5)),
+                                                   (1, (2.4, 1.3, 0.5, 0))),
+                                flipMode="loop", flipFps=18, collide=False, seed=35, **flames)},
+            fade=(0, 0.3), position=hand)
+    e.track("particles", "gathering embers", 0.0, 1.9,
+            {"emitter": emitter(rate=keys((0, 60), (0.6, 110), (1.6, 110), (1.62, 0)), shape="sphere",
+                                radius=1.4, direction="inward", speedMin=1.6, speedMax=2.4, lifeMin=0.5,
+                                lifeMax=0.7, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.02), (0.7, 0.05), (1, 0.0)), colorOverLife=embers_col,
+                                orient="velocity", stretch=0.08, texture="spark", collide=False, seed=37)},
+            fade=(0, 0.3), position=hand)
+    # The orb: a white-hot core, churning fire round it, a halo, flames
+    # licking off it and sparks spitting. All ride on the orb's path.
+    e.track("mesh", "orb core", 0.0, 2.6, {"model": "../models/orb.glb", "loop": True, "emissive": 1.6, "unlit": True},
+            blend="additive", tint=(1.0, 0.75, 0.45, 1.0), position=orb_path,
+            scale=keys((0, (0.01, 0.01, 0.01), "smooth"), (0.6, (0.16, 0.16, 0.16), "smooth"),
+                       (1.1, (0.18, 0.18, 0.18), "smooth"), (1.6, (0.16, 0.16, 0.16), "smooth"),
+                       (2.0, (0.14, 0.14, 0.14), "smooth"), (2.3, (0.16, 0.16, 0.16), "smooth"),
+                       (2.6, (0.14, 0.14, 0.14))))
+    e.track("particles", "orb fire", 0.0, 2.6,
+            {"emitter": emitter(rate=40, shape="sphere", radius=0.05, speedMin=0, speedMax=0, lifeMin=0.25,
+                                lifeMax=0.4, gravity=[0, 0, 0], drag=0, worldSpace=False, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.42, "smooth"), (0.5, 0.58, "smooth"), (1, 0.5)),
+                                sizeRandom=0.2,
+                                colorOverLife=keys((0, (2.0, 1.1, 0.4, 0)), (0.3, (1.8, 0.8, 0.22, 0.55)),
+                                                   (1, (1.2, 0.35, 0.06, 0))),
+                                flipMode="loop", flipFps=20, seed=39, **flames, **still)},
+            weight=grow, position=orb_path)
+    e.track("particles", "orb halo", 0.0, 2.6,
+            {"emitter": emitter(rate=40, shape="point", speedMin=0, speedMax=0, lifeMin=0.25, lifeMax=0.3,
+                                gravity=[0, 0, 0], drag=0, worldSpace=False, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 1.6, "smooth"), (0.5, 1.9, "smooth"), (1, 1.7)),
+                                sizeRandom=0.1,
+                                colorOverLife=keys((0, (1.0, 0.4, 0.1, 0)), (0.5, (1.0, 0.4, 0.1, 0.12)),
+                                                   (1, (1.0, 0.45, 0.12, 0))),
+                                texture="glow", seed=41, **still)},
+            weight=grow, position=orb_path)
+    e.track("particles", "orb licks", 0.3, 2.6,
+            {"emitter": emitter(rate=keys((0, 15), (0.3, 40), (2.3, 40)), shape="sphere", radius=0.16,
+                                emitFromSurface=True, direction="outward", speedMin=0.3, speedMax=0.7,
+                                lifeMin=0.3, lifeMax=0.5, gravity=[0, 2.5, 0], drag=0.8, turbulence=2.0,
+                                spinMin=-90, spinMax=90, sizeOverLife=keys((0, 0.24, "smooth"), (1, 0.06)),
+                                sizeRandom=0.3, colorOverLife=fire, flipMode="loop", flipFps=20, seed=43,
+                                **flames, **still)},
+            position=orb_path)
+    e.track("particles", "orb crackle", 0.6, 1.6,
+            {"emitter": emitter(rate=22, shape="sphere", radius=0.15, direction="outward", speedMin=1.5,
+                                speedMax=3.2, lifeMin=0.3, lifeMax=0.6, gravity=[0, -4, 0], drag=0.5,
+                                sizeOverLife=keys((0, 0.04), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.05, texture="spark", seed=45, **still)},
+            position=hand)
+
+    # --- cast out ------------------------------------------------------------
+    throw = dict(position=hand, rotation=(0, 0, -90))		# cones point along +X
+    e.track("particles", "release smoke", 1.6, 3.4,
+            {"emitter": emitter(rate=0, burstCount=16, burstTime=0.04, shape="cone", radius=0.15, coneAngle=35,
+                                speedMin=0.5, speedMax=1.6, lifeMin=1.0, lifeMax=1.6, gravity=[0, 0.6, 0],
+                                drag=2.0, turbulence=0.6, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.3, "smooth"), (1, 1.1)), sizeRandom=0.3,
+                                colorOverLife=thin_smoke, erosionOverLife=keys((0, 0), (0.5, 0.15), (1, 1)),
+                                softEdge=0.3, seed=51, **billow, **still)},
+            blend="alpha", **throw)
+    e.track("particles", "release flash", 1.6, 1.9,
             {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
-                                lifeMin=0.3, lifeMax=0.3, gravity=[0, 0, 0], drag=0, sizeRandom=0,
-                                sizeOverLife=keys((0, 1.6, "smooth"), (0.25, 3.2, "smooth"), (1, 3.6)),
-                                colorOverLife=keys((0, (3.0, 2.2, 1.2, 1)), (0.4, (1.6, 0.6, 0.15, 0.6)),
-                                                   (1, (0.6, 0.1, 0.0, 0))),
-                                texture="dot", seed=71, **still)},
+                                lifeMin=0.25, lifeMax=0.25, gravity=[0, 0, 0], drag=0, sizeRandom=0,
+                                sizeOverLife=keys((0, 1.0, "smooth"), (0.3, 3.0, "smooth"), (1, 3.4)),
+                                colorOverLife=keys((0, (3.0, 2.0, 1.0, 0.8)), (1, (1.0, 0.3, 0.05, 0))),
+                                texture="glow", seed=53, **still)},
+            position=hand)
+    e.track("particles", "release blast", 1.6, 2.3,
+            {"emitter": emitter(rate=0, burstCount=40, burstTime=0.0, shape="cone", radius=0.12, coneAngle=25,
+                                speedMin=3.0, speedMax=7.0, lifeMin=0.3, lifeMax=0.55, gravity=[0, 1.0, 0],
+                                drag=4.0, spinMin=-90, spinMax=90,
+                                sizeOverLife=keys((0, 0.25, "smooth"), (0.4, 0.55, "smooth"), (1, 0.6)),
+                                sizeRandom=0.3, colorOverLife=fire, flipMode="life", seed=55, **flames, **still)},
+            **throw)
+    e.track("particles", "release sparks", 1.6, 2.4,
+            {"emitter": emitter(rate=0, burstCount=90, burstTime=0.0, shape="cone", radius=0.1, coneAngle=22,
+                                speedMin=4, speedMax=8.5, lifeMin=0.25, lifeMax=0.55, gravity=[0, -2, 0], drag=1.6,
+                                sizeOverLife=keys((0, 0.06), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.06, texture="spark", seed=57, **still)},
+            **throw)
+
+    # --- flying --------------------------------------------------------------
+    # The orb holds still in the effect and its trail streams back, so a game
+    # moves the effect along the path. Trails stop emitting when the flight
+    # ends and their particles play out.
+    trail_at = dict(position=fly, rotation=(0, 0, 90))		# cones point along -X
+    stop = lambda r: keys((0, r), (0.6, r), (0.62, 0))
+    e.track("particles", "trail smoke", 2.0, 3.6,
+            {"emitter": emitter(rate=stop(60), shape="cone", radius=0.15, coneAngle=12, speedMin=3.0, speedMax=4.0,
+                                lifeMin=0.8, lifeMax=1.3, gravity=[0, 0.6, 0], drag=1.8, turbulence=1.0,
+                                spinMin=-40, spinMax=40, sizeOverLife=keys((0, 0.25, "smooth"), (1, 1.0)),
+                                sizeRandom=0.3, colorOverLife=thin_smoke,
+                                erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)), softEdge=0.3, seed=61,
+                                **billow, **still)},
+            blend="alpha", fade=(0.05, 0.4), **trail_at)
+    e.track("particles", "trail glow", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(40), shape="cone", radius=0.1, coneAngle=6, speedMin=4.0, speedMax=5.0,
+                                lifeMin=0.3, lifeMax=0.35, gravity=[0, 0, 0], drag=1.5, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 1.2), (1, 0.9)), sizeRandom=0.1,
+                                colorOverLife=keys((0, (1.0, 0.4, 0.1, 0.16)), (1, (0.8, 0.15, 0.02, 0))),
+                                texture="glow", seed=63, **still)},
+            fade=(0.05, 0.3), **trail_at)
+    e.track("particles", "trail fire", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(200), shape="cone", radius=0.15, coneAngle=8, speedMin=5.0, speedMax=7.0,
+                                lifeMin=0.35, lifeMax=0.6, gravity=[0, 1.0, 0], drag=2.0, turbulence=2.0,
+                                spinMin=-120, spinMax=120,
+                                sizeOverLife=keys((0, 0.42, "smooth"), (0.3, 0.55, "smooth"), (1, 0.25)),
+                                sizeRandom=0.3, colorOverLife=trail_fire, flipMode="loop", flipFps=24, seed=65,
+                                **flames, **still)},
+            fade=(0.05, 0.3), **trail_at)
+    e.track("particles", "trail sparks", 2.0, 2.9,
+            {"emitter": emitter(rate=stop(70), shape="cone", radius=0.12, coneAngle=30, speedMin=2.0, speedMax=5.0,
+                                lifeMin=0.3, lifeMax=0.6, gravity=[0, -3, 0], drag=0.6,
+                                sizeOverLife=keys((0, 0.05), (1, 0.0)), colorOverLife=sparks_col,
+                                orient="velocity", stretch=0.05, texture="spark", seed=67, **still)},
+            **trail_at)
+
+    # --- hit -----------------------------------------------------------------
+    # A white flash; a ball of fire that blooms, slows and rises into rolling
+    # smoke; burning debris and sparks bouncing on the floor; a shock ring
+    # and dust thrown along the ground; the ground left glowing; embers.
+    hit_end = D
+    e.track("particles", "dust ring", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=50, burstTime=0.04, shape="ring", radius=0.5, coneAngle=80,
+                                speedMin=3.0, speedMax=5.0, lifeMin=1.0, lifeMax=1.6, gravity=[0, 0.3, 0],
+                                drag=3.0, turbulence=0.5, spinMin=-30, spinMax=30,
+                                sizeOverLife=keys((0, 0.3, "smooth"), (1, 1.2)), sizeRandom=0.3,
+                                colorOverLife=dust, erosionOverLife=keys((0, 0), (0.5, 0.15), (1, 1)),
+                                softEdge=0.3, seed=71, **billow, **still)},
+            blend="alpha", position=(fly[0], 0.08, 0))
+    e.track("particles", "explosion smoke", 2.6, hit_end,
+            {"emitter": emitter(rate=keys((0, 0), (0.1, 30), (0.5, 0)), burstCount=45, burstTime=0.1,
+                                shape="sphere", radius=0.5, direction="outward", speedMin=0.8, speedMax=2.2,
+                                lifeMin=2.0, lifeMax=2.6, gravity=[0, 1.4, 0], drag=1.6, turbulence=0.7,
+                                spinMin=-20, spinMax=20, sizeOverLife=keys((0, 0.7, "smooth"), (1, 2.6)),
+                                sizeRandom=0.3, colorOverLife=smoke, erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)),
+                                softEdge=0.3, seed=73, **billow, **still)},
+            blend="alpha", position=fly)
+    e.track("particles", "smoke column", 2.6, hit_end,
+            {"emitter": emitter(rate=keys((0, 0), (0.25, 22), (1.0, 22), (1.3, 0)), shape="sphere", radius=0.3,
+                                direction="up", speedMin=1.0, speedMax=1.6, lifeMin=1.4, lifeMax=1.8,
+                                gravity=[0, 0.8, 0], drag=0.8, turbulence=0.8, spinMin=-20, spinMax=20,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (1, 1.6)), sizeRandom=0.3,
+                                colorOverLife=smoke, erosionOverLife=keys((0, 0), (0.6, 0.15), (1, 1)),
+                                softEdge=0.3, seed=75, **billow, **still)},
+            blend="alpha", position=(fly[0], fly[1] - 0.3, 0))
+    e.track("particles", "floor glow", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=1.8, lifeMax=1.8, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 3.0, "smooth"), (0.08, 6.5, "smooth"), (1, 5.0)),
+                                colorOverLife=keys((0, (2.0, 0.9, 0.3, 0.9)), (0.15, (1.6, 0.5, 0.1, 0.6)),
+                                                   (1, (0.4, 0.08, 0.0, 0))),
+                                texture="glow", seed=77, **flat, **still)},
+            position=ground)
+    e.track("particles", "ground embers", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.05, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=2.5, lifeMax=2.5, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 2.4, "smooth"), (0.1, 3.0)),
+                                colorOverLife=keys((0, (2.4, 0.9, 0.2, 0)), (0.04, (2.4, 0.9, 0.2, 1)),
+                                                   (0.4, (1.6, 0.35, 0.05, 0.8)), (1, (0.6, 0.08, 0.0, 0))),
+                                texture="scorch", seed=79, **flat, **still)},
+            position=ground)
+    e.track("particles", "ground shock", 2.6, 3.3,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.02, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=0.5, lifeMax=0.5, gravity=[0, 0, 0], drag=0,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (1, 5.5)),
+                                colorOverLife=keys((0, (2.0, 1.0, 0.4, 0.9)), (1, (0.6, 0.2, 0.05, 0))),
+                                texture="ring", seed=81, **flat, **still)},
+            position=(fly[0], 0.03, 0))
+    e.track("particles", "impact flash", 2.6, 3.1,
+            {"emitter": emitter(rate=0, burstCount=1, burstTime=0.0, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=0.35, lifeMax=0.35, gravity=[0, 0, 0], drag=0, sizeRandom=0,
+                                sizeOverLife=keys((0, 2.0, "smooth"), (0.2, 4.5, "smooth"), (1, 5.0)),
+                                colorOverLife=keys((0, (3.0, 2.6, 2.0, 0.8)), (0.3, (2.0, 0.9, 0.3, 0.35)),
+                                                   (1, (0.6, 0.15, 0.0, 0))),
+                                texture="glow", seed=83, **still)},
             position=fly)
-    e.track("particles", "explosion flames", 2.6, 3.8,
-            {"emitter": emitter(rate=0, burstCount=200, burstTime=0.0, shape="sphere", radius=0.3,
-                                direction="outward", speedMin=3.5, speedMax=7.5, lifeMin=0.55, lifeMax=1.15,
-                                gravity=[0, 1.6, 0], drag=2.6, turbulence=1.5, spinMin=-90, spinMax=90,
-                                sizeOverLife=keys((0, 0.4, "smooth"), (0.35, 1.0, "smooth"), (1, 1.2)),
-                                sizeRandom=0.4, colorOverLife=hot, texture="smoke", seed=73, **still)},
-            fade=(0, 0.3), position=fly)
-    e.track("particles", "explosion smoke", 2.6, 4.2,
-            {"emitter": emitter(rate=keys((0, 0), (0.15, 25), (0.5, 0)), burstCount=40, burstTime=0.08,
-                                shape="sphere", radius=0.4, direction="outward", speedMin=1.0, speedMax=2.4,
-                                lifeMin=1.3, lifeMax=2.0, gravity=[0, 0.9, 0], drag=2.0, turbulence=0.8,
-                                spinMin=-30, spinMax=30, sizeOverLife=keys((0, 0.4, "smooth"), (1, 1.4)),
-                                sizeRandom=0.35, colorOverLife=smoke_dark, texture="puffs", tilesX=4, tilesY=4,
-                                flipMode="life", shading="lit", erosionOverLife=keys((0, 0), (0.5, 0.1), (1, 1)),
-                                softEdge=0.25, seed=79, **still)},
-            blend="alpha", fade=(0, 0.4), position=fly)
-    e.track("particles", "explosion sparks", 2.6, 4.2,
-            {"emitter": emitter(rate=0, burstCount=110, burstTime=0.0, shape="sphere", radius=0.15,
-                                direction="outward", speedMin=3.0, speedMax=8.0, lifeMin=0.8, lifeMax=1.4,
-                                gravity=[0, -9, 0], drag=0.5, sizeOverLife=keys((0, 0.06), (1, 0.0)),
-                                colorOverLife=embers_col, orient="velocity", stretch=0.04, texture="spark",
-                                forceScale=0, collide=True, collisionRadius=0.02, seed=83)},
-            fade=(0, 0.3), position=fly)
-    e.track("mesh", "blast ring", 2.6, 3.3, {"model": "../models/shockwave.glb", "clipA": "expand", "loop": False,
-                                              "emissive": 2.2, "unlit": True},
-            blend="additive", fade=(0, 0.4), tint=(1.0, 0.45, 0.12, 1.0), position=fly, scale=(1.4, 1.4, 1.4))
-    e.track("particles", "drifting embers", 2.7, 4.2,
-            {"emitter": emitter(rate=keys((0, 70), (0.6, 0)), shape="sphere", radius=0.7, speedMin=0.2,
-                                speedMax=0.8, lifeMin=0.8, lifeMax=1.4, gravity=[0, 0.9, 0], drag=0.4,
-                                turbulence=2.0, sizeOverLife=keys((0, 0.05), (1, 0.0)), colorOverLife=embers_col,
-                                texture="dot", seed=89, **still)},
-            fade=(0, 0.4), position=fly)
-    e.track("collider", "floor", 0.0, 4.2, {"shape": "plane", "bounce": 0.35, "friction": 0.3})
+    e.track("particles", "fireball", 2.6, 4.4,
+            {"emitter": emitter(rate=0, burstCount=70, burstTime=0.0, shape="sphere", radius=0.25,
+                                direction="outward", speedMin=2.5, speedMax=5.5, lifeMin=0.8, lifeMax=1.4,
+                                gravity=[0, 1.5, 0], drag=3.5, turbulence=1.0, spinMin=-40, spinMax=40,
+                                sizeOverLife=keys((0, 0.5, "smooth"), (0.25, 1.3, "smooth"), (1, 1.6)),
+                                sizeRandom=0.35, colorOverLife=blast, flipMode="life",
+                                erosionOverLife=keys((0, 0), (0.5, 0.1), (1, 0.8)), softEdge=0.3, seed=85,
+                                **flames, **still)},
+            blend="alpha", position=fly)
+    e.track("particles", "fireball core", 2.6, 4.0,
+            {"emitter": emitter(rate=0, burstCount=24, burstTime=0.08, shape="sphere", radius=0.2,
+                                direction="outward", speedMin=1.5, speedMax=3.0, lifeMin=0.6, lifeMax=1.0,
+                                gravity=[0, 1.8, 0], drag=3.0, turbulence=1.0, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.4, "smooth"), (0.3, 0.9, "smooth"), (1, 1.0)),
+                                sizeRandom=0.3, colorOverLife=core, flipMode="life", seed=87, **flames, **still)},
+            position=fly)
+    e.track("particles", "burning debris", 2.6, 4.4,
+            {"emitter": emitter(rate=0, burstCount=16, burstTime=0.0, shape="hemisphere", radius=0.2,
+                                direction="outward", speedMin=3.0, speedMax=6.0, lifeMin=0.9, lifeMax=1.4,
+                                gravity=[0, -7, 0], drag=0.3, spinMin=-180, spinMax=180,
+                                sizeOverLife=keys((0, 0.25), (1, 0.08)), sizeRandom=0.3, colorOverLife=fire,
+                                flipMode="loop", flipFps=20, forceScale=0, collide=True, collisionRadius=0.05,
+                                seed=89, **flames)},
+            position=fly)
+    e.track("particles", "debris sparks", 2.6, hit_end,
+            {"emitter": emitter(rate=0, burstCount=140, burstTime=0.0, shape="sphere", radius=0.15,
+                                direction="outward", speedMin=4.0, speedMax=10.0, lifeMin=0.7, lifeMax=1.5,
+                                gravity=[0, -9, 0], drag=0.5, sizeOverLife=keys((0, 0.07), (1, 0.0)),
+                                colorOverLife=sparks_col, orient="velocity", stretch=0.06, texture="spark",
+                                forceScale=0, collide=True, collisionRadius=0.02, seed=91)},
+            position=fly)
+    e.track("particles", "ground fire", 2.6, 4.6,
+            {"emitter": emitter(rate=keys((0, 0), (0.15, 60), (1.0, 40), (1.6, 0)), shape="ring", radius=0.7,
+                                coneAngle=90, direction="up", speedMin=0.4, speedMax=0.9, lifeMin=0.3, lifeMax=0.6,
+                                gravity=[0, 1.5, 0], drag=0.5, turbulence=1.5, spinMin=-60, spinMax=60,
+                                sizeOverLife=keys((0, 0.28, "smooth"), (1, 0.08)), sizeRandom=0.4,
+                                colorOverLife=fire, flipMode="loop", flipFps=20, seed=93, **flames, **still)},
+            position=(fly[0], 0.05, 0))
+    e.track("particles", "drifting embers", 2.7, hit_end,
+            {"emitter": emitter(rate=keys((0, 90), (1.0, 30), (1.6, 0)), shape="sphere", radius=0.8, speedMin=0.2,
+                                speedMax=0.8, lifeMin=1.2, lifeMax=2.2, gravity=[0, 0.9, 0], drag=0.4,
+                                turbulence=2.5, sizeOverLife=keys((0, 0.045), (1, 0.0)), colorOverLife=embers_col,
+                                texture="spark", seed=95, **still)},
+            position=fly)
+
+    e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.35, "friction": 0.3})
     e.track("sound", "gather", 0.0, 1.2, {"file": "../sounds/sparkle.wav", "volume": 0.5, "pitch": 0.8})
     e.track("sound", "held crackle", 0.6, 1.6, {"file": "../sounds/whoosh.wav", "volume": 0.4, "pitch": 0.55,
                                                 "loop": True})
     e.track("sound", "release", 1.6, 2.4, {"file": "../sounds/whoosh.wav", "volume": 1.0, "pitch": 1.2})
     e.track("sound", "flight", 2.0, 2.6, {"file": "../sounds/whoosh.wav", "volume": 0.45, "pitch": 1.5,
                                           "loop": True})
-    e.track("sound", "impact", 2.6, 4.2, {"file": "../sounds/impact.wav", "volume": 1.0})
-    e.track("events", "gameplay", 0.0, 4.2, {"events": [
+    e.track("sound", "impact", 2.6, D, {"file": "../sounds/impact.wav", "volume": 1.0})
+    e.track("events", "gameplay", 0.0, D, {"events": [
         {"time": 0.0, "name": "cast_begin", "payload": ""},
         {"time": 1.6, "name": "launch", "payload": "speed=12"},
         {"time": 2.6, "name": "impact", "payload": "damage=60;radius=2.0"}]})

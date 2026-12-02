@@ -35,6 +35,9 @@ struct EditorOptions {
 	int select = -1;			///< track index to select
 	std::string curve;			///< property id for the curve view
 	std::vector<std::string> commands;	///< run after loading, in order
+	bool camera = false;		///< use the view below instead of framing the effect
+	glm::vec3 cameraTarget{ 0.f };
+	float cameraDistance = 7.f, cameraYaw = 35.f, cameraPitch = 22.f;
 	int width = 1440, height = 900;
 	bool validation = false;
 	/// Scripted input, one step per frame, before the frame's update:
