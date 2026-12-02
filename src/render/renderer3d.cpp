@@ -366,16 +366,19 @@ bool Renderer3D::createPipelines(std::string& error)
 		in.pVertexBindingDescriptions = b;
 		in.vertexAttributeDescriptionCount = 7;
 		in.pVertexAttributeDescriptions = a;
-		// Solid models hide each other by depth; the see-through modes only test it.
+		// The see-through modes only test depth. Alpha mesh particles at full
+		// alpha are solid and hide each other by it, in a pipeline of their own.
 		for (int i = 0; i < kBlendModeCount; ++i)
 			m_particleMeshPipe[i] = makePipeline(partMeshVS, partMeshFS, m_particleLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
-				writesDepth(BlendMode(i)) || BlendMode(i) == BlendMode::Alpha);
+				writesDepth(BlendMode(i)));
+		m_particleMeshSolid = makePipeline(partMeshVS, partMeshFS, m_particleLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+			int(BlendMode::Alpha), true);
 	}
 
 	for (VkShaderModule m : { lineVS, lineFS, meshVS, meshFS, partVS, partFS, partMeshVS, partMeshFS })
 		vkDestroyShaderModule(m_dev.device, m, nullptr);
 
-	bool ok = m_linePipe && m_meshOpaque;
+	bool ok = m_linePipe && m_meshOpaque && m_particleMeshSolid;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
 	if (!ok)
@@ -604,6 +607,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 					part.node[1] = rows[1];
 					part.node[2] = rows[2];
 					part.texture = m_white->set;
+					part.seeThrough = part.base.a < 0.999f || (mat && mat->blend);
 					if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(pc.model->images.size())
 						&& pc.model->images[mat->baseColorImage])
 						part.texture = pc.model->images[mat->baseColorImage]->set;
@@ -614,7 +618,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 			pc.model = nullptr;
 		}
 		pc.partCount = uint32_t(m_particleParts.size()) - pc.partFirst;
-		for (uint32_t i : order) {
+		auto write = [&](uint32_t i) {
 			const ParticleVisual& v = list.particles[i];
 			glm::vec4 turn(v.vel, v.rotation);
 			if (pc.model) {
@@ -623,8 +627,27 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 			}
 			inst[written++] = { glm::vec4(v.pos, v.size), v.color, turn,
 				glm::vec4(v.frame, v.erosion, particleRandom(v.id), 0.f) };
+		};
+		// Alpha mesh particles at full alpha go first, writing depth; the
+		// fading ones follow, back to front, and only test it.
+		const bool split = pc.model && b.blend == BlendMode::Alpha && b.shading != ParticleShading::Rim
+			&& b.tint.a >= 0.999f;
+		auto solid = [&](uint32_t i) { return list.particles[i].color.a >= 0.999f; };
+		if (split) {
+			for (uint32_t i : order)
+				if (solid(i)) write(i);
+			if (written > pc.first) {
+				ParticleCmd sc = pc;
+				sc.count = written - pc.first;
+				sc.solid = true;
+				m_particleCmds.push_back(sc);
+				pc.first = written;
+			}
 		}
+		for (uint32_t i : order)
+			if (!split || !solid(i)) write(i);
 		pc.count = written - pc.first;
+		pc.solid = false;
 		m_particleCmds.push_back(pc);
 	}
 
@@ -745,6 +768,14 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		}
 		for (uint32_t i = 0; i < c.partCount; ++i) {
 			const ParticlePart& part = m_particleParts[c.partFirst + i];
+			if (c.solid) {
+				// pipelines share the layout: the sets and buffers stay bound
+				VkPipeline pp = part.seeThrough ? p : m_particleMeshSolid;
+				if (pp != bound) {
+					vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pp);
+					bound = pp;
+				}
+			}
 			push.base = part.base;
 			push.node[0] = part.node[0];
 			push.node[1] = part.node[1];
@@ -781,7 +812,7 @@ void Renderer3D::shutdown()
 		f.instances.destroy(m_dev);
 		f.lines.destroy(m_dev);
 	}
-	for (VkPipeline p : { m_linePipe, m_meshOpaque })
+	for (VkPipeline p : { m_linePipe, m_meshOpaque, m_particleMeshSolid })
 		if (p) vkDestroyPipeline(m_dev.device, p, nullptr);
 	for (int i = 0; i < kBlendModeCount; ++i)
 		for (VkPipeline p : { m_meshPipe[i], m_particlePipe[i], m_particleMeshPipe[i] })

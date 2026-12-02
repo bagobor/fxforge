@@ -561,7 +561,7 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 	} else if (name == "add-stage") {
 		const float at = args.empty() ? snapTime(m_player.time()) : float(std::atof(args[0].c_str()));
 		for (const Stage& s : m_doc.effect.stages)
-			if (std::abs(s.start - at) < 1e-4f) { status("A stage already starts there", true); return; }
+			if (std::abs(s.start - at) < kMinStageLength) { status("A stage already starts there", true); return; }
 		const int i = m_doc.effect.addStage(at);
 		m_doc.select(0);
 		m_doc.sel.stage = i;

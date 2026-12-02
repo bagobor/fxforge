@@ -275,6 +275,9 @@ struct Track {
 /// A crossfade overlaps the loop's last seconds with its first: the end
 /// fades out as the start fades in, so a lap is that much shorter and joins
 /// up without a seam.
+/// The shortest a stage can be: one particle step.
+inline constexpr float kMinStageLength = 1.f / 60.f;
+
 struct Stage {
 	std::string name = "stage";
 	float start = 0.f;
@@ -316,8 +319,13 @@ struct Effect {
 	float effectCrossfade() const;
 	/// Adds a stage starting at a time (kept in order); returns its index.
 	int addStage(float start, const std::string& name = {});
-	/// Puts the stages in start order, keeping each inside the effect.
-	void sortStages();
+	/// Puts the stages in start order, keeping each inside the effect and at
+	/// least kMinStageLength after the one before (as far as they fit), so
+	/// every stage can be reached. `follow`, if given, is a stage index that
+	/// is updated to where that stage ends up.
+	void sortStages(int* follow = nullptr);
+	/// Whether sortStages would change nothing.
+	bool stagesSettled() const;
 
 	bool operator==(const Effect&) const = default;
 };

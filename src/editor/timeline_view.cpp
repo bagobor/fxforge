@@ -408,13 +408,15 @@ void TimelineView::mouseDrag(const MouseEvent& e)
 		return;
 	}
 	if (m_drag == Drag::Stage) {
-		// between its neighbours, so the order never changes mid-drag
+		// between its neighbours, so the order never changes mid-drag and
+		// every stage stays at least a step long
 		std::vector<Stage>& st = doc.effect.stages;
 		if (m_dragStage < 0 || m_dragStage >= int(st.size())) return;
 		const size_t i = size_t(m_dragStage);
-		const float lo = i > 0 ? st[i - 1].start + 1.f / 60.f : 0.f;
-		const float hi = i + 1 < st.size() ? st[i + 1].start - 1.f / 60.f : doc.effect.duration;
-		st[i].start = std::clamp(snap(m_origStart + t - m_grabTime), lo, std::max(lo, hi));
+		const float lo = i > 0 ? st[i - 1].start + kMinStageLength : 0.f;
+		const float hi = (i + 1 < st.size() ? st[i + 1].start : doc.effect.duration) - kMinStageLength;
+		if (hi < lo) return;	// no room to move
+		st[i].start = std::clamp(snap(m_origStart + t - m_grabTime), lo, hi);
 		return;
 	}
 	Track* tr = doc.effect.find(m_dragTrack);

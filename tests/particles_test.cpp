@@ -738,10 +738,42 @@ TEST_CASE("emission scales the rate, and a system can take over another's partic
 	CHECK(next.particles().front().id == full.nextId() + 1000);
 	const size_t mine = next.particles().size(), theirs = full.particles().size();
 	const uint32_t theirFirst = full.particles().front().id;
-	next.absorb(full);
+	ParticleSystem copy = next, theirCopy = full;
+	next.absorb(full, p.maxParticles);
 	CHECK(full.particles().empty());
 	REQUIRE(next.particles().size() == mine + theirs);
 	CHECK(next.particles()[mine].id == theirFirst);
 	next.simulateTo(p, 0.6f, still);	// they move on with the new system
 	CHECK(next.particles().size() > mine + theirs);
+
+	// Past the emitter's cap, the ones closest to dying go: here the
+	// older system's.
+	REQUIRE(int(mine) + 10 < p.maxParticles);
+	copy.absorb(theirCopy, int(mine) + 10);
+	REQUIRE(copy.particles().size() == mine + 10);
+	float oldestKept = 0.f;
+	for (const Particle& q : copy.particles()) oldestKept = std::max(oldestKept, q.age);
+	CHECK(copy.particles()[mine].id != theirFirst);	// the first of theirs was the oldest
+	CHECK(oldestKept < 1.f);
+}
+
+TEST_CASE("a burst that finds the emitter full waits for room")
+{
+	EmitterParams p;
+	p.rate.constant = 0.f;
+	p.burstCount = 10;
+	p.burstTime = 0.f;
+	p.burstInterval = 0.1f;
+	p.maxParticles = 10;
+	p.lifeMin.constant = p.lifeMax.constant = 0.25f;
+	auto still = [](float) { return glm::mat4(1.f); };
+	ParticleSystem s;
+	s.reset(3);
+	s.simulateTo(p, 0.2f, still);
+	CHECK(s.particles().size() == 10);	// the first burst, still alive
+	// They die at about 0.27; the bursts due at 0.1 and 0.2 then fire
+	// instead of waiting for the one at 0.3.
+	s.simulateTo(p, 0.29f, still);
+	CHECK(s.particles().size() == 10);
+	for (const Particle& q : s.particles()) CHECK(q.age < 0.05f);
 }

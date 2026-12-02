@@ -165,7 +165,8 @@ public:
 
 	/// Takes over another system's particles (which keep their ids); `other`
 	/// is left empty. Its emitter stops: only what is in the air moves on.
-	void absorb(ParticleSystem& other);
+	/// Past `maxParticles` the ones closest to dying are dropped.
+	void absorb(ParticleSystem& other, int maxParticles);
 
 	const std::vector<Particle>& particles() const { return m_particles; }
 	uint32_t nextId() const { return m_nextId; }

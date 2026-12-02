@@ -357,8 +357,12 @@ std::shared_ptr<const EmitSurface> AssetCache::emitSurface(const std::string& na
 {
 	const auto m = model(name, error);
 	if (!m) return nullptr;
-	auto& surface = m_surfaces[m.get()];
-	if (!surface) surface = buildEmitSurface(*m);
+	SurfaceEntry& entry = m_surfaces[resolve(name)];
+	if (!entry.surface || entry.model != m) {
+		entry.model = m;
+		entry.surface = buildEmitSurface(*m);
+	}
+	const auto& surface = entry.surface;
 	if (surface->empty()) {
 		if (error) *error = "no triangles in " + name;
 		return nullptr;
@@ -398,7 +402,7 @@ std::shared_ptr<const ModelImage> AssetCache::texture(const std::string& name, s
 void AssetCache::invalidate(const std::string& name)
 {
 	const std::string path = resolve(name);
-	if (auto it = m_models.find(path); it != m_models.end()) m_surfaces.erase(it->second.get());
+	m_surfaces.erase(path);
 	m_models.erase(path);
 	m_bakes.erase(path);
 	m_textures.erase(path);

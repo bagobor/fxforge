@@ -3,6 +3,7 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
+#include <numeric>
 #include <cmath>
 
 namespace fx {
@@ -472,8 +473,10 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, dt) : 0.f;
 		const bool due = m_bursts == 0 ? p.burstTime < t1 + 1e-6f
 			: (interval > 0.f && p.burstTime + interval * float(m_bursts) < t1 + 1e-6f);
-		if (due) {
-			const int room = std::max(0, p.maxParticles - int(m_particles.size()));
+		// A burst that finds the emitter full waits for room rather than
+		// being lost.
+		const int room = std::max(0, p.maxParticles - int(m_particles.size()));
+		if (due && room > 0) {
 			for (int i = 0, n = std::min(p.burstCount, room); i < n; ++i)
 				emit(p, now, emitter, emitterVel, m_rng.unit());
 			++m_bursts;
@@ -494,11 +497,25 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 	m_time = float(m_steps) * dt - m_shift;
 }
 
-void ParticleSystem::absorb(ParticleSystem& other)
+void ParticleSystem::absorb(ParticleSystem& other, int maxParticles)
 {
 	m_particles.insert(m_particles.end(), other.m_particles.begin(), other.m_particles.end());
 	m_nextId = std::max(m_nextId, other.m_nextId);
 	other.m_particles.clear();
+	const size_t cap = size_t(std::max(0, maxParticles));
+	if (m_particles.size() <= cap) return;
+	// Over the cap: drop the ones closest to dying, keeping the rest in order.
+	std::vector<uint32_t> byLeft(m_particles.size());
+	std::iota(byLeft.begin(), byLeft.end(), 0u);
+	auto left = [&](uint32_t i) { return m_particles[i].life - m_particles[i].age; };
+	std::nth_element(byLeft.begin(), byLeft.begin() + std::ptrdiff_t(cap), byLeft.end(),
+		[&](uint32_t a, uint32_t b) { return left(a) > left(b) || (left(a) == left(b) && a < b); });
+	std::vector<char> keep(m_particles.size(), 0);
+	for (size_t k = 0; k < cap; ++k) keep[byLeft[k]] = 1;
+	size_t w = 0;
+	for (size_t i = 0; i < m_particles.size(); ++i)
+		if (keep[i]) m_particles[w++] = m_particles[i];
+	m_particles.resize(w);
 }
 
 void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime)

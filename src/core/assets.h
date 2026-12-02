@@ -64,7 +64,11 @@ private:
 	std::map<std::string, std::shared_ptr<const Model>> m_models;
 	std::map<std::string, std::shared_ptr<const BakeCache>> m_bakes;
 	std::map<std::string, std::shared_ptr<const ModelImage>> m_textures;
-	std::map<const Model*, std::shared_ptr<const EmitSurface>> m_surfaces;
+	struct SurfaceEntry {
+		std::shared_ptr<const Model> model;	///< the model it was built from: a reload builds it again
+		std::shared_ptr<const EmitSurface> surface;
+	};
+	std::map<std::string, SurfaceEntry> m_surfaces;	///< by resolved path
 	std::map<std::string, std::string> m_failed;	///< resolved path -> error, so a missing file is not retried every frame
 	uint64_t m_generation = 1;
 };

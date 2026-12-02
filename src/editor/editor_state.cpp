@@ -51,12 +51,9 @@ void Document::commit()
 {
 	// Stage starts edited out of order (in the inspector) settle here, when
 	// no edit is in progress.
-	auto byStart = [](const Stage& a, const Stage& b) { return a.start < b.start; };
-	if (!std::is_sorted(effect.stages.begin(), effect.stages.end(), byStart)) {
-		const Stage selected = sel.stage >= 0 && sel.stage < int(effect.stages.size()) ? effect.stages[size_t(sel.stage)] : Stage{};
-		effect.sortStages();
-		for (size_t i = 0; i < effect.stages.size(); ++i)
-			if (effect.stages[i] == selected) sel.stage = int(i);
+	// So do stages left on top of each other or past a shortened effect.
+	if (!effect.stagesSettled()) {
+		effect.sortStages(&sel.stage);
 		refresh();
 	}
 	std::string now = saveEffectString(effect);

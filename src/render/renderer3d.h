@@ -72,6 +72,7 @@ private:
 		glm::vec4 base;
 		glm::vec4 node[3];	///< rows of the node's rest matrix
 		VkDescriptorSet texture;
+		bool seeThrough;	///< its material blends, so it never writes depth
 	};
 	struct ParticleCmd {
 		VkDescriptorSet texture;
@@ -81,6 +82,7 @@ private:
 		glm::vec4 params, up, atlas;	///< as the shaders' PARTICLE_BATCH
 		uint32_t first, count;
 		uint32_t partFirst, partCount;	///< into m_particleParts
+		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
 	};
 
 	bool createPipelines(std::string& error);
@@ -102,6 +104,7 @@ private:
 	VkPipeline m_meshPipe[kBlendModeCount]{};
 	VkPipeline m_particlePipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
+	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	std::unique_ptr<GpuTexture> m_white;

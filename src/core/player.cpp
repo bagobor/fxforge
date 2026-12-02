@@ -349,6 +349,14 @@ namespace {
 		const float len = glm::length(up);
 		return len > 1e-6f ? up / len : glm::vec3(0.f, 1.f, 0.f);
 	}
+
+	/// Whether two versions of a force or collider track push particles the
+	/// same way: what buildEnvironment reads, not the name, colour or solo.
+	bool sameOnParticles(const Track& a, const Track& b)
+	{
+		return a.enabled == b.enabled && a.start == b.start && a.end == b.end && a.fadeIn == b.fadeIn
+			&& a.fadeOut == b.fadeOut && a.weight == b.weight && a.transform == b.transform && a.data == b.data;
+	}
 }
 
 void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
@@ -402,7 +410,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 		bool same = true;
 		for (const Track& t : m_effect->tracks) {
 			if (!t.affector() || !t.enabled) continue;
-			same = same && n < m_affectors.size() && m_affectors[n] == t;
+			same = same && n < m_affectors.size() && sameOnParticles(m_affectors[n], t);
 			++n;
 		}
 		if (!same || n != m_affectors.size()) {
@@ -503,7 +511,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 					const float from = j.from - t.start;
 					if (t.start <= j.from + eps && t.end >= j.from - eps && from >= s.sim.time() - 1e-4f) {
 						s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt, fadeOut(j.from - j.overlap, j.overlap));
-						s.head.absorb(s.sim);
+						s.head.absorb(s.sim, p->emitter.maxParticles);
 					}
 					s.sim = std::move(s.head);
 					s.head = ParticleSystem();
@@ -520,7 +528,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			// A crossfade cut short (nextStage): what its lap has in the air
 			// carries on.
 			if (s.headLive && !(fading && s.headFade == m_fade.id)) {
-				s.sim.absorb(s.head);
+				s.sim.absorb(s.head, p->emitter.maxParticles);
 				s.head = ParticleSystem();
 				s.headLive = false;
 			}

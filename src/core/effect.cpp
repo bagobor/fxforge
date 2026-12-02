@@ -4,6 +4,7 @@
 #include <glm/gtx/euler_angles.hpp>
 
 #include <algorithm>
+#include <numeric>
 #include <iterator>
 
 namespace fx {
@@ -177,16 +178,49 @@ int Effect::addStage(float start, const std::string& name)
 	s.start = std::clamp(start, 0.f, duration);
 	s.name = name.empty() ? "stage " + std::to_string(stages.size() + 1) : name;
 	stages.push_back(s);
-	sortStages();
-	for (size_t i = 0; i < stages.size(); ++i)
-		if (stages[i].start == s.start && stages[i].name == s.name) return int(i);
-	return int(stages.size()) - 1;
+	int index = int(stages.size()) - 1;
+	sortStages(&index);
+	return index;
 }
 
-void Effect::sortStages()
+void Effect::sortStages(int* follow)
 {
-	for (Stage& s : stages) s.start = std::clamp(s.start, 0.f, duration);
-	std::stable_sort(stages.begin(), stages.end(), [](const Stage& a, const Stage& b) { return a.start < b.start; });
+	std::vector<size_t> order(stages.size());
+	std::iota(order.begin(), order.end(), size_t(0));
+	auto clamped = [&](size_t i) { return std::clamp(stages[i].start, 0.f, duration); };
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return clamped(a) < clamped(b); });
+	std::vector<Stage> sorted;
+	sorted.reserve(stages.size());
+	int moved = -1;
+	for (size_t k = 0; k < order.size(); ++k) {
+		sorted.push_back(stages[order[k]]);
+		sorted.back().start = clamped(order[k]);
+		if (follow && int(order[k]) == *follow) moved = int(k);
+	}
+	// Pull stages that start together apart: forward from the first, then
+	// back from the effect's end for those pushed past it (the last one
+	// keeps a step before the end).
+	for (size_t i = 1; i < sorted.size(); ++i)
+		sorted[i].start = std::max(sorted[i].start, sorted[i - 1].start + kMinStageLength);
+	for (size_t i = sorted.size(); i-- > 0;) {
+		const float limit = (i + 1 < sorted.size() ? sorted[i + 1].start : duration) - kMinStageLength;
+		sorted[i].start = std::max(0.f, std::min(sorted[i].start, limit));
+	}
+	stages = std::move(sorted);
+	if (follow && moved >= 0) *follow = moved;
+}
+
+bool Effect::stagesSettled() const
+{
+	// With a little slack, so float rounding in sortStages never makes it
+	// look unsettled again.
+	const bool fit = float(stages.size()) * kMinStageLength <= duration;
+	const float gap = fit ? kMinStageLength - 1e-4f : 0.f;
+	for (size_t i = 0; i < stages.size(); ++i) {
+		if (stages[i].start < 0.f || stages[i].start > duration - gap) return false;
+		if (i > 0 && stages[i].start - stages[i - 1].start < gap) return false;
+	}
+	return true;
 }
 
 bool Effect::anySolo() const

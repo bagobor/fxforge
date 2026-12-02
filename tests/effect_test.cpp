@@ -99,6 +99,46 @@ TEST_CASE("effects survive a JSON round trip")
 	CHECK(saveEffectString(back) == text);
 }
 
+TEST_CASE("stages that start together are pulled apart")
+{
+	Effect e;
+	e.duration = 3.f;
+	e.stages = { { "a", 1.f }, { "b", 2.f }, { "c", 2.5f }, { "d", 2.f } };
+	CHECK_FALSE(e.stagesSettled());
+	int follow = 3;	// "d"
+	e.sortStages(&follow);
+	REQUIRE(e.stages.size() == 4);
+	CHECK(e.stages[1].name == "b");
+	CHECK(e.stages[2].name == "d");
+	CHECK(follow == 2);
+	CHECK(e.stages[2].start == doctest::Approx(2.f + kMinStageLength));
+	CHECK(e.stagesSettled());
+	for (int i = 0; i < 4; ++i) CHECK(e.stageAt(e.stages[size_t(i)].start) == i);
+
+	// A shorter effect piles the late stages at its end: each keeps a step.
+	e.duration = 1.5f;
+	CHECK_FALSE(e.stagesSettled());
+	e.sortStages();
+	CHECK(e.stagesSettled());
+	CHECK(e.stages.back().start <= 1.5f - kMinStageLength + 1e-5f);
+	for (int i = 0; i < 4; ++i) {
+		CHECK(e.stageAt(e.stages[size_t(i)].start) == i);
+		CHECK(e.stageEnd(i) - e.stages[size_t(i)].start >= kMinStageLength - 1e-4f);
+	}
+	// Sorting again changes nothing.
+	const std::vector<Stage> once = e.stages;
+	e.sortStages();
+	CHECK(e.stages == once);
+
+	// A stage added where one starts still gets its own index.
+	Effect f;
+	f.duration = 2.f;
+	f.addStage(1.f, "x");
+	const int y = f.addStage(1.f, "y");
+	CHECK(f.stages[size_t(y)].name == "y");
+	CHECK(f.stages[0].start != f.stages[1].start);
+}
+
 TEST_CASE("stages survive a round trip and load in order")
 {
 	Effect e = sampleEffect();
@@ -127,7 +167,7 @@ TEST_CASE("stages survive a round trip and load in order")
 	CHECK(back.stages[0].name == "a");
 	CHECK(back.stages[0].start == 0.f);
 	CHECK(back.stages[1].loop);
-	CHECK(back.stages[2].start == 2.f);
+	CHECK(back.stages[2].start == doctest::Approx(2.f - kMinStageLength));	// a step before the end
 	// Effects without stages write none, and no crossfades they do not have.
 	CHECK(saveEffectString(sampleEffect()).find("stages") == std::string::npos);
 	CHECK(saveEffectString(sampleEffect()).find("rossfade") == std::string::npos);
