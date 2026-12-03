@@ -167,7 +167,7 @@ if(FXFORGE_BUILD_EDITOR)
 	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw)
 
 	# vsd-render (bagobor/vsd-render): the default viewport backend. It draws
-	# the lit, shadowed scene; Renderer3D draws the rest into its scene pass.
+	# the lit, shadowed scene; Renderer3D draws the rest over it.
 	# For a local checkout: -DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>.
 	if(FXFORGE_VSD)
 		# One copy of cgltf and stb_image: fxcore compiles their

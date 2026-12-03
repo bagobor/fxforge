@@ -243,10 +243,6 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = fs;
 	stages[1].pName = "main";
-	const int32_t linear = m_target.linear ? 1 : 0;
-	VkSpecializationMapEntry entry{ 0, 0, sizeof(int32_t) };
-	VkSpecializationInfo spec{ 1, &entry, sizeof(linear), &linear };
-	stages[1].pSpecializationInfo = &spec;
 
 	VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
 	ia.topology = topo;
@@ -265,9 +261,10 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	ds.depthWriteEnable = depthWrite ? VK_TRUE : VK_FALSE;
 	ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
-	// blend: -1 opaque, else fx::BlendMode
+	// blend: -2 depth only (no colour), -1 opaque, else fx::BlendMode
 	VkPipelineColorBlendAttachmentState cb{};
-	cb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+	cb.colorWriteMask = blend == -2 ? 0
+		: VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 	cb.colorBlendOp = cb.alphaBlendOp = VK_BLEND_OP_ADD;
 	cb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
 	cb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -378,11 +375,13 @@ bool Renderer3D::createPipelines(std::string& error)
 		in.vertexAttributeDescriptionCount = 2;
 		in.pVertexAttributeDescriptions = a;
 		m_linePipe = makePipeline(lineVS, lineFS, m_lineLayout, in, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, int(BlendMode::Alpha), false);
+		m_groundDepth = makePipeline(lineVS, lineFS, m_lineLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, -2, true);
 	}
 	// meshes
 	{
 		const VkPipelineVertexInputStateCreateInfo in = vertexInput(&kMeshBinding, 1, kMeshAttributes, 5);
 		m_meshOpaque = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, -1, true);
+		m_meshDepth = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, -2, true);
 		for (int i = 0; i < kBlendModeCount; ++i)
 			m_meshPipe[i] = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
 				writesDepth(BlendMode(i)));
@@ -420,7 +419,7 @@ bool Renderer3D::createPipelines(std::string& error)
 	for (VkShaderModule m : { lineVS, lineFS, meshVS, meshFS, partVS, partFS, partMeshVS, partMeshFS })
 		vkDestroyShaderModule(m_dev.device, m, nullptr);
 
-	bool ok = m_linePipe && m_meshOpaque && m_particleMeshSolid;
+	bool ok = m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
 	if (!ok)
@@ -430,7 +429,7 @@ bool Renderer3D::createPipelines(std::string& error)
 
 void Renderer3D::destroyPipelines()
 {
-	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid }) {
+	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth }) {
 		if (*p) vkDestroyPipeline(m_dev.device, *p, nullptr);
 		*p = VK_NULL_HANDLE;
 	}
@@ -692,7 +691,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 			const MeshNodeDraw& nd = md.nodes[ni];
 			if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()))
 				continue;
-			if (frame.skipNode && frame.skipNode(mi, ni))
+			const bool depthOnly = frame.skipNode && frame.skipNode(mi, ni);
+			if (depthOnly && !(frame.depthOnlyNode && frame.depthOnlyNode(mi, ni)))
 				continue;
 			for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
 				MeshCmd c{};
@@ -710,7 +710,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 				c.blend = md.blend;
 				c.opaque = md.blend == BlendMode::Cutout
 					|| (md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend));
-				c.castsShadow = !md.unlit && covers(md.blend) && c.color.a >= 0.5f;
+				c.castsShadow = !depthOnly && !md.unlit && covers(md.blend) && c.color.a >= 0.5f;
+				c.depthOnly = depthOnly;
 				c.texture = m_white->set;
 				if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(g->images.size()) && g->images[mat->baseColorImage])
 					c.texture = g->images[mat->baseColorImage]->set;
@@ -720,8 +721,9 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 			}
 		}
 	}
-	// opaque first, then transparent back to front
+	// depth only, then opaque, then transparent back to front
 	std::stable_sort(m_meshCmds.begin(), m_meshCmds.end(), [](const MeshCmd& a, const MeshCmd& b) {
+		if (a.depthOnly != b.depthOnly) return a.depthOnly;
 		if (a.opaque != b.opaque) return a.opaque;
 		if (!a.opaque) return a.depth > b.depth;
 		return false;
@@ -849,6 +851,15 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	}
 	if (frame.lines)
 		all.insert(all.end(), frame.lines->begin(), frame.lines->end());
+	m_lineCount = uint32_t(all.size());
+	m_groundCount = 0;
+	if (frame.groundDepth > 0.f) {
+		const float h = frame.groundDepth;
+		const glm::vec4 c(0.f);
+		for (glm::vec2 v : { glm::vec2(-h, -h), glm::vec2(h, -h), glm::vec2(h, h), glm::vec2(-h, -h), glm::vec2(h, h), glm::vec2(-h, h) })
+			all.push_back({ { v.x, 0.f, v.y }, c });
+		m_groundCount = 6;
+	}
 	const size_t lineBytes = std::max<size_t>(all.size(), 1) * sizeof(LineVertex);
 	if (f.linesCapacity < lineBytes) {
 		m_ctx->waitIdle();
@@ -856,7 +867,6 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	}
 	if (!all.empty())
 		std::memcpy(f.lines.mapped, all.data(), all.size() * sizeof(LineVertex));
-	m_lineCount = uint32_t(all.size());
 }
 
 void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
@@ -881,6 +891,15 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	vkCmdSetScissor(cmd, 0, 1, &rect);
 	const VkDeviceSize zero = 0;
 
+	// what another renderer drew: depth only, so the effect is hidden behind it
+	if (m_groundCount) {
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_groundDepth);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
+		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
+		vkCmdDraw(cmd, m_groundCount, 1, m_lineCount, 0);
+		++m_drawCalls;
+	}
+
 	// grid and guide lines under the effect
 	if (m_lineCount) {
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
@@ -893,7 +912,8 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
 	for (const MeshCmd& c : m_meshCmds) {
-		VkPipeline p = c.opaque && c.blend != BlendMode::Cutout ? m_meshOpaque : m_meshPipe[int(c.blend)];
+		VkPipeline p = c.depthOnly ? m_meshDepth
+			: c.opaque && c.blend != BlendMode::Cutout ? m_meshOpaque : m_meshPipe[int(c.blend)];
 		if (p != bound) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 0, 1, &f.set, 0, nullptr);

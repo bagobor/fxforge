@@ -154,18 +154,20 @@ backends:
   appearing or going builds a new renderer, as it changes vsd's passes; transforms and tints are
   updated per frame with `setObjectTransform` / `editMaterial`, and the scene is rebuilt only when a
   new node or model appears. Everything else (particles, skinned or emissive or see-through
-  meshes, gizmo lines, the axes) is drawn by `Renderer3D` inside vsd's scene pass through
-  `setSceneDraw`, with pipelines built for that pass and a specialization constant that makes the
-  shaders write linear colour for vsd's tonemap. vsd's sRGB tonemap is Reinhard over the whole
-  frame, which would show white at half, so those colours are first expanded by its inverse
-  (alpha-aware, gain capped at 8): one layer shows as it does in the window. Additive stacks still
-  come out dimmer than in `classic`, which sums display colours and clips: a sum of linear light
-  cannot be matched per fragment.
+  meshes, gizmo lines, the axes) is drawn by `Renderer3D` after vsd's frame, in a render pass of
+  the backend's own on the image's UNORM view (the bytes the window shows) with its own depth
+  buffer. The shaders write display colours there exactly as into the window, so effects look as
+  in `classic`; drawn inside vsd's HDR scene pass instead, they went through its Reinhard
+  tonemap, which shows white at half and dims additive stacks. Depth comes from a prepass in the
+  same render pass: vsd's solid mesh nodes (`Renderer3DFrame::depthOnlyNode`) and its ground
+  (`groundDepth`) are drawn with colour writes off, so effects behind them are hidden. Glass
+  writes no depth, as in `classic`. vsd's shadow pass still calls `Renderer3D::recordShadow`
+  through `setShadowDraw`, so Renderer3D's casters shadow vsd's meshes and ground.
 - `classic`: `Renderer3D` straight into the window pass, clearing the rectangle to the effect's
   preview background.
 
 `Renderer3D` targets any render pass (`setTarget`) and can skip the mesh nodes another backend
-draws (`Renderer3DFrame::skipNode`).
+draws (`Renderer3DFrame::skipNode`), or draw them to depth only (`depthOnlyNode`).
 
 Pipelines: grid lines, meshes (one vertex layout with joints and weights; skinning from a storage
 buffer palette), sprite particles (instanced quads) and mesh particles (a model's primitives

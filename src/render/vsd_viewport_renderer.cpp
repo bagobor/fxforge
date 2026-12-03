@@ -25,6 +25,7 @@ static_assert(kFrames == vsd::Renderer::kFramesInFlight,
 
 /// Half the ground plane's side, as the classic grid.
 constexpr float kGroundHalf = 10.f;
+constexpr VkFormat kEffectsDepth = VK_FORMAT_D32_SFLOAT;
 /// The key light sits this far from the camera's target, towards Renderer3D's light.
 constexpr float kLightDistance = 14.f;
 const glm::vec3 kLightDir = glm::normalize(glm::vec3(0.4f, 1.f, 0.6f));
@@ -90,11 +91,19 @@ private:
 		VkImage image = VK_NULL_HANDLE;
 		VkDeviceMemory memory = VK_NULL_HANDLE;
 		VkImageView srgb = VK_NULL_HANDLE;	///< what vsd renders through
-		VkImageView unorm = VK_NULL_HANDLE;	///< what the blit samples: the sRGB bytes as they are
+		VkImageView unorm = VK_NULL_HANDLE;	///< what the blit samples and effects draw in: the sRGB bytes as they are
 		VkDescriptorSet set = VK_NULL_HANDLE;
+		VkImage depth = VK_NULL_HANDLE;	///< the effects pass's
+		VkDeviceMemory depthMemory = VK_NULL_HANDLE;
+		VkImageView depthView = VK_NULL_HANDLE;
+		VkFramebuffer effects = VK_NULL_HANDLE;	///< unorm + depth
 	};
 
 	bool createBlit(std::string& error);
+	/// The pass Renderer3D draws effects in, after vsd's frame: on the
+	/// target's UNORM view, so in display colours as in the window, with a
+	/// depth buffer of its own.
+	bool createEffectsPass(std::string& error);
 	bool createTargets(VkExtent2D extent);
 	void destroyTargets();
 	/// A scene with `wanted` placed as this frame has them and `preload`
@@ -102,8 +111,8 @@ private:
 	/// the current renderer when there is one.
 	bool build(const std::map<SlotKey, const MeshDraw*>& wanted, const std::map<SlotKey, const MeshDraw*>& preload,
 		VkExtent2D extent);
-	/// Points vsd's hooks at Renderer3D: its draws into the scene pass, its
-	/// casters into the shadow cubes.
+	/// Points Renderer3D at the effects pass and vsd's shadow hook at
+	/// Renderer3D's casters.
 	bool hook();
 	/// The mesh as a vsd model. Glass (`glass` > 0, frosted by `frost`) is
 	/// baked into its parts' materials, as vsd fixes transparency when it
@@ -139,6 +148,7 @@ private:
 	VkDescriptorSetLayout m_blitSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE;
 	VkPipeline m_blit = VK_NULL_HANDLE;
+	VkRenderPass m_effectsPass = VK_NULL_HANDLE;
 	VkDescriptorPool m_blitPool = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
@@ -172,7 +182,7 @@ bool VsdViewportRenderer::init(vk::Context& ctx, std::string& error)
 	m_ctx = &ctx;
 	if (!m_r3d.init(ctx, error))
 		return false;
-	if (!createBlit(error))
+	if (!createBlit(error) || !createEffectsPass(error))
 		return false;
 	try {
 		vsd::ExternalDevice external;
@@ -289,6 +299,64 @@ bool VsdViewportRenderer::createBlit(std::string& error)
 	return true;
 }
 
+bool VsdViewportRenderer::createEffectsPass(std::string& error)
+{
+	VkAttachmentDescription att[2]{};
+	att[0].format = VK_FORMAT_R8G8B8A8_UNORM;
+	att[0].samples = VK_SAMPLE_COUNT_1_BIT;
+	att[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;	// vsd's frame
+	att[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	att[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[0].initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;	// vsd's final layout
+	att[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	att[1].format = kEffectsDepth;
+	att[1].samples = VK_SAMPLE_COUNT_1_BIT;
+	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	att[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	att[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	att[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+	VkAttachmentReference color{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+	VkAttachmentReference depth{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+	VkSubpassDescription sub{};
+	sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	sub.colorAttachmentCount = 1;
+	sub.pColorAttachments = &color;
+	sub.pDepthStencilAttachment = &depth;
+	VkSubpassDependency deps[2]{};
+	// after vsd's writes to the image (and the last use of the depth buffer)
+	deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+	deps[0].dstSubpass = 0;
+	deps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+		| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+	deps[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+	deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+		| VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+	deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+		| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+	// before the window pass samples it
+	deps[1].srcSubpass = 0;
+	deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+	deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+	deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+	deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+	VkRenderPassCreateInfo rpci{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
+	rpci.attachmentCount = 2;
+	rpci.pAttachments = att;
+	rpci.subpassCount = 1;
+	rpci.pSubpasses = &sub;
+	rpci.dependencyCount = 2;
+	rpci.pDependencies = deps;
+	if (vkCreateRenderPass(m_ctx->device().device, &rpci, nullptr, &m_effectsPass) != VK_SUCCESS) {
+		error = "effects render pass";
+		return false;
+	}
+	return true;
+}
+
 bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 {
 	const vk::Device& d = m_ctx->device();
@@ -323,6 +391,33 @@ bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 		vci.format = VK_FORMAT_R8G8B8A8_UNORM;
 		vkCreateImageView(d.device, &vci, nullptr, &t.unorm);
 
+		// the effects pass's depth buffer
+		ici.flags = 0;
+		ici.format = kEffectsDepth;
+		ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		if (vkCreateImage(d.device, &ici, nullptr, &t.depth) != VK_SUCCESS)
+			return false;
+		vkGetImageMemoryRequirements(d.device, t.depth, &req);
+		mai.allocationSize = req.size;
+		mai.memoryTypeIndex = vk::findMemoryType(d, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		if (vkAllocateMemory(d.device, &mai, nullptr, &t.depthMemory) != VK_SUCCESS)
+			return false;
+		vkBindImageMemory(d.device, t.depth, t.depthMemory, 0);
+		vci.image = t.depth;
+		vci.format = kEffectsDepth;
+		vci.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+		vkCreateImageView(d.device, &vci, nullptr, &t.depthView);
+		const VkImageView views[2] = { t.unorm, t.depthView };
+		VkFramebufferCreateInfo fci{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+		fci.renderPass = m_effectsPass;
+		fci.attachmentCount = 2;
+		fci.pAttachments = views;
+		fci.width = extent.width;
+		fci.height = extent.height;
+		fci.layers = 1;
+		if (!t.unorm || !t.depthView || vkCreateFramebuffer(d.device, &fci, nullptr, &t.effects) != VK_SUCCESS)
+			return false;
+
 		VkDescriptorImageInfo ii{ m_sampler, t.unorm, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 		VkWriteDescriptorSet w{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 		w.dstSet = t.set;
@@ -339,6 +434,14 @@ void VsdViewportRenderer::destroyTargets()
 {
 	const VkDevice dev = m_ctx->device().device;
 	for (Target& t : m_targets) {
+		if (t.effects) vkDestroyFramebuffer(dev, t.effects, nullptr);
+		if (t.depthView) vkDestroyImageView(dev, t.depthView, nullptr);
+		if (t.depth) vkDestroyImage(dev, t.depth, nullptr);
+		if (t.depthMemory) vkFreeMemory(dev, t.depthMemory, nullptr);
+		t.effects = VK_NULL_HANDLE;
+		t.depthView = VK_NULL_HANDLE;
+		t.depth = VK_NULL_HANDLE;
+		t.depthMemory = VK_NULL_HANDLE;
 		if (t.srgb) vkDestroyImageView(dev, t.srgb, nullptr);
 		if (t.unorm) vkDestroyImageView(dev, t.unorm, nullptr);
 		if (t.image) vkDestroyImage(dev, t.image, nullptr);
@@ -601,20 +704,16 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 
 bool VsdViewportRenderer::hook()
 {
-	const vsd::Renderer::SceneDrawTarget t = m_renderer->sceneDrawTarget();
+	// Effects draw after vsd's frame, in display colours as the classic
+	// backend draws them in the window, so they look the same; vsd's
+	// tonemap would dim and flatten them.
 	Renderer3DTarget r3d;
-	r3d.renderPass = t.renderPass;
-	r3d.subpass = t.subpass;
-	r3d.samples = t.samples;
-	r3d.linear = true;
+	r3d.renderPass = m_effectsPass;
 	std::string error;
 	if (!m_r3d.setTarget(r3d, error)) {
 		std::cerr << "fxforge: " << error << "\n";
 		return false;
 	}
-	m_renderer->setSceneDraw([this](VkCommandBuffer cmd) {
-		m_r3d.record(cmd, VkRect2D{ { 0, 0 }, m_extent }, nullptr);
-	});
 
 	// Without shadow pipelines Renderer3D's meshes just cast no shadow.
 	const vsd::Renderer::ShadowDrawTarget st = m_renderer->shadowDrawTarget();
@@ -760,7 +859,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	if (frame.grid)
 		++m_vsdDraws;
 
-	// Renderer3D: everything vsd does not draw, into vsd's scene pass.
+	// Renderer3D: everything vsd does not draw, after vsd's frame. What vsd
+	// drew solid, and its ground, only write depth, to hide effects behind them.
 	const OrbitCamera& camera = *frame.camera;
 	const float aspect = float(extent.width) / float(extent.height);
 	Renderer3DFrame f;
@@ -772,6 +872,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	f.grid = frame.grid ? GridLines::Axes : GridLines::None;
 	f.lightDir = kLightDir;
 	f.skipNode = [&mine](size_t mi, size_t ni) { return mi < mine.size() && ni < mine[mi].size() && mine[mi][ni]; };
+	f.depthOnlyNode = [&list](size_t mi, size_t) { return list.meshes[mi].glass <= 0.f; };
+	f.groundDepth = frame.grid ? kGroundHalf : 0.f;
 	m_r3d.prepare(f);
 
 	vsd::FrameContext fc;
@@ -789,6 +891,20 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		m_drawn = true;
 	} catch (const std::exception& e) {
 		std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+	}
+	if (m_drawn) {
+		const Target& t = m_targets[m_frame];
+		VkClearValue clears[2]{};
+		clears[1].depthStencil = { 1.f, 0 };
+		VkRenderPassBeginInfo rpbi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+		rpbi.renderPass = m_effectsPass;
+		rpbi.framebuffer = t.effects;
+		rpbi.renderArea = { { 0, 0 }, m_extent };
+		rpbi.clearValueCount = 2;
+		rpbi.pClearValues = clears;
+		vkCmdBeginRenderPass(m_ctx->cmd(), &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+		m_r3d.record(m_ctx->cmd(), VkRect2D{ { 0, 0 }, m_extent }, nullptr);
+		vkCmdEndRenderPass(m_ctx->cmd());
 	}
 }
 
@@ -830,6 +946,8 @@ void VsdViewportRenderer::shutdown()
 	const VkDevice dev = m_ctx->device().device;
 	destroyTargets();
 	if (m_blit) vkDestroyPipeline(dev, m_blit, nullptr);
+	if (m_effectsPass) vkDestroyRenderPass(dev, m_effectsPass, nullptr);
+	m_effectsPass = VK_NULL_HANDLE;
 	if (m_blitLayout) vkDestroyPipelineLayout(dev, m_blitLayout, nullptr);
 	if (m_blitSetLayout) vkDestroyDescriptorSetLayout(dev, m_blitSetLayout, nullptr);
 	if (m_blitPool) vkDestroyDescriptorPool(dev, m_blitPool, nullptr);

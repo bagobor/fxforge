@@ -50,6 +50,5 @@ void main()
 		}
 	}
 	if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
-	c.rgb = plainColor(c.rgb, c.a, mode);
 	outColor = blendOutput(c, mode);
 }

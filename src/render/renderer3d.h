@@ -27,8 +27,6 @@ struct Renderer3DTarget {
 	VkRenderPass renderPass = VK_NULL_HANDLE;
 	uint32_t subpass = 0;
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-	/// A linear HDR target that is tonemapped later, instead of the window.
-	bool linear = false;
 
 	bool operator==(const Renderer3DTarget&) const = default;
 };
@@ -59,6 +57,12 @@ struct Renderer3DFrame {
 	/// Mesh nodes another renderer draws: (index into list->meshes, index into
 	/// that MeshDraw's nodes). May be empty.
 	std::function<bool(size_t mesh, size_t node)> skipNode;
+	/// Of the skipped nodes, those that still write depth (no colour), so
+	/// effects behind what the other renderer drew are hidden. May be empty.
+	std::function<bool(size_t mesh, size_t node)> depthOnlyNode;
+	/// Half the size of a ground square at y = 0 that writes depth only
+	/// (another renderer's ground); 0 for none.
+	float groundDepth = 0.f;
 };
 
 class Renderer3D {
@@ -125,6 +129,7 @@ private:
 		BlendMode blend;
 		bool opaque;
 		bool castsShadow;
+		bool depthOnly;	///< drawn by another renderer: depth, no colour
 		VkDescriptorSet texture;
 		float depth;
 	};
@@ -172,6 +177,7 @@ private:
 	VkPipeline m_particlePipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
+	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
 	Renderer3DShadowTarget m_shadowTarget;
 	VkPipeline m_meshShadow = VK_NULL_HANDLE, m_particleMeshShadow = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
@@ -187,6 +193,7 @@ private:
 	std::vector<ParticleCmd> m_particleCmds;
 	std::vector<ParticlePart> m_particleParts;
 	uint32_t m_lineCount = 0;
+	uint32_t m_groundCount = 0;	///< depth-only ground vertices, after the lines
 	uint32_t m_frame = 0;
 	size_t m_drawCalls = 0;
 };
