@@ -181,7 +181,7 @@ if(FXFORGE_BUILD_EDITOR)
 		set(VSD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 		FetchContent_Declare(vsd_render
 			GIT_REPOSITORY https://github.com/bagobor/vsd-render.git
-			GIT_TAG        3bed8f1fe96d8ef8fe134534e75d594aec4d6e46)  # bagobor/vsd-render PR 1 (scene-draw-hook)
+			GIT_TAG        a4cc0b7702991a5f84494f00e5c6c8c435e1df42)  # bagobor/vsd-render main (PR 1 merged)
 		FetchContent_MakeAvailable(vsd_render)
 		target_sources(fxrender PRIVATE
 			src/render/vsd_viewport_renderer.h src/render/vsd_viewport_renderer.cpp)
