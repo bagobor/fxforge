@@ -26,10 +26,15 @@ public:
 	void menu(const std::string& id, int index) override;
 
 private:
-	enum class Drag { None, Scrub, Move, TrimStart, TrimEnd, Event, Stage, Pan };
+	enum class Drag { None, Scrub, Move, TrimStart, TrimEnd, Event, Stage, Pan, ScrollBar };
+	static constexpr float kScrollBarWidth = 10.f;	///< the rows' scroll bar, at the right edge
 
 	float contentX0() const { return m_area.x0 + kHeaderWidth; }
 	float rowsTop() const { return m_area.y0 + kRulerHeight + kStageHeight; }
+	float rowsHeight() const;	///< all the rows together
+	float maxScroll() const;
+	/// The scroll bar's thumb; empty when every row fits.
+	Box scrollThumb() const;
 	int rowAt(float y) const;	///< track index, -1 for none
 	Box rowBox(int index) const;
 	void drawRuler(Painter& p, const Box& r);
@@ -44,6 +49,7 @@ private:
 	float m_origStart = 0.f, m_origEnd = 0.f, m_origEvent = 0.f;
 	float m_grabX = 0.f, m_origT0 = 0.f;
 	float m_scroll = 0.f;		///< rows scrolled, in pixels
+	float m_grabY = 0.f, m_origScroll = 0.f;
 	uint32_t m_menuTrack = 0;
 	int m_dragStage = -1;
 	std::vector<std::string> m_stageMenu;	///< the commands of the open stage menu

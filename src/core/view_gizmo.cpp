@@ -18,35 +18,19 @@ bool positive(ViewAxis a) { return (int(a) & 1) == 0; }
 
 glm::vec4 mixWhite(const glm::vec4& c, float t) { return glm::vec4(glm::mix(glm::vec3(c), glm::vec3(1.f), t), c.a); }
 
-void disc(std::vector<Shape>& out, glm::vec2 c, float r, const glm::vec4& color)
+/// A filled circle, with a border when borderWidth > 0. The editor draws it
+/// from a distance field, so it stays round and smooth at any size.
+void disc(std::vector<Shape>& out, glm::vec2 c, float r, const glm::vec4& color, const glm::vec4& border = glm::vec4(0.f),
+	float borderWidth = 0.f)
 {
-	const int n = 20;
-	for (int i = 0; i < n; ++i) {
-		const float a0 = float(i) / float(n) * glm::two_pi<float>();
-		const float a1 = float(i + 1) / float(n) * glm::two_pi<float>();
-		Shape s;
-		s.kind = Shape::Triangle;
-		s.a = c;
-		s.b = c + glm::vec2(std::cos(a0), std::sin(a0)) * r;
-		s.c = c + glm::vec2(std::cos(a1), std::sin(a1)) * r;
-		s.color = color;
-		out.push_back(s);
-	}
-}
-
-void ring(std::vector<Shape>& out, glm::vec2 c, float r, const glm::vec4& color, float width)
-{
-	const int n = 24;
-	for (int i = 0; i < n; ++i) {
-		const float a0 = float(i) / float(n) * glm::two_pi<float>();
-		const float a1 = float(i + 1) / float(n) * glm::two_pi<float>();
-		Shape s;
-		s.a = c + glm::vec2(std::cos(a0), std::sin(a0)) * r;
-		s.b = c + glm::vec2(std::cos(a1), std::sin(a1)) * r;
-		s.color = color;
-		s.width = width;
-		out.push_back(s);
-	}
+	Shape s;
+	s.kind = Shape::Disc;
+	s.a = c;
+	s.width = r;
+	s.color = color;
+	s.border = border;
+	s.borderWidth = borderWidth;
+	out.push_back(s);
 }
 
 } // namespace
@@ -146,9 +130,7 @@ std::vector<Shape> ViewGizmo::shapes(const glm::mat4& view, glm::vec2 center, Pi
 {
 	std::vector<Shape> out;
 	if (hover) {
-		// opaque: overlapping translucent triangles would show their seams
-		disc(out, center, radius + ball + 4.f, { 0.17f, 0.175f, 0.19f, 1.f });
-		ring(out, center, radius + ball + 4.f, { 0.26f, 0.27f, 0.3f, 1.f }, 1.f);
+		disc(out, center, radius + ball + 4.f, { 0.17f, 0.175f, 0.19f, 1.f }, { 0.26f, 0.27f, 0.3f, 1.f }, 1.f);
 	}
 
 	struct Item {
@@ -181,8 +163,7 @@ std::vector<Shape> ViewGizmo::shapes(const glm::mat4& view, glm::vec2 center, Pi
 			out.push_back(stem);
 			disc(out, it.at, r, c);
 		} else {
-			disc(out, it.at, r, glm::vec4(glm::vec3(c) * 0.35f, 0.9f));
-			ring(out, it.at, r, c, 1.5f);
+			disc(out, it.at, r, glm::vec4(glm::vec3(c) * 0.35f, 1.f), c, 1.5f);
 		}
 		if (positive(it.axis) || lit) {
 			Shape label;

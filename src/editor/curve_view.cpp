@@ -209,9 +209,7 @@ void CurveView::draw(Painter& p, const Box& area)
 		const bool sel = doc.sel.key == int(k);
 		for (int c = 0; c < n; ++c) {
 			const glm::vec2 kp{ x, yOf(keyValue(*prop, k, c)) };
-			const float r = sel ? 5.f : 4.f;
-			p.rect({ kp.x - r, kp.y - r, kp.x + r, kp.y + r }, sel ? theme::accent : theme::bg);
-			p.frame({ kp.x - r, kp.y - r, kp.x + r, kp.y + r }, componentColor(*prop, c));
+			p.circle(kp, sel ? 5.5f : 4.5f, sel ? theme::accent : theme::bg, componentColor(*prop, c), 1.5f);
 		}
 		if (sel) {
 			const char* names[] = { "step", "linear", "smooth" };

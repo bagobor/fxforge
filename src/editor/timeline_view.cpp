@@ -67,10 +67,35 @@ Box TimelineView::rowBox(int i) const
 	return { m_area.x0, y, m_area.x1, y + kRowHeight };
 }
 
+float TimelineView::rowsHeight() const
+{
+	return float(m_app.doc().effect.tracks.size()) * kRowHeight;
+}
+
+float TimelineView::maxScroll() const
+{
+	return std::max(0.f, rowsHeight() - (m_area.y1 - rowsTop()) + 8.f);
+}
+
+Box TimelineView::scrollThumb() const
+{
+	const float visible = m_area.y1 - rowsTop();
+	if (maxScroll() <= 0.f || visible <= 0.f)
+		return {};
+	const float total = visible + maxScroll();
+	const float len = std::max(visible * visible / total, 16.f);
+	if (len + 4.f >= visible)
+		return {};	// rows too short to carry a thumb
+	const float top = rowsTop() + (visible - len) * (m_scroll / maxScroll());
+	return { m_area.x1 - kScrollBarWidth + 2.f, top + 2.f, m_area.x1 - 3.f, top + len - 2.f };
+}
+
 void TimelineView::draw(Painter& p, const Box& area)
 {
 	m_area = area;
 	Document& doc = m_app.doc();
+	// tracks deleted or the panel grown since the last scroll
+	m_scroll = std::clamp(m_scroll, 0.f, maxScroll());
 	p.rect(area, theme::panel);
 
 	// track rows
@@ -85,6 +110,9 @@ void TimelineView::draw(Painter& p, const Box& area)
 	const float endX = doc.view.toX(doc.effect.duration, contentX0());
 	if (endX < area.x1)
 		p.rect({ std::max(endX, contentX0()), rows.y0, area.x1, rows.y1 }, theme::withAlpha(theme::border, 0.45f));
+	// the scroll bar, over the rows' right edge
+	if (const Box thumb = scrollThumb(); thumb.h() > 0.f)
+		p.roundRect(thumb, theme::withAlpha(theme::text, m_drag == Drag::ScrollBar ? 0.5f : 0.3f), 2.5f);
 	p.popClip();
 
 	drawRuler(p, { area.x0, area.y0, area.x1, area.y0 + kRulerHeight });
@@ -166,8 +194,15 @@ void TimelineView::drawStages(Painter& p, const Box& r)
 		}
 		const bool selected = doc.sel.track == 0 && doc.sel.stage == int(i);
 		if (selected) p.frame(seg, theme::text);
-		const std::string label = std::to_string(i + 1) + " " + s.name + (s.loop ? "  (loop)" : "");
-		p.text({ seg.x0 + 6.f, r.y0, std::max(seg.x1 - 2.f, seg.x0 + 6.f), r.y1 }, label, theme::text, Align::Left, true);
+		// the longest label that fits the segment: the colour already says it loops
+		const float room = seg.x1 - seg.x0 - 10.f;
+		const std::string number = std::to_string(i + 1), named = number + " " + s.name;
+		for (const std::string& label : { s.loop ? named + "  (loop)" : named, named, number }) {
+			if (p.textWidth(label, true) <= room) {
+				p.text({ seg.x0 + 6.f, r.y0, seg.x1 - 2.f, r.y1 }, label, theme::text, Align::Left, true);
+				break;
+			}
+		}
 	}
 	p.popClip();
 	p.line({ r.x0, r.y1 - 0.5f }, { r.x1, r.y1 - 0.5f }, theme::border);
@@ -242,19 +277,20 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const bool audible = doc.effect.audible(t);
 	const glm::vec4 col = trackColor(int(t.type()));
 
-	p.rect(row, selected ? theme::withAlpha(theme::select, 0.35f) : (index % 2 ? theme::panelAlt : theme::panel));
+	const glm::vec4 rowBg = selected ? glm::mix(theme::panel, theme::select, 0.35f) : (index % 2 ? theme::panelAlt : theme::panel);
+	p.rect(row, rowBg);
 	p.line({ row.x0, row.y1 - 0.5f }, { row.x1, row.y1 - 0.5f }, theme::border);
 
 	// header: type chip, name, enable and solo toggles
 	const Box chip{ row.x0 + 6.f, row.y0 + 5.f, row.x0 + 20.f, row.y1 - 5.f };
-	p.rect(chip, audible ? col : theme::withAlpha(col, 0.35f));
+	p.roundRect(chip, audible ? col : theme::withAlpha(col, 0.35f), theme::radius);
 	p.text(chip, typeLetter(t.type()), theme::bg, Align::Center, true);
 	p.text({ chip.x1 + 6.f, row.y0, row.x0 + kHeaderWidth - 48.f, row.y1 }, t.name,
 		audible ? theme::text : theme::dim);
 	const Box en = toggleBox(row, 1), so = toggleBox(row, 0);
-	p.rect(en, t.enabled ? theme::withAlpha(theme::accent, 0.85f) : theme::field);
+	p.roundRect(en, t.enabled ? theme::withAlpha(theme::accent, 0.85f) : theme::field, theme::radius);
 	p.text(en, "E", t.enabled ? theme::bg : theme::dim, Align::Center, true);
-	p.rect(so, t.solo ? glm::vec4(0.95f, 0.85f, 0.3f, 1.f) : theme::field);
+	p.roundRect(so, t.solo ? glm::vec4(0.95f, 0.85f, 0.3f, 1.f) : theme::field, theme::radius);
 	p.text(so, "S", t.solo ? theme::bg : theme::dim, Align::Center, true);
 
 	// the clip
@@ -263,8 +299,14 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const float x1 = doc.view.toX(t.end, contentX0());
 	const Box bar{ x0, row.y0 + 3.f, std::max(x1, x0 + 2.f), row.y1 - 3.f };
 	glm::vec4 fill = col * glm::vec4(0.55f, 0.55f, 0.55f, 1.f);
-	if (!audible) fill = theme::withAlpha(fill, 0.35f);
-	p.rect(bar, fill);
+	// a muted bar fades into the row; opaque, as the border lies under the fill
+	if (!audible) fill = glm::mix(rowBg, fill, 0.35f);
+	// the border is drawn with the bar: a rounded box over a larger one
+	const float borderWidth = selected ? 1.5f : 1.f;
+	p.roundRect(bar, fill, theme::radius, selected ? theme::accent : theme::withAlpha(col, 0.9f), borderWidth);
+	// ramps and key ticks stay inside the border, clear of the round corners
+	const Box inside = bar.inset(borderWidth);
+	p.pushClip(inside);
 	if (t.type() != TrackType::Events) {
 		// fade ramps as lines from the bottom corner to the top
 		const float fi = t.fadeIn * doc.view.pxPerSec, fo = t.fadeOut * doc.view.pxPerSec;
@@ -272,27 +314,32 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 		if (fi > 1.f) p.line({ bar.x0, bar.y1 }, { bar.x0 + fi, bar.y0 }, ramp, 1.5f);
 		if (fo > 1.f) p.line({ bar.x1 - fo, bar.y0 }, { bar.x1, bar.y1 }, ramp, 1.5f);
 	}
-	p.frame(bar, selected ? theme::accent : theme::withAlpha(col, 0.9f));
 
 	// key ticks of the track's curves over track time
 	Track& mt = *doc.effect.find(t.id);
 	for (const Property& prop : trackProperties(mt)) {
-		if (!isCurve(prop) || prop.normalized)
+		// a clip too short for a tick inside its border shows none
+		if (inside.w() <= 2.f || !isCurve(prop) || prop.normalized)
 			continue;
 		const size_t n = keyCount(prop);
 		for (size_t k = 0; k < n; ++k) {
-			const float kx = doc.view.toX(t.start + keyTime(prop, k), contentX0());
+			// a key on the clip's edge is drawn just inside it
+			const float kx = std::clamp(doc.view.toX(t.start + keyTime(prop, k), contentX0()), inside.x0 + 1.f, inside.x1 - 1.f);
 			const bool sel = selected && prop.id == doc.sel.prop;
-			p.rect({ kx - 1.f, bar.y1 - 6.f, kx + 1.f, bar.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f));
+			p.roundRect({ kx - 1.f, inside.y1 - 6.f, kx + 1.f, inside.y1 - 1.f }, sel ? theme::key : theme::withAlpha(theme::text, 0.6f), 1.f);
 		}
 	}
+	p.popClip();
 	// events
 	if (const auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			const float ex = doc.view.toX(t.start + ev->events[i].time, contentX0());
 			const bool sel = selected && doc.sel.event == int(i);
-			p.diamond({ ex, row.y0 + kRowHeight * 0.5f }, 6.f, sel ? theme::accent : theme::key);
-			p.text({ ex + 8.f, row.y0, ex + 140.f, row.y1 }, ev->events[i].name, theme::text, Align::Left, true);
+			// a dark rim keeps the diamond apart from the bar's border and fill
+			const glm::vec2 at{ ex, row.y0 + kRowHeight * 0.5f };
+			p.diamond(at, 7.5f, theme::border);
+			p.diamond(at, 6.f, sel ? theme::accent : theme::key);
+			p.text({ ex + 10.f, row.y0, ex + 140.f, row.y1 }, ev->events[i].name, theme::text, Align::Left, true);
 		}
 	}
 	p.popClip();
@@ -320,6 +367,30 @@ void TimelineView::mouseDown(const MouseEvent& e)
 	}
 	if (e.pos.y < rowsTop()) {
 		stageMouseDown(e, t);
+		return;
+	}
+	// the scroll bar: drag the thumb, or click above or below it to jump there;
+	// off the thumb, a clip or event under the pointer keeps the click
+	auto overClip = [&] {
+		const int r = rowAt(e.pos.y);
+		if (r < 0) return false;
+		const Track& tr = doc.effect.tracks[size_t(r)];
+		if (const auto* ev = tr.as<EventTrackData>())
+			for (const EventKey& k : ev->events)
+				if (std::abs(e.pos.x - doc.view.toX(tr.start + k.time, cx)) <= 7.f) return true;
+		return e.pos.x >= doc.view.toX(tr.start, cx) - 6.f && e.pos.x <= doc.view.toX(tr.end, cx) + 6.f;
+	};
+	const Box thumb = scrollThumb();
+	const bool onThumb = e.pos.y >= thumb.y0 - 2.f && e.pos.y <= thumb.y1 + 2.f;
+	if (e.button == 0 && thumb.h() > 0.f && e.pos.x >= m_area.x1 - kScrollBarWidth && (onThumb || !overClip())) {
+		if (!onThumb) {
+			const float visible = m_area.y1 - rowsTop(), len = thumb.h() + 4.f;
+			const float u = (e.pos.y - rowsTop() - len * 0.5f) / std::max(visible - len, 1.f);
+			m_scroll = std::clamp(u, 0.f, 1.f) * maxScroll();
+		}
+		m_drag = Drag::ScrollBar;
+		m_grabY = e.pos.y;
+		m_origScroll = m_scroll;
 		return;
 	}
 	const int row = rowAt(e.pos.y);
@@ -407,6 +478,14 @@ void TimelineView::mouseDrag(const MouseEvent& e)
 		m_app.seek(std::clamp(t, 0.f, doc.effect.duration));
 		return;
 	}
+	if (m_drag == Drag::ScrollBar) {
+		// the thumb follows the pointer: its free travel spans the whole scroll
+		const Box thumb = scrollThumb();
+		const float travel = (m_area.y1 - rowsTop()) - (thumb.h() + 4.f);
+		if (travel > 0.f)
+			m_scroll = std::clamp(m_origScroll + (e.pos.y - m_grabY) / travel * maxScroll(), 0.f, maxScroll());
+		return;
+	}
 	if (m_drag == Drag::Stage) {
 		// between its neighbours, so the order never changes mid-drag and
 		// every stage stays at least a step long
@@ -452,10 +531,10 @@ void TimelineView::mouseUp(const MouseEvent&)
 void TimelineView::wheel(glm::vec2 pos, float delta, const Modifiers& mods)
 {
 	Document& doc = m_app.doc();
-	if (pos.x < contentX0() || mods.shift) {
-		const float rowsH = float(doc.effect.tracks.size()) * kRowHeight;
-		const float visible = m_area.h() - kRulerHeight - kStageHeight;
-		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, std::max(0.f, rowsH - visible + 8.f));
+	// over the track names or the scroll bar, or with shift: scroll the rows
+	const bool onBar = pos.x >= m_area.x1 - kScrollBarWidth && pos.y >= rowsTop() && maxScroll() > 0.f;
+	if (pos.x < contentX0() || onBar || mods.shift) {
+		m_scroll = std::clamp(m_scroll - delta * kRowHeight, 0.f, maxScroll());
 		return;
 	}
 	doc.view.zoom(delta, pos.x, contentX0());
