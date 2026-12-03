@@ -21,6 +21,9 @@ layout(push_constant) uniform Draw {
 layout(location = 0) out vec3 vWorld;
 layout(location = 1) flat out int vView;
 layout(location = 2) out float vAlpha;
+layout(location = 3) out vec2 vUV;
+layout(location = 4) out vec4 vLocal;
+layout(location = 5) flat out float vEdge;
 
 void main()
 {
@@ -41,6 +44,9 @@ void main()
 	vec4 world = pc.model * skin * vec4(inPos, 1.0);
 	vWorld = world.xyz;
 	vView = view;
-	vAlpha = 1.0;
+	vAlpha = pc.color.a;
+	vUV = inUV;
+	vLocal = vec4(0.0);
+	vEdge = 0.0;
 	gl_Position = shadow.faceViewProj[view] * world;
 }

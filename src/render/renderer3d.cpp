@@ -757,7 +757,9 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		pc.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
 		pc.first = written;
 		pc.partFirst = uint32_t(m_particleParts.size());
-		pc.castsShadow = covers(b.blend) && b.shading != ParticleShading::Unlit && b.tint.a >= 0.5f;
+		// Rim shading fades the middle out, unlit draws are light: only lit
+		// particles are solid enough to cast.
+		pc.castsShadow = covers(b.blend) && b.shading == ParticleShading::Lit && b.tint.a >= 0.5f;
 		if (b.mesh && (pc.model = model(b.mesh)) != nullptr && pc.model->vertices) {
 			const Model& m = *b.mesh;
 			m.globals(m.restPose(), globals);
@@ -995,6 +997,7 @@ void Renderer3D::recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewC
 			vkCmdBindIndexBuffer(cmd, c.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
 			boundModel = c.model;
 		}
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 1, 1, &c.texture, 0, nullptr);
 		MeshPush push{ c.world, c.color, c.emissive, glm::ivec4(c.jointOffset, int(c.blend), c.jointCount, pushedView) };
 		vkCmdPushConstants(cmd, m_meshLayout, stages, 0, sizeof(push), &push);
 		vkCmdDrawIndexed(cmd, c.prim->indexCount, 1, c.prim->firstIndex, c.prim->vertexOffset, 0);
@@ -1028,6 +1031,7 @@ void Renderer3D::recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewC
 			push.node[0] = part.node[0];
 			push.node[1] = part.node[1];
 			push.node[2] = part.node[2];
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 1, 1, &part.texture, 0, nullptr);
 			vkCmdPushConstants(cmd, m_particleLayout, stages, 0, sizeof(push), &push);
 			vkCmdDrawIndexed(cmd, part.prim->indexCount, c.count, part.prim->firstIndex, part.prim->vertexOffset, c.first);
 			++m_drawCalls;

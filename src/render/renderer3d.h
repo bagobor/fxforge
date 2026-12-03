@@ -84,9 +84,10 @@ public:
 	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
 
 	/// Records the frame's shadow casters into one view of the shadow target
-	/// (UINT32_MAX: every view, with multiview): meshes that are lit, not
-	/// unlit, in a covering blend mode and at least half opaque, and mesh
-	/// particles that are; sprites cast nothing. For view v the light is
+	/// (UINT32_MAX: every view, with multiview): meshes that are lit, in a
+	/// covering blend mode and at least half opaque, and lit mesh particles
+	/// that are; sprites cast nothing. Texels under half opacity after the base
+	/// texture, and eroded ones, cast nothing either. For view v the light is
 	/// v / 6, `faceViewProj` has `viewCount` matrices and `lightPos` a
 	/// position and far plane per light. After prepare(), in the shadow
 	/// target's pass, with the viewport set.

@@ -517,8 +517,10 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	}
 	m_slots = std::move(slots);
 	m_groundShown = true;
-	if (swapped)
+	if (swapped) {
+		m_failed = false;
 		return true;	// same passes, same hooks
+	}
 	if (!hook()) {
 		m_renderer.reset();
 		fallBack();
