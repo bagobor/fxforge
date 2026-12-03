@@ -69,7 +69,14 @@ private:
 	bool createBlit(std::string& error);
 	bool createTargets(VkExtent2D extent);
 	void destroyTargets();
-	bool build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent);
+	/// A scene with `wanted` placed as this frame has them and `preload`
+	/// hidden, keeping the slots of models still loaded. Swaps the scene of
+	/// the current renderer when there is one.
+	bool build(const std::map<SlotKey, const MeshDraw*>& wanted, const std::map<SlotKey, const MeshDraw*>& preload,
+		VkExtent2D extent);
+	/// Points vsd's hooks at Renderer3D: its draws into the scene pass, its
+	/// casters into the shadow cubes.
+	bool hook();
 	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh);
 	bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
 	bool opaqueImage(const std::shared_ptr<const Model>& model, int image);
@@ -146,7 +153,7 @@ bool VsdViewportRenderer::init(vk::Context& ctx, std::string& error)
 	}
 	// Build once now, so a missing shader or feature shows at start-up rather
 	// than as an empty viewport.
-	if (!build({}, { 64, 64 })) {
+	if (!build({}, {}, { 64, 64 })) {
 		error = "vsd-render could not build its renderer (see above)";
 		return false;
 	}
@@ -405,7 +412,8 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 	return built;
 }
 
-bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent)
+bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted,
+	const std::map<SlotKey, const MeshDraw*>& preload, VkExtent2D extent)
 {
 	// Forget the geometry of models that are gone.
 	for (auto it = m_meshes.begin(); it != m_meshes.end();)
@@ -451,24 +459,48 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 			if (n.node == key.second) nd = &n;
 		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world);
 	}
-	for (auto& [key, s] : m_slots) {
+	for (const auto& [key, md] : preload) {
 		if (wanted.count(key))
+			continue;
+		for (const MeshNodeDraw& n : md->nodes)
+			if (n.node == key.second) {
+				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden);
+				break;
+			}
+	}
+	for (auto& [key, s] : m_slots) {
+		if (wanted.count(key) || preload.count(key))
 			continue;
 		if (std::shared_ptr<const Model> model = s.model.lock())
 			if (s.mesh >= 0 && s.mesh < int(model->meshes.size()))
 				add(key, model, s.mesh, glm::vec4(-1.f), kHidden);
 	}
 
-	// One renderer per device at a time: the old one goes first.
-	m_renderer.reset();
 	m_failed = true;
+	// The current renderer takes the new scene and keeps its pipelines and
+	// shadow cubes: far quicker than a new one, which compiles every pipeline.
+	bool swapped = false;
+	if (m_renderer) {
+		try {
+			m_renderer->setScene(vsd::buildScene("fxforge", objects));
+			swapped = true;
+		} catch (const std::exception& e) {
+			// A scene setScene() cannot take, or one it failed half way through:
+			// a new renderer, below.
+			std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+		}
+	}
 	try {
-		vsd::RenderTarget target;
-		target.format = VK_FORMAT_R8G8B8A8_SRGB;
-		target.extent = extent;
-		target.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-		target.colorMode = vsd::ColorMode::Srgb;
-		m_renderer = std::make_unique<vsd::Renderer>(*m_device, config(), vsd::buildScene("fxforge", objects), target);
+		if (!swapped) {
+			// One renderer per device at a time: the old one goes first.
+			m_renderer.reset();
+			vsd::RenderTarget target;
+			target.format = VK_FORMAT_R8G8B8A8_SRGB;
+			target.extent = extent;
+			target.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			target.colorMode = vsd::ColorMode::Srgb;
+			m_renderer = std::make_unique<vsd::Renderer>(*m_device, config(), vsd::buildScene("fxforge", objects), target);
+		}
 	} catch (const std::exception& e) {
 		std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
 		// Kept without a renderer: the next attempt waits for a new mesh.
@@ -485,7 +517,19 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	}
 	m_slots = std::move(slots);
 	m_groundShown = true;
+	if (swapped)
+		return true;	// same passes, same hooks
+	if (!hook()) {
+		m_renderer.reset();
+		fallBack();
+		return false;
+	}
+	m_failed = false;
+	return true;
+}
 
+bool VsdViewportRenderer::hook()
+{
 	const vsd::Renderer::SceneDrawTarget t = m_renderer->sceneDrawTarget();
 	Renderer3DTarget r3d;
 	r3d.renderPass = t.renderPass;
@@ -495,14 +539,27 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	std::string error;
 	if (!m_r3d.setTarget(r3d, error)) {
 		std::cerr << "fxforge: " << error << "\n";
-		m_renderer.reset();
-		fallBack();
 		return false;
 	}
 	m_renderer->setSceneDraw([this](VkCommandBuffer cmd) {
 		m_r3d.record(cmd, VkRect2D{ { 0, 0 }, m_extent }, nullptr);
 	});
-	m_failed = false;
+
+	// Without shadow pipelines Renderer3D's meshes just cast no shadow.
+	const vsd::Renderer::ShadowDrawTarget st = m_renderer->shadowDrawTarget();
+	Renderer3DShadowTarget shadow;
+	shadow.renderPass = st.renderPass;
+	shadow.subpass = st.subpass;
+	shadow.colorAttachments = st.colorAttachmentCount;
+	shadow.multiview = st.multiview;
+	if (!m_r3d.setShadowTarget(shadow, error)) {
+		std::cerr << "fxforge: " << error << "\n";
+		m_renderer->setShadowDraw(nullptr);
+		return true;
+	}
+	m_renderer->setShadowDraw([this](VkCommandBuffer cmd, const vsd::Renderer::ShadowDrawContext& c) {
+		m_r3d.recordShadow(cmd, c.view, c.viewCount, c.faceViewProj, c.lightPos);
+	});
 	return true;
 }
 
@@ -515,6 +572,7 @@ void VsdViewportRenderer::fallBack()
 	std::string error;
 	if (!m_r3d.setTarget(window, error))
 		std::cerr << "fxforge: " << error << "\n";
+	m_r3d.setShadowTarget(Renderer3DShadowTarget{}, error);
 }
 
 void VsdViewportRenderer::prepare(const ViewportFrame& frame)
@@ -551,6 +609,21 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		}
 	}
 
+	// What the effect can draw later: built now, hidden, so the scene need
+	// not change when it appears.
+	std::map<SlotKey, const MeshDraw*> preload;
+	if (frame.preload)
+		for (const MeshDraw& md : frame.preload->meshes)
+			for (const MeshNodeDraw& nd : md.nodes) {
+				const SlotKey key{ md.trackId, nd.node };
+				if (wanted.count(key) || preload.count(key) || !drawnByVsd(md, nd))
+					continue;
+				preload[key] = &md;
+				auto it = m_slots.find(key);
+				if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh)
+					rebuild = true;
+			}
+
 	if (extent.width != m_extent.width || extent.height != m_extent.height) {
 		m_ctx->waitIdle();
 		destroyTargets();
@@ -558,12 +631,12 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 			destroyTargets();
 			return;
 		}
-		if (m_renderer && !rebuild)
+		if (m_renderer)
 			m_renderer->setTargetExtent(extent);
 	}
 	if (rebuild) {
 		m_ctx->waitIdle();
-		build(wanted, extent);
+		build(wanted, preload, extent);
 	}
 	if (!m_renderer) {
 		// vsd could not build: Renderer3D draws everything into the window.

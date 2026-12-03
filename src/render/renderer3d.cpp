@@ -14,6 +14,11 @@
 #include "particle_mesh_frag.h"
 #include "particle_mesh_vert.h"
 #include "particle_vert.h"
+#include "mesh_shadow_vert.h"
+#include "mesh_shadow_mv_vert.h"
+#include "particle_mesh_shadow_vert.h"
+#include "particle_mesh_shadow_mv_vert.h"
+#include "shadow_frag.h"
 
 namespace fx {
 
@@ -55,6 +60,54 @@ bool writesDepth(BlendMode blend)
 	return blend == BlendMode::Cutout;
 }
 
+/// Blend modes that cover what is behind them, so can cast a shadow.
+bool covers(BlendMode blend)
+{
+	return blend == BlendMode::Alpha || blend == BlendMode::Cutout || blend == BlendMode::Premultiplied;
+}
+
+// shadow_common.glsl's Shadow block.
+constexpr uint32_t kShadowLights = 8;
+struct ShadowUBO {
+	glm::mat4 faceViewProj[kShadowLights * 6];
+	glm::vec4 lightPos[kShadowLights];
+};
+
+// Vertex layouts: meshes, and mesh particles (a model's vertices with the
+// particles as instances).
+const VkVertexInputBindingDescription kMeshBinding{ 0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX };
+const VkVertexInputAttributeDescription kMeshAttributes[5] = {
+	{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, pos) },
+	{ 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, normal) },
+	{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ModelVertex, uv) },
+	{ 3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(ModelVertex, joints) },
+	{ 4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ModelVertex, weights) },
+};
+const VkVertexInputBindingDescription kParticleMeshBindings[2] = {
+	{ 0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
+	{ 1, sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
+};
+const VkVertexInputAttributeDescription kParticleMeshAttributes[7] = {
+	{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, pos) },
+	{ 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, normal) },
+	{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ModelVertex, uv) },
+	{ 3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, posSize) },
+	{ 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, color) },
+	{ 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, velRot) },
+	{ 6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, extra) },
+};
+
+VkPipelineVertexInputStateCreateInfo vertexInput(const VkVertexInputBindingDescription* bindings, uint32_t bindingCount,
+	const VkVertexInputAttributeDescription* attributes, uint32_t attributeCount)
+{
+	VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+	in.vertexBindingDescriptionCount = bindingCount;
+	in.pVertexBindingDescriptions = bindings;
+	in.vertexAttributeDescriptionCount = attributeCount;
+	in.pVertexAttributeDescriptions = attributes;
+	return in;
+}
+
 constexpr uint32_t kMaxTextureSets = 512;
 
 } // namespace
@@ -67,7 +120,7 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 	m_target.renderPass = ctx.renderPass();
 
 	VkDescriptorPoolSize sizes[] = {
-		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, vk::Context::kFramesInFlight },
+		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * vk::Context::kFramesInFlight },
 		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, vk::Context::kFramesInFlight },
 		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextureSets },
 	};
@@ -81,7 +134,7 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 		return false;
 	}
 
-	VkDescriptorSetLayoutBinding frameBindings[2]{};
+	VkDescriptorSetLayoutBinding frameBindings[3]{};
 	frameBindings[0].binding = 0;
 	frameBindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	frameBindings[0].descriptorCount = 1;
@@ -90,8 +143,12 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 	frameBindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 	frameBindings[1].descriptorCount = 1;
 	frameBindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	frameBindings[2].binding = 2;
+	frameBindings[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	frameBindings[2].descriptorCount = 1;
+	frameBindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	VkDescriptorSetLayoutCreateInfo dslci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-	dslci.bindingCount = 2;
+	dslci.bindingCount = 3;
 	dslci.pBindings = frameBindings;
 	vkCreateDescriptorSetLayout(m_dev.device, &dslci, nullptr, &m_frameLayout);
 
@@ -114,6 +171,8 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 
 	for (FrameData& f : m_frames) {
 		f.camera.create(m_dev, sizeof(CameraUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+		f.shadow.create(m_dev, sizeof(ShadowUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+		std::memset(f.shadow.mapped, 0, sizeof(ShadowUBO));
 		ensure(f.joints, f.jointsCapacity, 64 * sizeof(glm::mat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 		ensure(f.instances, f.instancesCapacity, 1024 * sizeof(ParticleInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 		ensure(f.lines, f.linesCapacity, 1024 * sizeof(LineVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -145,7 +204,8 @@ void Renderer3D::writeFrameSet(FrameData& f)
 {
 	VkDescriptorBufferInfo cam{ f.camera.buffer, 0, VK_WHOLE_SIZE };
 	VkDescriptorBufferInfo joints{ f.joints.buffer, 0, VK_WHOLE_SIZE };
-	VkWriteDescriptorSet w[2]{};
+	VkDescriptorBufferInfo shadow{ f.shadow.buffer, 0, VK_WHOLE_SIZE };
+	VkWriteDescriptorSet w[3]{};
 	w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 	w[0].dstSet = f.set;
 	w[0].dstBinding = 0;
@@ -156,7 +216,10 @@ void Renderer3D::writeFrameSet(FrameData& f)
 	w[1].dstBinding = 1;
 	w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 	w[1].pBufferInfo = &joints;
-	vkUpdateDescriptorSets(m_dev.device, 2, w, 0, nullptr);
+	w[2] = w[0];
+	w[2].dstBinding = 2;
+	w[2].pBufferInfo = &shadow;
+	vkUpdateDescriptorSets(m_dev.device, 3, w, 0, nullptr);
 }
 
 void Renderer3D::ensure(vk::Buffer& buf, size_t& capacity, size_t bytes, VkBufferUsageFlags usage)
@@ -318,19 +381,7 @@ bool Renderer3D::createPipelines(std::string& error)
 	}
 	// meshes
 	{
-		VkVertexInputBindingDescription b{ 0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX };
-		VkVertexInputAttributeDescription a[5] = {
-			{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, pos) },
-			{ 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, normal) },
-			{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ModelVertex, uv) },
-			{ 3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(ModelVertex, joints) },
-			{ 4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ModelVertex, weights) },
-		};
-		VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-		in.vertexBindingDescriptionCount = 1;
-		in.pVertexBindingDescriptions = &b;
-		in.vertexAttributeDescriptionCount = 5;
-		in.pVertexAttributeDescriptions = a;
+		const VkPipelineVertexInputStateCreateInfo in = vertexInput(&kMeshBinding, 1, kMeshAttributes, 5);
 		m_meshOpaque = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, -1, true);
 		for (int i = 0; i < kBlendModeCount; ++i)
 			m_meshPipe[i] = makePipeline(meshVS, meshFS, m_meshLayout, in, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, i,
@@ -356,24 +407,7 @@ bool Renderer3D::createPipelines(std::string& error)
 	}
 	// mesh particles: a model's vertices, with the particles as instances
 	{
-		VkVertexInputBindingDescription b[2] = {
-			{ 0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
-			{ 1, sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
-		};
-		VkVertexInputAttributeDescription a[7] = {
-			{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, pos) },
-			{ 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, normal) },
-			{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ModelVertex, uv) },
-			{ 3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, posSize) },
-			{ 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, color) },
-			{ 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, velRot) },
-			{ 6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ParticleInstance, extra) },
-		};
-		VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-		in.vertexBindingDescriptionCount = 2;
-		in.pVertexBindingDescriptions = b;
-		in.vertexAttributeDescriptionCount = 7;
-		in.pVertexAttributeDescriptions = a;
+		const VkPipelineVertexInputStateCreateInfo in = vertexInput(kParticleMeshBindings, 2, kParticleMeshAttributes, 7);
 		// The see-through modes only test depth. Alpha mesh particles at full
 		// alpha are solid and hide each other by it, in a pipeline of their own.
 		for (int i = 0; i < kBlendModeCount; ++i)
@@ -415,6 +449,101 @@ bool Renderer3D::setTarget(const Renderer3DTarget& target, std::string& error)
 	destroyPipelines();
 	m_target = target;
 	return createPipelines(error);
+}
+
+bool Renderer3D::setShadowTarget(const Renderer3DShadowTarget& target, std::string& error)
+{
+	if (target == m_shadowTarget)
+		return true;
+	m_ctx->waitIdle();
+	destroyShadowPipelines();
+	m_shadowTarget = target;
+	return createShadowPipelines(error);
+}
+
+bool Renderer3D::createShadowPipelines(std::string& error)
+{
+	if (!m_shadowTarget.renderPass)
+		return true;
+	const bool mv = m_shadowTarget.multiview;
+	VkShaderModule meshVS = mv ? vk::createShader(m_dev.device, mesh_shadow_mv_vert_spv, sizeof(mesh_shadow_mv_vert_spv))
+		: vk::createShader(m_dev.device, mesh_shadow_vert_spv, sizeof(mesh_shadow_vert_spv));
+	VkShaderModule partVS = mv ? vk::createShader(m_dev.device, particle_mesh_shadow_mv_vert_spv, sizeof(particle_mesh_shadow_mv_vert_spv))
+		: vk::createShader(m_dev.device, particle_mesh_shadow_vert_spv, sizeof(particle_mesh_shadow_vert_spv));
+	VkShaderModule fs = vk::createShader(m_dev.device, shadow_frag_spv, sizeof(shadow_frag_spv));
+
+	// What vsd-render's own shadow casters use: no culling, depth LESS, no
+	// blending, R alone into the distance and nothing into the rest.
+	auto make = [&](VkShaderModule vs, VkPipelineLayout layout, const VkPipelineVertexInputStateCreateInfo& input) {
+		VkPipelineShaderStageCreateInfo stages[2]{};
+		stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+		stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+		stages[0].module = vs;
+		stages[0].pName = "main";
+		stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+		stages[1].module = fs;
+		stages[1].pName = "main";
+		VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+		ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+		VkPipelineViewportStateCreateInfo vp{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+		vp.viewportCount = 1;
+		vp.scissorCount = 1;
+		VkPipelineRasterizationStateCreateInfo rs{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+		rs.polygonMode = VK_POLYGON_MODE_FILL;
+		rs.cullMode = VK_CULL_MODE_NONE;
+		rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+		rs.lineWidth = 1.f;
+		VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+		ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+		VkPipelineDepthStencilStateCreateInfo ds{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+		ds.depthTestEnable = VK_TRUE;
+		ds.depthWriteEnable = VK_TRUE;
+		ds.depthCompareOp = VK_COMPARE_OP_LESS;
+		VkPipelineColorBlendAttachmentState cb[2]{};
+		cb[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+		VkPipelineColorBlendStateCreateInfo cbs{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+		cbs.attachmentCount = std::min(m_shadowTarget.colorAttachments, 2u);
+		cbs.pAttachments = cb;
+		const VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+		VkPipelineDynamicStateCreateInfo dy{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+		dy.dynamicStateCount = 2;
+		dy.pDynamicStates = dyn;
+		VkGraphicsPipelineCreateInfo pci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+		pci.stageCount = 2;
+		pci.pStages = stages;
+		pci.pVertexInputState = &input;
+		pci.pInputAssemblyState = &ia;
+		pci.pViewportState = &vp;
+		pci.pRasterizationState = &rs;
+		pci.pMultisampleState = &ms;
+		pci.pDepthStencilState = &ds;
+		pci.pColorBlendState = &cbs;
+		pci.pDynamicState = &dy;
+		pci.layout = layout;
+		pci.renderPass = m_shadowTarget.renderPass;
+		pci.subpass = m_shadowTarget.subpass;
+		VkPipeline p = VK_NULL_HANDLE;
+		vkCreateGraphicsPipelines(m_dev.device, VK_NULL_HANDLE, 1, &pci, nullptr, &p);
+		return p;
+	};
+	m_meshShadow = make(meshVS, m_meshLayout, vertexInput(&kMeshBinding, 1, kMeshAttributes, 5));
+	m_particleMeshShadow = make(partVS, m_particleLayout, vertexInput(kParticleMeshBindings, 2, kParticleMeshAttributes, 7));
+	for (VkShaderModule m : { meshVS, partVS, fs })
+		vkDestroyShaderModule(m_dev.device, m, nullptr);
+	if (!m_meshShadow || !m_particleMeshShadow) {
+		destroyShadowPipelines();
+		error = "shadow pipeline creation failed";
+		return false;
+	}
+	return true;
+}
+
+void Renderer3D::destroyShadowPipelines()
+{
+	for (VkPipeline* p : { &m_meshShadow, &m_particleMeshShadow }) {
+		if (*p) vkDestroyPipeline(m_dev.device, *p, nullptr);
+		*p = VK_NULL_HANDLE;
+	}
 }
 
 Renderer3D::GpuTexture* Renderer3D::makeTexture(const ModelImage& img, bool srgb)
@@ -580,6 +709,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 				c.blend = md.blend;
 				c.opaque = md.blend == BlendMode::Cutout
 					|| (md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend));
+				c.castsShadow = !md.unlit && covers(md.blend) && c.color.a >= 0.5f;
 				c.texture = m_white->set;
 				if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(g->images.size()) && g->images[mat->baseColorImage])
 					c.texture = g->images[mat->baseColorImage]->set;
@@ -627,6 +757,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		pc.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
 		pc.first = written;
 		pc.partFirst = uint32_t(m_particleParts.size());
+		pc.castsShadow = covers(b.blend) && b.shading != ParticleShading::Unlit && b.tint.a >= 0.5f;
 		if (b.mesh && (pc.model = model(b.mesh)) != nullptr && pc.model->vertices) {
 			const Model& m = *b.mesh;
 			m.globals(m.restPose(), globals);
@@ -834,6 +965,76 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	}
 }
 
+void Renderer3D::recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewCount,
+	const glm::mat4* faceViewProj, const glm::vec4* lightPos)
+{
+	if (!m_meshShadow || !faceViewProj || !lightPos)
+		return;
+	FrameData& f = m_frames[m_frame];
+	// The same for every face of the frame: the GPU reads it after submit.
+	ShadowUBO* u = static_cast<ShadowUBO*>(f.shadow.mapped);
+	const uint32_t views = std::min(viewCount, kShadowLights * 6);
+	std::memcpy(u->faceViewProj, faceViewProj, views * sizeof(glm::mat4));
+	std::memcpy(u->lightPos, lightPos, ((views + 5) / 6) * sizeof(glm::vec4));
+	const int pushedView = view == UINT32_MAX ? 0 : int(view);
+	const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+	const VkDeviceSize zero = 0;
+
+	bool bound = false;
+	const GpuModel* boundModel = nullptr;
+	for (const MeshCmd& c : m_meshCmds) {
+		if (!c.castsShadow)
+			continue;
+		if (!bound) {
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshShadow);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 0, 1, &f.set, 0, nullptr);
+			bound = true;
+		}
+		if (c.model != boundModel) {
+			vkCmdBindVertexBuffers(cmd, 0, 1, &c.model->vertices.buffer, &zero);
+			vkCmdBindIndexBuffer(cmd, c.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+			boundModel = c.model;
+		}
+		MeshPush push{ c.world, c.color, c.emissive, glm::ivec4(c.jointOffset, int(c.blend), c.jointCount, pushedView) };
+		vkCmdPushConstants(cmd, m_meshLayout, stages, 0, sizeof(push), &push);
+		vkCmdDrawIndexed(cmd, c.prim->indexCount, 1, c.prim->firstIndex, c.prim->vertexOffset, 0);
+		++m_drawCalls;
+	}
+
+	bound = false;
+	boundModel = nullptr;
+	for (const ParticleCmd& c : m_particleCmds) {
+		if (!c.castsShadow || !c.model || !c.count || !c.partCount)
+			continue;
+		if (!bound) {
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleMeshShadow);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 0, 1, &f.set, 0, nullptr);
+			vkCmdBindVertexBuffers(cmd, 1, 1, &f.instances.buffer, &zero);
+			bound = true;
+		}
+		if (c.model != boundModel) {
+			vkCmdBindVertexBuffers(cmd, 0, 1, &c.model->vertices.buffer, &zero);
+			vkCmdBindIndexBuffer(cmd, c.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+			boundModel = c.model;
+		}
+		ParticlePush push{};
+		push.tint = c.tint;
+		push.params = c.params;
+		push.up = c.up;
+		push.atlas = glm::vec4(glm::vec3(c.atlas), float(pushedView));
+		for (uint32_t i = 0; i < c.partCount; ++i) {
+			const ParticlePart& part = m_particleParts[c.partFirst + i];
+			push.base = part.base;
+			push.node[0] = part.node[0];
+			push.node[1] = part.node[1];
+			push.node[2] = part.node[2];
+			vkCmdPushConstants(cmd, m_particleLayout, stages, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cmd, part.prim->indexCount, c.count, part.prim->firstIndex, part.prim->vertexOffset, c.first);
+			++m_drawCalls;
+		}
+	}
+}
+
 void Renderer3D::shutdown()
 {
 	if (!m_dev.device)
@@ -857,8 +1058,11 @@ void Renderer3D::shutdown()
 		f.joints.destroy(m_dev);
 		f.instances.destroy(m_dev);
 		f.lines.destroy(m_dev);
+		f.shadow.destroy(m_dev);
 	}
 	destroyPipelines();
+	destroyShadowPipelines();
+	m_shadowTarget = {};
 	for (VkPipelineLayout l : { m_lineLayout, m_meshLayout, m_particleLayout })
 		if (l) vkDestroyPipelineLayout(m_dev.device, l, nullptr);
 	m_lineLayout = m_meshLayout = m_particleLayout = VK_NULL_HANDLE;

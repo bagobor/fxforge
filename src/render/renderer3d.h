@@ -33,6 +33,17 @@ struct Renderer3DTarget {
 	bool operator==(const Renderer3DTarget&) const = default;
 };
 
+/// Another renderer's cube shadow maps, which recordShadow() draws this
+/// frame's casters into (see vsd::Renderer::ShadowDrawTarget).
+struct Renderer3DShadowTarget {
+	VkRenderPass renderPass = VK_NULL_HANDLE;	///< none: no shadow pipelines
+	uint32_t subpass = 0;
+	uint32_t colorAttachments = 1;	///< written: the first one's R only
+	bool multiview = false;			///< one pass for every face, the view from gl_ViewIndex
+
+	bool operator==(const Renderer3DShadowTarget&) const = default;
+};
+
 /// Which reference lines prepare() adds under the effect.
 enum class GridLines { None, Full, Axes };
 
@@ -61,12 +72,26 @@ public:
 	bool setTarget(const Renderer3DTarget& target, std::string& error);
 	const Renderer3DTarget& target() const { return m_target; }
 
+	/// Builds the shadow caster pipelines for another render pass (none for
+	/// a null one), when it differs from the current one.
+	bool setShadowTarget(const Renderer3DShadowTarget& target, std::string& error);
+
 	/// Uploads what the list needs and fills this frame's buffers. Call once
 	/// per frame, after Context::beginFrame and before record().
 	void prepare(const Renderer3DFrame& frame);
 	/// Records the draws into `cmd`, in `rect` (framebuffer pixels), after
 	/// clearing it to `background` when that is given.
 	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
+
+	/// Records the frame's shadow casters into one view of the shadow target
+	/// (UINT32_MAX: every view, with multiview): meshes that are lit, not
+	/// unlit, in a covering blend mode and at least half opaque, and mesh
+	/// particles that are; sprites cast nothing. For view v the light is
+	/// v / 6, `faceViewProj` has `viewCount` matrices and `lightPos` a
+	/// position and far plane per light. After prepare(), in the shadow
+	/// target's pass, with the viewport set.
+	void recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewCount,
+		const glm::mat4* faceViewProj, const glm::vec4* lightPos);
 
 	size_t drawCalls() const { return m_drawCalls; }
 
@@ -85,6 +110,7 @@ private:
 		vk::Buffer joints;
 		vk::Buffer instances;
 		vk::Buffer lines;
+		vk::Buffer shadow;	///< the shadow shaders' faces and lights
 		VkDescriptorSet set = VK_NULL_HANDLE;
 		size_t jointsCapacity = 0, instancesCapacity = 0, linesCapacity = 0;
 	};
@@ -97,6 +123,7 @@ private:
 		int jointCount;
 		BlendMode blend;
 		bool opaque;
+		bool castsShadow;
 		VkDescriptorSet texture;
 		float depth;
 	};
@@ -117,10 +144,13 @@ private:
 		uint32_t first, count;
 		uint32_t partFirst, partCount;	///< into m_particleParts
 		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
+		bool castsShadow;
 	};
 
 	bool createPipelines(std::string& error);
 	void destroyPipelines();
+	bool createShadowPipelines(std::string& error);
+	void destroyShadowPipelines();
 	VkPipeline makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
 		const VkPipelineVertexInputStateCreateInfo& input, VkPrimitiveTopology topo, int blend, bool depthWrite);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
@@ -141,6 +171,8 @@ private:
 	VkPipeline m_particlePipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
+	Renderer3DShadowTarget m_shadowTarget;
+	VkPipeline m_meshShadow = VK_NULL_HANDLE, m_particleMeshShadow = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	std::unique_ptr<GpuTexture> m_white;

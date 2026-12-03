@@ -139,7 +139,10 @@ if(FXFORGE_BUILD_EDITOR)
 
 	# Shaders: GLSL -> SPIR-V -> C headers in the build tree.
 	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag
-		particle_mesh.vert particle_mesh.frag blit.vert blit.frag)
+		particle_mesh.vert particle_mesh.frag blit.vert blit.frag
+		mesh_shadow.vert mesh_shadow_mv.vert particle_mesh_shadow.vert particle_mesh_shadow_mv.vert
+		shadow.frag)
+	file(GLOB FX_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/*.glsl)
 	set(FX_SHADER_HEADERS)
 	foreach(shader ${FX_SHADERS})
 		string(REPLACE "." "_" var ${shader})
@@ -148,7 +151,7 @@ if(FXFORGE_BUILD_EDITOR)
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
 			COMMAND ${GLSLANG_VALIDATOR} -V --quiet --vn ${var}_spv -o ${out}
 				${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}
-			DEPENDS src/render/shaders/${shader} src/render/shaders/common.glsl
+			DEPENDS src/render/shaders/${shader} ${FX_SHADER_INCLUDES}
 			COMMENT "Compiling ${shader}")
 		list(APPEND FX_SHADER_HEADERS ${out})
 	endforeach()
@@ -178,7 +181,7 @@ if(FXFORGE_BUILD_EDITOR)
 		set(VSD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 		FetchContent_Declare(vsd_render
 			GIT_REPOSITORY https://github.com/bagobor/vsd-render.git
-			GIT_TAG        ae9f49fa1e25f46039c028e8e2d5c069129b29af)  # bagobor/vsd-render PR 1 (scene-draw-hook)
+			GIT_TAG        3bed8f1fe96d8ef8fe134534e75d594aec4d6e46)  # bagobor/vsd-render PR 1 (scene-draw-hook)
 		FetchContent_MakeAvailable(vsd_render)
 		target_sources(fxrender PRIVATE
 			src/render/vsd_viewport_renderer.h src/render/vsd_viewport_renderer.cpp)

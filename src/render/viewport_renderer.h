@@ -34,6 +34,9 @@ struct ViewportFrame {
 	AssetCache* assets = nullptr;
 	const OrbitCamera* camera = nullptr;
 	const std::vector<LineVertex>* lines = nullptr;	///< gizmos, may be null
+	/// Every mesh the effect can draw (EffectPlayer::preloadMeshes), so a
+	/// backend can get them ready before they appear. May be null.
+	const RenderList* preload = nullptr;
 	bool grid = true;					///< the ground grid
 	glm::vec3 background{ 0.f };		///< display colour behind the effect
 	VkRect2D rect{};					///< framebuffer pixels; empty = nothing to draw

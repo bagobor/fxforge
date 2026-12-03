@@ -654,6 +654,36 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	}
 }
 
+void EffectPlayer::preloadMeshes(RenderList& out) const
+{
+	if (!m_effect || !m_assets)
+		return;
+	for (const Track& t : m_effect->tracks) {
+		const auto* m = t.as<MeshTrackData>();
+		if (!m || !t.enabled)
+			continue;
+		auto model = m_assets->model(m->model, nullptr);
+		if (!model)
+			continue;
+		MeshDraw draw;
+		draw.trackId = t.id;
+		draw.model = model;
+		draw.blend = t.blend;
+		draw.emissive = m->emissive;
+		draw.unlit = m->unlit;
+		for (size_t n = 0; n < model->nodes.size(); ++n) {
+			const ModelNode& node = model->nodes[n];
+			if (node.mesh < 0) continue;
+			MeshNodeDraw nd;
+			nd.node = int(n);
+			nd.mesh = node.mesh;
+			nd.jointOffset = node.skin >= 0 ? 0 : -1;
+			draw.nodes.push_back(nd);
+		}
+		out.meshes.push_back(std::move(draw));
+	}
+}
+
 bool bakeTrack(Track& track, const std::string& cachePath, const std::string& cacheName, std::string& error,
 	const Effect* effect, AssetCache* assets)
 {

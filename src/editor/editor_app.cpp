@@ -334,6 +334,8 @@ void EditorApp::frame(float dt, bool capture)
 	m_doc.refresh();
 	m_list.clear();
 	m_player.collect(m_list);
+	m_preload.clear();
+	m_player.preloadMeshes(m_preload);
 
 	m_viewport.setNow(glfwGetTime());
 	m_viewport.stats.fps = m_fps;
@@ -357,6 +359,7 @@ void EditorApp::frame(float dt, bool capture)
 	vf.assets = &m_assets;
 	vf.camera = &m_viewport.camera;
 	vf.lines = &m_gizmoLines;
+	vf.preload = &m_preload;
 	vf.grid = m_viewport.showGrid;
 	vf.background = m_doc.effect.previewBackground;
 	vf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);

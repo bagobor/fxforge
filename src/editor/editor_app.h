@@ -102,6 +102,7 @@ private:
 	EffectPlayer m_player;
 	Document m_doc;
 	RenderList m_list;
+	RenderList m_preload;	///< every mesh the effect can draw, for the viewport to get ready
 
 	ToolbarView m_toolbar{ *this };
 	TimelineView m_timeline{ *this };
