@@ -620,14 +620,17 @@ def effects(dirpath):
     arc_col = keys((0, (0.7, 0.95, 1, 1)), (0.5, (0.3, 0.55, 1, 0.8)), (1, (0.4, 0.1, 1, 0)))
     grow = keys((0, 0.05, "smooth"), (0.15, 0.25, "smooth"), (1, 0.0))
 
-    # 1. Arcane burst: crystals rise, a shockwave and sparks, smoke, sound and events.
+    # 1. Arcane burst: frosted glass crystals rise, a shockwave and sparks, smoke, sound and events.
+    # The crystals shrink away rather than fade: vsd draws glass only at full
+    # alpha, so a fade would hand them to the classic renderer mid-effect.
     e = EffectBuilder("Arcane burst", 3.0)
     e.track("mesh", "crystals", 0.0, 3.0,
             {"model": "../models/crystal.glb", "clipA": "spin", "clipB": "pulse", "clipBlend": 0.35,
-             "speed": 1.0, "loop": True, "emissive": 1.6},
-            blend="alpha", fade=(0.25, 0.5),
+             "speed": 1.0, "loop": True, "emissive": 1.6, "glass": 0.7, "frost": 0.35},
+            blend="alpha", fade=(0, 0),
             position=keys((0, (0, -1.2, 0), "smooth"), (0.6, (0, 0, 0), "smooth")),
-            scale=keys((0, (0.3, 0.3, 0.3), "smooth"), (0.6, (1, 1, 1))))
+            scale=keys((0, (0.3, 0.3, 0.3), "smooth"), (0.6, (1, 1, 1)), (2.4, (1, 1, 1), "smooth"),
+                       (3.0, (0, 0, 0))))
     e.track("mesh", "shockwave", 0.45, 1.1, {"model": "../models/shockwave.glb", "clipA": "expand", "loop": False,
                                              "emissive": 2.0, "unlit": True},
             blend="additive", fade=(0, 0.35), tint=(0.6, 0.8, 1.0, 1.0), position=(0, 0.05, 0))

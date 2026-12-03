@@ -271,6 +271,36 @@ bool Context::createDevice(std::string& error)
 			dci.pNext = &portability;
 		}
 	}
+	// What the vsd-render backend needs (imageCubeArray) or uses when present
+	// (independentBlend, samplerAnisotropy, multiview for its shadow cubes).
+	VkPhysicalDeviceFeatures supported{};
+	vkGetPhysicalDeviceFeatures(m_dev.physical, &supported);
+	m_features = {};
+	m_features.imageCubeArray = supported.imageCubeArray;
+	m_features.independentBlend = supported.independentBlend;
+	m_features.samplerAnisotropy = supported.samplerAnisotropy;
+	dci.pEnabledFeatures = &m_features;
+	VkPhysicalDeviceMultiviewFeatures multiview{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES };
+	{
+		VkPhysicalDeviceProperties props;
+		vkGetPhysicalDeviceProperties(m_dev.physical, &props);
+		auto getFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2)vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceFeatures2");
+		// Not on a CPU device: vsd-render's multiview shadow pass crashes
+		// lavapipe (Mesa 25.2) on submit, though validation finds nothing.
+		// vsd then draws the cube faces one pass each.
+		if (getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1 && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			features.pNext = &multiview;
+			getFeatures2(m_dev.physical, &features);
+			if (multiview.multiview) {
+				multiview = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES };
+				multiview.multiview = VK_TRUE;
+				multiview.pNext = const_cast<void*>(dci.pNext);
+				dci.pNext = &multiview;
+				m_multiview = true;
+			}
+		}
+	}
 	dci.enabledExtensionCount = uint32_t(exts.size());
 	dci.ppEnabledExtensionNames = exts.data();
 	if (vkCreateDevice(m_dev.physical, &dci, nullptr, &m_dev.device) != VK_SUCCESS) {
@@ -424,7 +454,7 @@ bool Context::recreateSwapchain()
 	return true;
 }
 
-bool Context::beginFrame(const glm::vec4& clear)
+bool Context::beginFrame()
 {
 	int fbw = 0, fbh = 0;
 	glfwGetFramebufferSize(m_window, &fbw, &fbh);
@@ -450,7 +480,15 @@ bool Context::beginFrame(const glm::vec4& clear)
 	VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 	vkBeginCommandBuffer(f.cmd, &bi);
+	m_inFrame = true;
+	m_inPass = false;
+	return true;
+}
 
+void Context::beginPass(const glm::vec4& clear)
+{
+	if (!m_inFrame || m_inPass)
+		return;
 	VkClearValue clears[2];
 	clears[0].color = { { clear.r, clear.g, clear.b, clear.a } };
 	clears[1].depthStencil = { 1.f, 0 };
@@ -460,18 +498,20 @@ bool Context::beginFrame(const glm::vec4& clear)
 	rbi.renderArea = { { 0, 0 }, m_extent };
 	rbi.clearValueCount = 2;
 	rbi.pClearValues = clears;
-	vkCmdBeginRenderPass(f.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
-	m_inFrame = true;
-	return true;
+	vkCmdBeginRenderPass(m_frames[m_frame].cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+	m_inPass = true;
 }
 
 void Context::endFrame(bool capture)
 {
 	if (!m_inFrame)
 		return;
+	if (!m_inPass)
+		beginPass(glm::vec4(0.f, 0.f, 0.f, 1.f));	// needs m_inFrame still set
 	m_inFrame = false;
 	Frame& f = m_frames[m_frame];
 	vkCmdEndRenderPass(f.cmd);
+	m_inPass = false;
 
 	if (capture) {
 		const VkDeviceSize bytes = VkDeviceSize(m_extent.width) * m_extent.height * 4;

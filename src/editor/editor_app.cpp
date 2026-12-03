@@ -114,8 +114,21 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	// vsync off for timed runs so frames are not throttled
 	if (!m_ctx.init(m_window, o.frames == 0, o.validation, error))
 		return false;
-	if (!m_r3d.init(m_ctx, error))
+	m_renderer = createViewportRenderer(o.renderer, error);
+	if (!m_renderer)
 		return false;
+	if (!m_renderer->init(m_ctx, error)) {
+		if (std::string(m_renderer->name()) == "classic")
+			return false;
+		// The default backend failed (a missing feature, say): the classic one
+		// needs nothing more than the window does.
+		std::cerr << "fxforge: " << m_renderer->name() << " renderer unavailable (" << error << "), using classic\n";
+		m_renderer->shutdown();
+		error.clear();
+		m_renderer = createViewportRenderer("classic", error);
+		if (!m_renderer || !m_renderer->init(m_ctx, error))
+			return false;
+	}
 
 	glfwGetWindowSize(m_window, &m_width, &m_height);
 	int fbw = 0, fbh = 0;
@@ -155,7 +168,8 @@ void EditorApp::shutdown()
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
-	m_r3d.shutdown();
+	if (m_renderer) m_renderer->shutdown();
+	m_renderer.reset();
 	m_ctx.shutdown();
 	glfwDestroyWindow(m_window);
 	glfwTerminate();
@@ -320,11 +334,13 @@ void EditorApp::frame(float dt, bool capture)
 	m_doc.refresh();
 	m_list.clear();
 	m_player.collect(m_list);
+	m_preload.clear();
+	m_player.preloadMeshes(m_preload);
 
 	m_viewport.setNow(glfwGetTime());
 	m_viewport.stats.fps = m_fps;
 	m_viewport.stats.particles = m_player.particleCount();
-	m_viewport.stats.drawCalls = m_r3d.drawCalls();
+	m_viewport.stats.drawCalls = m_renderer->drawCalls();
 	m_viewport.stats.problems.clear();
 	for (const auto& [id, msg] : m_player.problems()) {
 		const Track* t = m_doc.effect.find(id);
@@ -332,16 +348,25 @@ void EditorApp::frame(float dt, bool capture)
 	}
 	updateTitle();
 
-	const glm::vec3 bg = m_doc.effect.previewBackground;
-	if (!m_ctx.beginFrame(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f)))
+	if (!m_ctx.beginFrame())
 		return;
-	(void)bg;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
 	const Box vp = m_gui.area("Viewport");
 	m_viewport.update(dt);
-	m_r3d.prepare(m_list, m_assets, m_viewport.camera, vp.w() / std::max(vp.h(), 1.f), m_viewport.gizmos(), m_viewport.showGrid);
+	m_gizmoLines = m_viewport.gizmos();
+	ViewportFrame vf;
+	vf.list = &m_list;
+	vf.assets = &m_assets;
+	vf.camera = &m_viewport.camera;
+	vf.lines = &m_gizmoLines;
+	vf.preload = &m_preload;
+	vf.grid = m_viewport.showGrid;
+	vf.background = m_doc.effect.previewBackground;
+	vf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);
+	m_renderer->prepare(vf);	// may render offscreen: before the window's pass
+	m_ctx.beginPass(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f));
 	m_gui.update(dt);
-	record3D(vp.x0, vp.y0, vp.x1, vp.y1);
+	m_renderer->record(m_ctx.cmd());
 	m_gui.render();
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
@@ -351,7 +376,7 @@ void EditorApp::frame(float dt, bool capture)
 		m_doc.commit();
 }
 
-void EditorApp::record3D(float left, float top, float right, float bottom)
+VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bottom) const
 {
 	const VkExtent2D ext = m_ctx.extent();
 	const float s = m_pixelScale;
@@ -360,9 +385,8 @@ void EditorApp::record3D(float left, float top, float right, float bottom)
 	const int x1 = std::clamp(int(std::lround(right * s)), 0, int(ext.width));
 	const int y1 = std::clamp(int(std::lround(bottom * s)), 0, int(ext.height));
 	if (x1 <= x0 || y1 <= y0)
-		return;
-	VkRect2D r{ { x0, y0 }, { uint32_t(x1 - x0), uint32_t(y1 - y0) } };
-	m_r3d.record(m_ctx.cmd(), r, m_doc.effect.previewBackground);
+		return VkRect2D{ { x0, y0 }, { 0, 0 } };
+	return VkRect2D{ { x0, y0 }, { uint32_t(x1 - x0), uint32_t(y1 - y0) } };
 }
 
 void EditorApp::draw(const std::string& panel, const Box& area)

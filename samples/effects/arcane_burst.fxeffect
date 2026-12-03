@@ -18,8 +18,8 @@
       "solo": false,
       "start": 0.0,
       "end": 3.0,
-      "fadeIn": 0.25,
-      "fadeOut": 0.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
       "weight": 1.0,
       "tint": [
         1,
@@ -85,6 +85,24 @@
                 1
               ],
               "linear"
+            ],
+            [
+              2.4,
+              [
+                1,
+                1,
+                1
+              ],
+              "smooth"
+            ],
+            [
+              3.0,
+              [
+                0,
+                0,
+                0
+              ],
+              "linear"
             ]
           ]
         }
@@ -96,7 +114,9 @@
         "clipBlend": 0.35,
         "speed": 1.0,
         "loop": true,
-        "emissive": 1.6
+        "emissive": 1.6,
+        "glass": 0.7,
+        "frost": 0.35
       }
     },
     {

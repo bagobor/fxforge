@@ -120,6 +120,45 @@ TEST_CASE("collect: particles, meshes and baked caches")
 	std::remove(path.c_str());
 }
 
+TEST_CASE("preloadMeshes lists every enabled mesh track, playing or not")
+{
+	const std::string samples = FXFORGE_SAMPLES_DIR;
+	Effect e;
+	std::string error;
+	REQUIRE_MESSAGE(loadEffect(samples + "/effects/tentacle_summon.fxeffect", e, error), error);
+	AssetCache assets;
+	assets.setBaseDir(samples + "/effects");
+	EffectPlayer player;
+	player.bind(&e, &assets);
+
+	// Before the later tentacles start, collect() has fewer of them.
+	player.seek(0.f);
+	RenderList now;
+	player.collect(now);
+	RenderList all;
+	player.preloadMeshes(all);
+	REQUIRE(all.meshes.size() == 3);
+	CHECK(now.meshes.size() < all.meshes.size());
+	CHECK(all.joints.empty());
+	for (const MeshDraw& md : all.meshes) {
+		REQUIRE(md.model);
+		REQUIRE(!md.nodes.empty());
+		CHECK(md.tint == glm::vec4(1.f));
+		for (const MeshNodeDraw& nd : md.nodes) {
+			CHECK(nd.mesh >= 0);
+			// skinned, so marked as such, with no palette
+			CHECK(nd.jointOffset == 0);
+			CHECK(nd.jointCount == 0);
+		}
+	}
+
+	// A disabled track is left out.
+	e.tracks[1].enabled = false;
+	all.clear();
+	player.preloadMeshes(all);
+	CHECK(all.meshes.size() == 2);
+}
+
 TEST_CASE("forces and colliders shape the particles of every track")
 {
 	const std::string samples = FXFORGE_SAMPLES_DIR;

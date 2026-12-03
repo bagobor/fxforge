@@ -134,7 +134,7 @@ namespace {
 		return {
 			{ "model", d.model }, { "clipA", d.clipA }, { "clipB", d.clipB }, { "clipBlend", curve(d.clipBlend) },
 			{ "speed", d.speed }, { "clipOffset", d.clipOffset }, { "loop", d.loop }, { "emissive", d.emissive },
-			{ "unlit", d.unlit },
+			{ "unlit", d.unlit }, { "glass", d.glass }, { "frost", d.frost },
 		};
 	}
 	json data(const SoundTrackData& d)
@@ -195,6 +195,8 @@ namespace {
 		get(j, "loop", d.loop);
 		get(j, "emissive", d.emissive);
 		get(j, "unlit", d.unlit);
+		get(j, "glass", d.glass);
+		get(j, "frost", d.frost);
 	}
 	void readData(const json& j, SoundTrackData& d)
 	{

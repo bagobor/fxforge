@@ -26,6 +26,8 @@ namespace {
 		p.as<ParticleTrackData>()->emitter.gravity.constant = glm::vec3(0.f, -9.f, 1.f);
 		e.tracks[2].as<MeshTrackData>()->clipB = "run";
 		e.tracks[2].as<MeshTrackData>()->clipBlend.setKey(0.3f, 0.7f, Interp::Step);
+		e.tracks[2].as<MeshTrackData>()->glass = 0.6f;
+		e.tracks[2].as<MeshTrackData>()->frost = 0.25f;
 		e.tracks[3].as<SoundTrackData>()->file = "boom.wav";
 		e.tracks[4].as<EventTrackData>()->events.push_back({ 1.25f, "hit", "dmg=3" });
 		e.tracks[1].blend = BlendMode::Multiply;

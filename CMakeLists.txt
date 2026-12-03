@@ -9,6 +9,7 @@ project(fxforge LANGUAGES C CXX)
 
 option(FXFORGE_BUILD_EDITOR "Build the editor (needs Vulkan)" ON)
 option(FXFORGE_BUILD_TESTS "Build the unit tests" ON)
+option(FXFORGE_VSD "Build the vsd-render viewport backend (the default renderer)" ON)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -138,7 +139,10 @@ if(FXFORGE_BUILD_EDITOR)
 
 	# Shaders: GLSL -> SPIR-V -> C headers in the build tree.
 	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag
-		particle_mesh.vert particle_mesh.frag)
+		particle_mesh.vert particle_mesh.frag blit.vert blit.frag
+		mesh_shadow.vert mesh_shadow_mv.vert particle_mesh_shadow.vert particle_mesh_shadow_mv.vert
+		shadow.frag)
+	file(GLOB FX_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/*.glsl)
 	set(FX_SHADER_HEADERS)
 	foreach(shader ${FX_SHADERS})
 		string(REPLACE "." "_" var ${shader})
@@ -147,7 +151,7 @@ if(FXFORGE_BUILD_EDITOR)
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
 			COMMAND ${GLSLANG_VALIDATOR} -V --quiet --vn ${var}_spv -o ${out}
 				${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}
-			DEPENDS src/render/shaders/${shader} src/render/shaders/common.glsl
+			DEPENDS src/render/shaders/${shader} ${FX_SHADER_INCLUDES}
 			COMMENT "Compiling ${shader}")
 		list(APPEND FX_SHADER_HEADERS ${out})
 	endforeach()
@@ -156,10 +160,34 @@ if(FXFORGE_BUILD_EDITOR)
 		src/render/vk_context.h src/render/vk_context.cpp
 		src/render/vk_utils.h src/render/vk_utils.cpp
 		src/render/renderer3d.h src/render/renderer3d.cpp
+		src/render/viewport_renderer.h src/render/viewport_renderer.cpp
 		src/render/camera.h
 		${FX_SHADER_HEADERS})
 	target_include_directories(fxrender PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw)
+
+	# vsd-render (bagobor/vsd-render): the default viewport backend. It draws
+	# the lit, shadowed scene; Renderer3D draws the rest over it.
+	# For a local checkout: -DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>.
+	if(FXFORGE_VSD)
+		# One copy of cgltf and stb_image: fxcore compiles their
+		# implementations, vsd-render uses the same headers.
+		add_library(cgltf INTERFACE)
+		target_include_directories(cgltf SYSTEM INTERFACE ${cgltf_SOURCE_DIR})
+		add_library(stb_image INTERFACE)
+		target_include_directories(stb_image SYSTEM INTERFACE ${stb_SOURCE_DIR})
+		set(VSD_THIRD_PARTY_IMPLEMENTATIONS OFF CACHE BOOL "" FORCE)
+		set(VSD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+		set(VSD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+		FetchContent_Declare(vsd_render
+			GIT_REPOSITORY https://github.com/bagobor/vsd-render.git
+			GIT_TAG        a4cc0b7702991a5f84494f00e5c6c8c435e1df42)  # bagobor/vsd-render main (PR 1 merged)
+		FetchContent_MakeAvailable(vsd_render)
+		target_sources(fxrender PRIVATE
+			src/render/vsd_viewport_renderer.h src/render/vsd_viewport_renderer.cpp)
+		target_link_libraries(fxrender PRIVATE vsd::render)
+		target_compile_definitions(fxrender PRIVATE FXFORGE_WITH_VSD=1)
+	endif()
 
 	add_executable(fxforge
 		src/editor/main.cpp
@@ -180,4 +208,7 @@ if(FXFORGE_BUILD_EDITOR)
 		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples"
 		GAMEGUI_DATA_DIR="${gamegui_SOURCE_DIR}/bin/data")
+	if(FXFORGE_VSD)
+		vsd_copy_shaders(fxforge)
+	endif()
 endif()

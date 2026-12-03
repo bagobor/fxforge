@@ -340,6 +340,9 @@ void EffectPlayer::stopSounds(float keepStart, float keepEnd)
 }
 
 namespace {
+
+// 0..1, with NaN as 0 (std::clamp lets NaN through)
+float unitOrZero(float v) { return std::isnan(v) ? 0.f : std::clamp(v, 0.f, 1.f); }
 	glm::vec3 transformPoint(const glm::mat4& m, const glm::vec3& p) { return glm::vec3(m * glm::vec4(p, 1.f)); }
 	glm::vec3 transformDir(const glm::mat4& m, const glm::vec3& d) { return glm::vec3(m * glm::vec4(d, 0.f)); }
 
@@ -630,6 +633,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.blend = t.blend;
 				draw.emissive = m->emissive;
 				draw.unlit = m->unlit;
+				draw.glass = unitOrZero(m->glass);
+				draw.frost = unitOrZero(m->frost);
 				for (size_t n = 0; n < model->nodes.size(); ++n) {
 					const ModelNode& node = model->nodes[n];
 					if (node.mesh < 0) continue;
@@ -651,6 +656,38 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			if (m_assets && !snd->file.empty() && !fileExists(m_assets->resolve(snd->file)))
 				m_problems[t.id] = "missing " + snd->file;
 		}
+	}
+}
+
+void EffectPlayer::preloadMeshes(RenderList& out) const
+{
+	if (!m_effect || !m_assets)
+		return;
+	for (const Track& t : m_effect->tracks) {
+		const auto* m = t.as<MeshTrackData>();
+		if (!m || !t.enabled)
+			continue;
+		auto model = m_assets->model(m->model, nullptr);
+		if (!model)
+			continue;
+		MeshDraw draw;
+		draw.trackId = t.id;
+		draw.model = model;
+		draw.blend = t.blend;
+		draw.emissive = m->emissive;
+		draw.unlit = m->unlit;
+		draw.glass = unitOrZero(m->glass);
+		draw.frost = unitOrZero(m->frost);
+		for (size_t n = 0; n < model->nodes.size(); ++n) {
+			const ModelNode& node = model->nodes[n];
+			if (node.mesh < 0) continue;
+			MeshNodeDraw nd;
+			nd.node = int(n);
+			nd.mesh = node.mesh;
+			nd.jointOffset = node.skin >= 0 ? 0 : -1;
+			draw.nodes.push_back(nd);
+		}
+		out.meshes.push_back(std::move(draw));
 	}
 }
 

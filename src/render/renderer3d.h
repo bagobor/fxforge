@@ -9,6 +9,7 @@
 #include "render/camera.h"
 #include "render/vk_context.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -21,18 +22,83 @@ struct LineVertex {
 	glm::vec4 color;
 };
 
+/// The render pass Renderer3D's pipelines draw in.
+struct Renderer3DTarget {
+	VkRenderPass renderPass = VK_NULL_HANDLE;
+	uint32_t subpass = 0;
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+
+	bool operator==(const Renderer3DTarget&) const = default;
+};
+
+/// Another renderer's cube shadow maps, which recordShadow() draws this
+/// frame's casters into (see vsd::Renderer::ShadowDrawTarget).
+struct Renderer3DShadowTarget {
+	VkRenderPass renderPass = VK_NULL_HANDLE;	///< none: no shadow pipelines
+	uint32_t subpass = 0;
+	uint32_t colorAttachments = 1;	///< written: the first one's R only
+	bool multiview = false;			///< one pass for every face, the view from gl_ViewIndex
+	VkFormat colorFormat = VK_FORMAT_UNDEFINED;	///< part of the key: a new pass can reuse a handle
+	VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+
+	bool operator==(const Renderer3DShadowTarget&) const = default;
+};
+
+/// Which reference lines prepare() adds under the effect.
+enum class GridLines { None, Full, Axes };
+
+/// What a frame looks like besides the render list.
+struct Renderer3DFrame {
+	const RenderList* list = nullptr;
+	AssetCache* assets = nullptr;
+	const OrbitCamera* camera = nullptr;
+	float aspect = 1.f;
+	const std::vector<LineVertex>* lines = nullptr;	///< gizmos, may be null
+	GridLines grid = GridLines::Full;
+	glm::vec3 lightDir{ 0.4f, 1.f, 0.6f };	///< towards the key light
+	/// Mesh nodes another renderer draws: (index into list->meshes, index into
+	/// that MeshDraw's nodes). May be empty.
+	std::function<bool(size_t mesh, size_t node)> skipNode;
+	/// Of the skipped nodes, those that still write depth (no colour), so
+	/// effects behind what the other renderer drew are hidden. May be empty.
+	std::function<bool(size_t mesh, size_t node)> depthOnlyNode;
+	/// Half the size of a ground square at y = 0 that writes depth only
+	/// (another renderer's ground); 0 for none.
+	float groundDepth = 0.f;
+};
+
 class Renderer3D {
 public:
+	/// Draws in the window's render pass until setTarget() says otherwise.
 	bool init(vk::Context& ctx, std::string& error);
 	void shutdown();
 
+	/// Rebuilds the pipelines for another render pass, when it differs from
+	/// the current one.
+	bool setTarget(const Renderer3DTarget& target, std::string& error);
+	const Renderer3DTarget& target() const { return m_target; }
+
+	/// Builds the shadow caster pipelines for another render pass (none for
+	/// a null one), when it differs from the current one.
+	bool setShadowTarget(const Renderer3DShadowTarget& target, std::string& error);
+
 	/// Uploads what the list needs and fills this frame's buffers. Call once
 	/// per frame, after Context::beginFrame and before record().
-	void prepare(const RenderList& list, AssetCache& assets, const OrbitCamera& camera, float aspect,
-		const std::vector<LineVertex>& lines, bool grid);
+	void prepare(const Renderer3DFrame& frame);
 	/// Records the draws into `cmd`, in `rect` (framebuffer pixels), after
-	/// clearing it to `background`.
-	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3& background);
+	/// clearing it to `background` when that is given.
+	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
+
+	/// Records the frame's shadow casters into one view of the shadow target
+	/// (UINT32_MAX: every view, with multiview): meshes that are lit, in a
+	/// covering blend mode and at least half opaque, and lit mesh particles
+	/// that are; sprites cast nothing. Texels under half opacity after the base
+	/// texture, and eroded ones, cast nothing either. For view v the light is
+	/// v / 6, `faceViewProj` has `viewCount` matrices and `lightPos` a
+	/// position and far plane per light. After prepare(), in the shadow
+	/// target's pass, with the viewport set.
+	void recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewCount,
+		const glm::mat4* faceViewProj, const glm::vec4* lightPos);
 
 	size_t drawCalls() const { return m_drawCalls; }
 
@@ -51,6 +117,7 @@ private:
 		vk::Buffer joints;
 		vk::Buffer instances;
 		vk::Buffer lines;
+		vk::Buffer shadow;	///< the shadow shaders' faces and lights
 		VkDescriptorSet set = VK_NULL_HANDLE;
 		size_t jointsCapacity = 0, instancesCapacity = 0, linesCapacity = 0;
 	};
@@ -63,6 +130,8 @@ private:
 		int jointCount;
 		BlendMode blend;
 		bool opaque;
+		bool castsShadow;
+		bool depthOnly;	///< drawn by another renderer: depth, no colour
 		VkDescriptorSet texture;
 		float depth;
 	};
@@ -83,9 +152,13 @@ private:
 		uint32_t first, count;
 		uint32_t partFirst, partCount;	///< into m_particleParts
 		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
+		bool castsShadow;
 	};
 
 	bool createPipelines(std::string& error);
+	void destroyPipelines();
+	bool createShadowPipelines(std::string& error);
+	void destroyShadowPipelines();
 	VkPipeline makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
 		const VkPipelineVertexInputStateCreateInfo& input, VkPrimitiveTopology topo, int blend, bool depthWrite);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
@@ -95,6 +168,7 @@ private:
 	void writeFrameSet(FrameData& f);
 
 	vk::Context* m_ctx = nullptr;
+	Renderer3DTarget m_target;
 	vk::Device m_dev;
 	VkDescriptorPool m_pool = VK_NULL_HANDLE;
 	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;
@@ -105,6 +179,10 @@ private:
 	VkPipeline m_particlePipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
+	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
+	bool m_pipelinesOk = false;	///< every pipeline above was built for m_target
+	Renderer3DShadowTarget m_shadowTarget;
+	VkPipeline m_meshShadow = VK_NULL_HANDLE, m_particleMeshShadow = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	std::unique_ptr<GpuTexture> m_white;
@@ -118,6 +196,7 @@ private:
 	std::vector<ParticleCmd> m_particleCmds;
 	std::vector<ParticlePart> m_particleParts;
 	uint32_t m_lineCount = 0;
+	uint32_t m_groundCount = 0;	///< depth-only ground vertices, after the lines
 	uint32_t m_frame = 0;
 	size_t m_drawCalls = 0;
 };

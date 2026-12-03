@@ -23,11 +23,15 @@ public:
 	bool init(GLFWwindow* window, bool vsync, bool validation, std::string& error);
 	void shutdown();
 
-	/// Waits for the frame slot, acquires an image and begins the render pass
-	/// cleared to `clear`. False when nothing can be drawn (minimised).
-	bool beginFrame(const glm::vec4& clear);
-	/// Ends the pass, submits and presents. With `capture`, the image is also
-	/// copied back and can be read with readPixels() after this returns.
+	/// Waits for the frame slot, acquires an image and begins the frame's
+	/// command buffer, outside any render pass: work that renders offscreen
+	/// goes here. False when nothing can be drawn (minimised).
+	bool beginFrame();
+	/// Begins the window's render pass, cleared to `clear`.
+	void beginPass(const glm::vec4& clear);
+	/// Ends the pass (beginning it first if nobody did), submits and presents.
+	/// With `capture`, the image is also copied back and can be read with
+	/// readPixels() after this returns.
 	void endFrame(bool capture = false);
 
 	VkCommandBuffer cmd() const { return m_frames[m_frame].cmd; }
@@ -41,6 +45,11 @@ public:
 	VkInstance instance() const { return m_instance; }
 	VkRenderPass renderPass() const { return m_renderPass; }
 	bool portabilitySwizzle() const { return m_portabilitySwizzle; }
+	/// The core features vkCreateDevice enabled, and whether multiview was.
+	const VkPhysicalDeviceFeatures& enabledFeatures() const { return m_features; }
+	bool multiviewEnabled() const { return m_multiview; }
+	VkFormat colorFormat() const { return m_format; }
+	VkFormat depthFormat() const { return m_depthFormat; }
 	void waitIdle() const;
 
 private:
@@ -62,6 +71,8 @@ private:
 	VkSurfaceKHR m_surface = VK_NULL_HANDLE;
 	Device m_dev;
 	bool m_portabilitySwizzle = false;
+	VkPhysicalDeviceFeatures m_features{};
+	bool m_multiview = false;
 
 	VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
 	VkFormat m_format = VK_FORMAT_B8G8R8A8_UNORM;
@@ -81,6 +92,7 @@ private:
 	uint32_t m_frame = 0;
 	uint32_t m_image = 0;
 	bool m_inFrame = false;
+	bool m_inPass = false;
 
 	Buffer m_readback;
 	uint32_t m_readbackW = 0, m_readbackH = 0;

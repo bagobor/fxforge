@@ -23,7 +23,7 @@ library the editor uses.
 | Module | Depends on | Contents |
 | --- | --- | --- |
 | `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio, transform and view gizmo maths |
-| `fxrender` | fxcore, Vulkan | Vulkan context helpers, 3D renderer for meshes, particles and the grid |
+| `fxrender` | fxcore, Vulkan, vsd-render (optional) | Vulkan context helpers, the viewport renderer interface and its vsd and classic backends |
 | `fxforge` (app) | fxrender, gamegui (guilib + Vulkan device), GLFW | The editor |
 | `fxcore_tests` | fxcore, doctest | Headless unit tests |
 
@@ -72,7 +72,10 @@ The file stores them as an optional `stages` array, so effects without stages ar
   erosion, still load. The look stays the source emitter's, so it can change without a re-bake.
 - **Mesh** — a glTF 2.0 model (`.gltf` / `.glb`) with node hierarchy, TRS animation and skinning.
   The track plays clip A, optionally blended with clip B by a blend curve, at a speed, looped or
-  held. Base colour factor and texture, emissive strength.
+  held. Base colour factor and texture, emissive strength. `glass` (0 solid … 1 clear) and `frost`
+  make it see-through glass: vsd-render draws it as its refracting, frosted glass (glowing by the
+  emissive strength, through the mesh's texture sets), the classic renderer as a faded mesh in
+  alpha blend (other blend modes ignore it there). Double-sided materials stay with the classic renderer.
 - **Sound** — a WAV / MP3 / FLAC file played through miniaudio with a volume curve and pitch. The
   editor plays sounds while the effect plays (not while scrubbing).
 - **Events** — named keys with a payload string. The player calls the game's handler when playback
@@ -135,10 +138,37 @@ against the effect's folder, then the search paths the host adds.
 
 ## Renderer
 
-One Vulkan device, shared by the 3D renderer and gamegui's Vulkan render device. The swapchain
-render pass has colour + depth. The GUI draws in that pass; the viewport window registers an
-after-render callback that sets its own viewport and scissor, clears depth (and colour) inside the
-window's rectangle and draws the scene there, so the 3D view composes with the GUI in z-order.
+One Vulkan device, shared by the 3D renderers and gamegui's Vulkan render device. The swapchain
+render pass has colour + depth, and the GUI draws in it.
+
+The editor sees the 3D viewport only through `ViewportRenderer` (`src/render/viewport_renderer.h`):
+`prepare(frame)` is called after the frame's command buffer begins and before the window's pass,
+so a backend may render offscreen there; `record(cmd)` draws into the viewport's rectangle inside
+the pass. `Context::beginFrame()` begins the command buffer and `beginPass()` the window pass. Two
+backends:
+
+- `vsd` (default, `src/render/vsd_viewport_renderer.cpp`): wraps the window's device in a
+  `vsd::Device` and renders a `vsd::Renderer` into one sRGB image per frame in flight, which a
+  blit pipeline draws into the viewport. The scene is a ground plane with vsd's grid plus one
+  object per solid (or glass), lit, unskinned mesh node, keyed by (track, node); glass nodes get a
+  transparent vsd material whose transparency is fixed when the scene is built, and glass
+  appearing or going builds a new renderer, as it changes vsd's passes; transforms and tints are
+  updated per frame with `setObjectTransform` / `editMaterial`, and the scene is rebuilt only when a
+  new node or model appears. Everything else (particles, skinned or emissive or see-through
+  meshes, gizmo lines, the axes) is drawn by `Renderer3D` after vsd's frame, in a render pass of
+  the backend's own on the image's UNORM view (the bytes the window shows) with its own depth
+  buffer. The shaders write display colours there exactly as into the window, so effects look as
+  in `classic`; drawn inside vsd's HDR scene pass instead, they went through its Reinhard
+  tonemap, which shows white at half and dims additive stacks. Depth comes from a prepass in the
+  same render pass: vsd's solid mesh nodes (`Renderer3DFrame::depthOnlyNode`) and its ground
+  (`groundDepth`) are drawn with colour writes off, so effects behind them are hidden. Glass
+  writes no depth, as in `classic`. vsd's shadow pass still calls `Renderer3D::recordShadow`
+  through `setShadowDraw`, so Renderer3D's casters shadow vsd's meshes and ground.
+- `classic`: `Renderer3D` straight into the window pass, clearing the rectangle to the effect's
+  preview background.
+
+`Renderer3D` targets any render pass (`setTarget`) and can skip the mesh nodes another backend
+draws (`Renderer3DFrame::skipNode`), or draw them to depth only (`depthOnlyNode`).
 
 Pipelines: grid lines, meshes (one vertex layout with joints and weights; skinning from a storage
 buffer palette), sprite particles (instanced quads) and mesh particles (a model's primitives

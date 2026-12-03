@@ -192,7 +192,8 @@ namespace {
 	void fromVec4(const glm::vec4& v, glm::vec3& out) { out = glm::vec3(v); }
 	void fromVec4(const glm::vec4& v, glm::vec4& out) { out = v; }
 
-	float clampTo(const Property& p, float v) { return std::clamp(v, p.min, p.max); }
+	// NaN would pass std::clamp untouched: it becomes the lower bound.
+	float clampTo(const Property& p, float v) { return std::isnan(v) ? p.min : std::clamp(v, p.min, p.max); }
 }
 
 std::vector<Property> effectProperties(Effect& e)
@@ -272,6 +273,8 @@ std::vector<Property> trackProperties(Track& t)
 		b.flag("loop", "loop clips", &m->loop);
 		b.num("emissive", "emissive", &m->emissive, 0.f, 100.f, 0.1f);
 		b.flag("unlit", "unlit", &m->unlit);
+		b.num("glass", "glass", &m->glass, 0.f, 1.f, 0.05f);
+		b.num("frost", "frost", &m->frost, 0.f, 1.f, 0.05f);
 	} else if (auto* s = t.as<SoundTrackData>()) {
 		b.prefix = "sound.";
 		b.section("Sound");

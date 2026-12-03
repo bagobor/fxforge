@@ -184,6 +184,11 @@ struct MeshTrackData {
 	bool loop = true;
 	float emissive = 0.f;				///< adds base colour as light
 	bool unlit = false;
+	/// See-through glass: 0 = solid, 1 = clear. The vsd backend draws it as
+	/// refracting glass, glowing by `emissive`; Renderer3D fades the mesh
+	/// instead, in alpha blend only (other blend modes ignore it there).
+	float glass = 0.f;
+	float frost = 0.f;					///< how blurred the view through the glass is, 0..1
 
 	bool operator==(const MeshTrackData&) const = default;
 };

@@ -33,6 +33,8 @@ struct MeshDraw {
 	BlendMode blend = BlendMode::Alpha;
 	float emissive = 0.f;
 	bool unlit = false;
+	float glass = 0.f;		///< MeshTrackData::glass
+	float frost = 0.f;		///< MeshTrackData::frost
 };
 
 /// The particles of one track, with everything a renderer needs to draw them.
@@ -122,6 +124,13 @@ public:
 
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
+
+	/// Every mesh node the effect's enabled mesh tracks can draw, whether or
+	/// not they play now: what a renderer can get ready before a track
+	/// starts. One MeshDraw per track, fully opaque, every node at the
+	/// origin; skinned nodes have a jointOffset of 0 and no joints. Not for
+	/// drawing.
+	void preloadMeshes(RenderList& out) const;
 
 	/// Drops all per-track state (call after loading another effect).
 	void reset();

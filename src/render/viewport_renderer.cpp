@@ -1,0 +1,73 @@
+#include "render/viewport_renderer.h"
+
+#if FXFORGE_WITH_VSD
+#include "render/vsd_viewport_renderer.h"
+#endif
+
+#include <algorithm>
+
+namespace fx {
+
+namespace {
+
+/// Renderer3D straight into the window: it clears the rectangle to the
+/// background and draws the grid as lines.
+class ClassicViewportRenderer final : public ViewportRenderer {
+public:
+	const char* name() const override { return "classic"; }
+
+	bool init(vk::Context& ctx, std::string& error) override { return m_r3d.init(ctx, error); }
+	void shutdown() override { m_r3d.shutdown(); }
+
+	void prepare(const ViewportFrame& frame) override
+	{
+		m_rect = frame.rect;
+		m_background = frame.background;
+		Renderer3DFrame f;
+		f.list = frame.list;
+		f.assets = frame.assets;
+		f.camera = frame.camera;
+		f.aspect = float(std::max(frame.rect.extent.width, 1u)) / float(std::max(frame.rect.extent.height, 1u));
+		f.lines = frame.lines;
+		f.grid = frame.grid ? GridLines::Full : GridLines::None;
+		m_r3d.prepare(f);
+	}
+
+	void record(VkCommandBuffer cmd) override { m_r3d.record(cmd, m_rect, &m_background); }
+
+	size_t drawCalls() const override { return m_r3d.drawCalls(); }
+
+private:
+	Renderer3D m_r3d;
+	VkRect2D m_rect{};
+	glm::vec3 m_background{ 0.f };
+};
+
+} // namespace
+
+std::vector<std::string> viewportRendererNames()
+{
+#if FXFORGE_WITH_VSD
+	return { "vsd", "classic" };
+#else
+	return { "classic" };
+#endif
+}
+
+std::unique_ptr<ViewportRenderer> createViewportRenderer(const std::string& name, std::string& error)
+{
+	const std::string n = name.empty() ? viewportRendererNames().front() : name;
+	if (n == "classic")
+		return std::make_unique<ClassicViewportRenderer>();
+#if FXFORGE_WITH_VSD
+	if (n == "vsd")
+		return makeVsdViewportRenderer();
+#endif
+	error = "no renderer called \"" + n + "\" in this build (have:";
+	for (const std::string& have : viewportRendererNames())
+		error += " " + have;
+	error += ")";
+	return nullptr;
+}
+
+} // namespace fx
