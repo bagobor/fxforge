@@ -26,7 +26,7 @@ It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https:/
 
 ![Tentacle summon: skinned glTF tentacles blending two clips, the clip blend curve](docs/tentacle_summon.png)
 
-![Arcane burst: crystal mesh, shockwave, burst sparks with size over life, events](docs/arcane_burst.png)
+![Arcane burst: frosted glass crystals, shockwave, burst sparks with size over life, events](docs/arcane_burst.png)
 
 ![Gravity well: mesh particles, a vortex and an attractor, floor and sphere colliders, the emitter radius curve](docs/gravity_well.png)
 
@@ -199,7 +199,7 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
 - Mesh particles are drawn in their rest pose: no clips and no skinning.
-- vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer inside vsd's scene pass. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.
+- vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows, plus mesh tracks with `glass` above 0, which vsd draws as its see-through glass (blurred by `frost`, without their emissive; the arcane burst's crystals are one). Glass that fades or goes below full alpha is handed to the classic renderer, and the first glass in a scene builds a new vsd renderer. Particles and other classic-renderer draws behind glass show over it unblurred, as vsd's scene hook draws after its glass. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer inside vsd's scene pass. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.
 - classic backend: meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
 - classic backend: no HDR. Over-bright colours are compressed per mesh, and additive particles clip. Under vsd they are tonemapped with the rest of the frame, so effects look somewhat different between the two.

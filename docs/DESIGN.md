@@ -72,7 +72,9 @@ The file stores them as an optional `stages` array, so effects without stages ar
   erosion, still load. The look stays the source emitter's, so it can change without a re-bake.
 - **Mesh** — a glTF 2.0 model (`.gltf` / `.glb`) with node hierarchy, TRS animation and skinning.
   The track plays clip A, optionally blended with clip B by a blend curve, at a speed, looped or
-  held. Base colour factor and texture, emissive strength.
+  held. Base colour factor and texture, emissive strength. `glass` (0 solid … 1 clear) and `frost`
+  make it see-through glass: vsd-render draws it as its refracting, frosted glass (without the
+  emissive), the classic renderer as a faded mesh.
 - **Sound** — a WAV / MP3 / FLAC file played through miniaudio with a volume curve and pitch. The
   editor plays sounds while the effect plays (not while scrubbing).
 - **Events** — named keys with a payload string. The player calls the game's handler when playback
@@ -147,7 +149,9 @@ backends:
 - `vsd` (default, `src/render/vsd_viewport_renderer.cpp`): wraps the window's device in a
   `vsd::Device` and renders a `vsd::Renderer` into one sRGB image per frame in flight, which a
   blit pipeline draws into the viewport. The scene is a ground plane with vsd's grid plus one
-  object per solid, lit, unskinned mesh node, keyed by (track, node); transforms and tints are
+  object per solid (or glass), lit, unskinned mesh node, keyed by (track, node); glass nodes get a
+  transparent vsd material whose transparency is fixed when the scene is built, and glass
+  appearing or going builds a new renderer, as it changes vsd's passes; transforms and tints are
   updated per frame with `setObjectTransform` / `editMaterial`, and the scene is rebuilt only when a
   new node or model appears. Everything else (particles, skinned or emissive or see-through
   meshes, gizmo lines, the axes) is drawn by `Renderer3D` inside vsd's scene pass through

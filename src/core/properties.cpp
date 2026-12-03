@@ -272,6 +272,8 @@ std::vector<Property> trackProperties(Track& t)
 		b.flag("loop", "loop clips", &m->loop);
 		b.num("emissive", "emissive", &m->emissive, 0.f, 100.f, 0.1f);
 		b.flag("unlit", "unlit", &m->unlit);
+		b.num("glass", "glass", &m->glass, 0.f, 1.f, 0.05f);
+		b.num("frost", "frost", &m->frost, 0.f, 1.f, 0.05f);
 	} else if (auto* s = t.as<SoundTrackData>()) {
 		b.prefix = "sound.";
 		b.section("Sound");

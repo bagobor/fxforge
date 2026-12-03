@@ -630,6 +630,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.blend = t.blend;
 				draw.emissive = m->emissive;
 				draw.unlit = m->unlit;
+				draw.glass = std::clamp(m->glass, 0.f, 1.f);
+				draw.frost = std::clamp(m->frost, 0.f, 1.f);
 				for (size_t n = 0; n < model->nodes.size(); ++n) {
 					const ModelNode& node = model->nodes[n];
 					if (node.mesh < 0) continue;
@@ -671,6 +673,8 @@ void EffectPlayer::preloadMeshes(RenderList& out) const
 		draw.blend = t.blend;
 		draw.emissive = m->emissive;
 		draw.unlit = m->unlit;
+		draw.glass = std::clamp(m->glass, 0.f, 1.f);
+		draw.frost = std::clamp(m->frost, 0.f, 1.f);
 		for (size_t n = 0; n < model->nodes.size(); ++n) {
 			const ModelNode& node = model->nodes[n];
 			if (node.mesh < 0) continue;

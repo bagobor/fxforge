@@ -33,6 +33,8 @@ struct MeshDraw {
 	BlendMode blend = BlendMode::Alpha;
 	float emissive = 0.f;
 	bool unlit = false;
+	float glass = 0.f;		///< MeshTrackData::glass
+	float frost = 0.f;		///< MeshTrackData::frost
 };
 
 /// The particles of one track, with everything a renderer needs to draw them.

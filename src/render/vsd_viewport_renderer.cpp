@@ -33,6 +33,19 @@ glm::vec3 toLinear(const glm::vec3& c)
 	return glm::pow(glm::max(c, glm::vec3(0.f)), glm::vec3(2.2f));
 }
 
+/// One part's vsd material: the glTF base colour (linear) times the tint
+/// (picked on screen); glass is smooth and see-through, frosted by `frost`.
+vsd::Material material(const glm::vec4& base, const glm::vec4& tint, float glass, float frost)
+{
+	vsd::Material m;
+	m.color = glm::vec3(base) * toLinear(glm::vec3(tint));
+	m.metallic = 0.f;
+	m.roughness = glass > 0.f ? 0.08f : 0.55f;
+	m.transparency = glass;
+	m.blur = glass > 0.f ? frost : 0.f;
+	return m;
+}
+
 /// Hides an object: vsd keeps every object of a scene until it is rebuilt.
 const glm::mat4 kHidden = glm::mat4(0.f);
 
@@ -54,8 +67,16 @@ private:
 		std::vector<glm::vec4> bases;			///< per part: the material's base colour
 		std::vector<uint32_t> materials;		///< per part: index into the scene's materials
 		glm::vec4 tint{ -1.f };					///< last applied
+		float glass = 0.f;						///< transparency: fixed at build
+		float frost = -1.f;						///< last applied
 		bool hidden = false;
 	};
+	/// Whether a slot built for `s` can draw `md` as it is: vsd cannot change
+	/// a material's transparency, and frost on or off changes its passes.
+	static bool sameGlass(const Slot& s, const MeshDraw& md)
+	{
+		return s.glass == md.glass && (s.glass > 0.f && s.frost > 0.f) == (md.glass > 0.f && md.frost > 0.f);
+	}
 	using SlotKey = std::pair<uint32_t, int>;	///< track id, node
 
 	struct Target {
@@ -90,6 +111,8 @@ private:
 	std::unique_ptr<vsd::Device> m_device;
 	std::unique_ptr<vsd::Renderer> m_renderer;
 	bool m_failed = false;	///< the last build failed: Renderer3D draws into the window
+	/// Whether the renderer's scene has glass, and frosted glass: its passes.
+	bool m_transparent = false, m_frosted = false;
 
 	std::map<SlotKey, Slot> m_slots;
 	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
@@ -337,7 +360,10 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 	// Solid, lit and not skinned: what vsd's opaque path draws the same way.
 	// The rest stays with Renderer3D, which has the blend modes, skinning and
 	// fades.
-	if (!md.model || md.unlit || md.emissive > 0.f || md.blend != BlendMode::Alpha || md.tint.a < 0.999f)
+	// Glass is vsd's own see-through material: its emissive and the mesh's
+	// alpha are left out, so those do not hand it to Renderer3D.
+	const bool glass = md.glass > 0.f;
+	if (!md.model || md.unlit || (md.emissive > 0.f && !glass) || md.blend != BlendMode::Alpha || md.tint.a < 0.999f)
 		return false;
 	const Model& m = *md.model;
 	if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()) || nd.jointOffset >= 0)
@@ -348,7 +374,7 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 	for (const ModelPrimitive& p : mesh.primitives) {
 		if (p.skinned || p.indexCount == 0)
 			return false;
-		if (p.material >= 0 && p.material < int(m.materials.size())) {
+		if (!glass && p.material >= 0 && p.material < int(m.materials.size())) {
 			const ModelMaterial& mat = m.materials[size_t(p.material)];
 			if (mat.blend || mat.baseColor.a < 0.999f || glm::any(glm::greaterThan(mat.emissive, glm::vec3(0.f))))
 				return false;
@@ -435,7 +461,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	objects.push_back(ground);
 
 	auto add = [&](const SlotKey& key, const std::shared_ptr<const Model>& model, int mesh, const glm::vec4& tint,
-				   const glm::mat4& world) {
+				   const glm::mat4& world, float glass, float frost) {
 		Slot s;
 		s.model = model;
 		s.mesh = mesh;
@@ -446,10 +472,18 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 		vsd::SceneObject o;
 		o.mesh = vsdMesh(model, mesh);
 		o.model = world;
-		o.materialGiven = false;
+		// Opaque parts take their colours from editMaterial(); glass is given
+		// its material here, as vsd fixes transparency when it builds a scene.
+		o.materialGiven = glass > 0.f;
+		if (o.materialGiven)
+			o.material = material(s.bases.empty() ? glm::vec4(1.f) : s.bases[0], glm::vec4(1.f), glass, frost);
 		o.name = "track " + std::to_string(key.first) + " node " + std::to_string(key.second);
 		objects.push_back(o);
 		s.tint = tint;
+		s.glass = glass;
+		s.frost = glass > 0.f ? frost : 0.f;
+		if (glass > 0.f)
+			s.bases.resize(1);	// one material for every part
 		s.hidden = world == kHidden;
 		slots.emplace(key, std::move(s));
 	};
@@ -457,14 +491,14 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 		const MeshNodeDraw* nd = nullptr;
 		for (const MeshNodeDraw& n : md->nodes)
 			if (n.node == key.second) nd = &n;
-		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world);
+		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world, md->glass, md->frost);
 	}
 	for (const auto& [key, md] : preload) {
 		if (wanted.count(key))
 			continue;
 		for (const MeshNodeDraw& n : md->nodes)
 			if (n.node == key.second) {
-				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden);
+				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden, md->glass, md->frost);
 				break;
 			}
 	}
@@ -473,14 +507,20 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 			continue;
 		if (std::shared_ptr<const Model> model = s.model.lock())
 			if (s.mesh >= 0 && s.mesh < int(model->meshes.size()))
-				add(key, model, s.mesh, glm::vec4(-1.f), kHidden);
+				add(key, model, s.mesh, glm::vec4(-1.f), kHidden, s.glass, s.frost);
 	}
 
 	m_failed = true;
+	bool transparent = false, frosted = false;
+	for (const auto& [key, s] : slots) {
+		transparent = transparent || s.glass > 0.f;
+		frosted = frosted || (s.glass > 0.f && s.frost > 0.f);
+	}
 	// The current renderer takes the new scene and keeps its pipelines and
 	// shadow cubes: far quicker than a new one, which compiles every pipeline.
+	// Glass appearing or going changes the passes: that needs a new one.
 	bool swapped = false;
-	if (m_renderer) {
+	if (m_renderer && transparent == m_transparent && frosted == m_frosted) {
 		try {
 			m_renderer->setScene(vsd::buildScene("fxforge", objects));
 			swapped = true;
@@ -517,6 +557,8 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	}
 	m_slots = std::move(slots);
 	m_groundShown = true;
+	m_transparent = transparent;
+	m_frosted = frosted;
 	if (swapped) {
 		m_failed = false;
 		return true;	// same passes, same hooks
@@ -606,7 +648,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 			wanted[key] = &md;
 			mine[mi][ni] = true;
 			auto it = m_slots.find(key);
-			if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh)
+			if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh
+				|| !sameGlass(it->second, md))
 				rebuild = true;
 		}
 	}
@@ -622,7 +665,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 					continue;
 				preload[key] = &md;
 				auto it = m_slots.find(key);
-				if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh)
+				if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh
+					|| !sameGlass(it->second, md))
 					rebuild = true;
 			}
 
@@ -673,18 +717,12 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 			}
 		s.hidden = false;
 		m_vsdDraws += s.bases.size();
-		if (s.tint != md.tint) {
+		if (s.tint != md.tint || s.frost != md.frost) {
 			s.tint = md.tint;
-			for (size_t k = 0; k < s.bases.size() && k < s.materials.size(); ++k) {
-				if (s.materials[k] == UINT32_MAX)
-					continue;
-				vsd::Material mat;
-				// glTF base colours are linear; tints are picked on screen.
-				mat.color = glm::vec3(s.bases[k]) * toLinear(glm::vec3(md.tint));
-				mat.metallic = 0.f;
-				mat.roughness = 0.55f;
-				m_renderer->editMaterial(s.materials[k], mat);
-			}
+			s.frost = md.frost;
+			for (size_t k = 0; k < s.bases.size() && k < s.materials.size(); ++k)
+				if (s.materials[k] != UINT32_MAX)
+					m_renderer->editMaterial(s.materials[k], material(s.bases[k], md.tint, s.glass, s.frost));
 		}
 	}
 	if (frame.grid != m_groundShown) {

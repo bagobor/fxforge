@@ -702,6 +702,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 				const ModelMaterial* mat = p.material >= 0 && p.material < int(m.materials.size()) ? &m.materials[p.material] : nullptr;
 				const glm::vec4 base = mat ? mat->baseColor : glm::vec4(1.f);
 				c.color = base * md.tint;
+				c.color.a *= 1.f - md.glass;	// no refraction here: glass is see-through
 				const glm::vec3 emissive = (mat ? mat->emissive : glm::vec3(0.f)) + glm::vec3(c.color) * md.emissive;
 				c.emissive = glm::vec4(emissive * md.tint.a, md.unlit ? 1.f : 0.f);
 				c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
