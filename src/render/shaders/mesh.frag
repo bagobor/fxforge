@@ -29,6 +29,6 @@ void main()
 		if (dot(n, v) < 0.0) n = -n;	// double-sided
 		rgb = shade(base.rgb, n, v, 0.25);
 	}
-	rgb = rolloff(rgb + pc.emissive.rgb);
+	rgb = finalColor(rgb + pc.emissive.rgb);
 	outColor = blendOutput(vec4(rgb, base.a), pc.info.y);
 }

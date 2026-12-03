@@ -11,6 +11,7 @@
 //   --mute              no audio
 //   --width W --height H
 //   --validation        enable the Vulkan validation layers
+//   --renderer NAME     viewport backend: vsd (the default) or classic
 //   --input "STEPS"     scripted input, ';'-separated (see EditorOptions::input)
 //   --camera "X Y Z D YAW PITCH"  look at X Y Z from D units away, yaw and
 //                       pitch in degrees, instead of framing the effect
@@ -29,6 +30,7 @@ void usage()
 	std::cout << "usage: fxforge [effect.fxeffect] [--time T] [--play] [--select N] [--curve ID]\n"
 				 "               [--cmd NAME]... [--frames N] [--screenshot out.png] [--mute]\n"
 				 "               [--width W] [--height H] [--validation] [--input \"steps\"]\n"
+				 "               [--renderer vsd|classic]\n"
 				 "               [--camera \"X Y Z DIST YAW PITCH\"]\n";
 }
 
@@ -57,6 +59,7 @@ int main(int argc, char** argv)
 		else if (a == "--width") o.width = std::atoi(next());
 		else if (a == "--height") o.height = std::atoi(next());
 		else if (a == "--validation") o.validation = true;
+		else if (a == "--renderer") o.renderer = next();
 		else if (a == "--camera") {
 			const char* v = next();
 			if (std::sscanf(v, "%f %f %f %f %f %f", &o.cameraTarget.x, &o.cameraTarget.y, &o.cameraTarget.z,

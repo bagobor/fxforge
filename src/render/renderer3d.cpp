@@ -63,6 +63,8 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 {
 	m_ctx = &ctx;
 	m_dev = ctx.device();
+	m_target = {};
+	m_target.renderPass = ctx.renderPass();
 
 	VkDescriptorPoolSize sizes[] = {
 		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, vk::Context::kFramesInFlight },
@@ -178,6 +180,10 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = fs;
 	stages[1].pName = "main";
+	const int32_t linear = m_target.linear ? 1 : 0;
+	VkSpecializationMapEntry entry{ 0, 0, sizeof(int32_t) };
+	VkSpecializationInfo spec{ 1, &entry, sizeof(linear), &linear };
+	stages[1].pSpecializationInfo = &spec;
 
 	VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
 	ia.topology = topo;
@@ -190,7 +196,7 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 	rs.lineWidth = 1.f;
 	VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-	ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	ms.rasterizationSamples = m_target.samples;
 	VkPipelineDepthStencilStateCreateInfo ds{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
 	ds.depthTestEnable = VK_TRUE;
 	ds.depthWriteEnable = depthWrite ? VK_TRUE : VK_FALSE;
@@ -259,8 +265,8 @@ VkPipeline Renderer3D::makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipe
 	pci.pColorBlendState = &cbs;
 	pci.pDynamicState = &dy;
 	pci.layout = layout;
-	pci.renderPass = m_ctx->renderPass();
-	pci.subpass = 0;
+	pci.renderPass = m_target.renderPass;
+	pci.subpass = m_target.subpass;
 	VkPipeline p = VK_NULL_HANDLE;
 	vkCreateGraphicsPipelines(m_dev.device, VK_NULL_HANDLE, 1, &pci, nullptr, &p);
 	return p;
@@ -281,9 +287,11 @@ bool Renderer3D::createPipelines(std::string& error)
 		return l;
 	};
 	const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-	m_lineLayout = layout({ m_frameLayout }, 0, 0);
-	m_meshLayout = layout({ m_frameLayout, m_texLayout }, sizeof(MeshPush), both);
-	m_particleLayout = layout({ m_frameLayout, m_texLayout }, sizeof(ParticlePush), both);
+	if (!m_lineLayout) {
+		m_lineLayout = layout({ m_frameLayout }, 0, 0);
+		m_meshLayout = layout({ m_frameLayout, m_texLayout }, sizeof(MeshPush), both);
+		m_particleLayout = layout({ m_frameLayout, m_texLayout }, sizeof(ParticlePush), both);
+	}
 
 	VkShaderModule lineVS = vk::createShader(m_dev.device, line_vert_spv, sizeof(line_vert_spv));
 	VkShaderModule lineFS = vk::createShader(m_dev.device, line_frag_spv, sizeof(line_frag_spv));
@@ -386,6 +394,29 @@ bool Renderer3D::createPipelines(std::string& error)
 	return ok;
 }
 
+void Renderer3D::destroyPipelines()
+{
+	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid }) {
+		if (*p) vkDestroyPipeline(m_dev.device, *p, nullptr);
+		*p = VK_NULL_HANDLE;
+	}
+	for (int i = 0; i < kBlendModeCount; ++i)
+		for (VkPipeline* p : { &m_meshPipe[i], &m_particlePipe[i], &m_particleMeshPipe[i] }) {
+			if (*p) vkDestroyPipeline(m_dev.device, *p, nullptr);
+			*p = VK_NULL_HANDLE;
+		}
+}
+
+bool Renderer3D::setTarget(const Renderer3DTarget& target, std::string& error)
+{
+	if (target == m_target && m_linePipe)
+		return true;
+	m_ctx->waitIdle();
+	destroyPipelines();
+	m_target = target;
+	return createPipelines(error);
+}
+
 Renderer3D::GpuTexture* Renderer3D::makeTexture(const ModelImage& img, bool srgb)
 {
 	if (img.width <= 0 || img.height <= 0 || img.rgba.size() < size_t(img.width) * img.height * 4)
@@ -453,9 +484,12 @@ Renderer3D::GpuModel* Renderer3D::model(const std::shared_ptr<const Model>& m)
 	return raw;
 }
 
-void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const OrbitCamera& camera, float aspect,
-	const std::vector<LineVertex>& lines, bool grid)
+void Renderer3D::prepare(const Renderer3DFrame& frame)
 {
+	const RenderList& list = *frame.list;
+	AssetCache& assets = *frame.assets;
+	const OrbitCamera& camera = *frame.camera;
+	const float aspect = frame.aspect;
 	m_frame = m_ctx->frameIndex();
 	FrameData& f = m_frames[m_frame];
 	m_meshCmds.clear();
@@ -503,7 +537,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 	ubo.camPos = glm::vec4(eye, 1.f);
 	ubo.camRight = glm::vec4(view[0][0], view[1][0], view[2][0], 0.f);
 	ubo.camUp = glm::vec4(view[0][1], view[1][1], view[2][1], 0.f);
-	ubo.lightDir = glm::vec4(glm::normalize(glm::vec3(0.4f, 1.f, 0.6f)), 0.f);
+	ubo.lightDir = glm::vec4(glm::normalize(frame.lightDir), 0.f);
 	std::memcpy(f.camera.mapped, &ubo, sizeof(ubo));
 
 	// joints
@@ -517,15 +551,19 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 		std::memcpy(f.joints.mapped, list.joints.data(), list.joints.size() * sizeof(glm::mat4));
 
 	// meshes
-	for (const MeshDraw& md : list.meshes) {
+	for (size_t mi = 0; mi < list.meshes.size(); ++mi) {
+		const MeshDraw& md = list.meshes[mi];
 		if (!md.model)
 			continue;
 		GpuModel* g = model(md.model);
 		if (!g || !g->vertices)
 			continue;
 		const Model& m = *md.model;
-		for (const MeshNodeDraw& nd : md.nodes) {
+		for (size_t ni = 0; ni < md.nodes.size(); ++ni) {
+			const MeshNodeDraw& nd = md.nodes[ni];
 			if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()))
+				continue;
+			if (frame.skipNode && frame.skipNode(mi, ni))
 				continue;
 			for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
 				MeshCmd c{};
@@ -653,7 +691,7 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 
 	// lines: grid, then the caller's
 	std::vector<LineVertex> all;
-	if (grid) {
+	if (frame.grid == GridLines::Full) {
 		const int n = 10;
 		for (int i = -n; i <= n; ++i) {
 			const float a = i == 0 ? 0.f : (i % 5 == 0 ? 0.22f : 0.1f);
@@ -665,12 +703,18 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 				all.push_back({ { float(n), 0.f, float(i) }, c });
 			}
 		}
-		all.push_back({ { float(-n), 0.f, 0.f }, { 0.9f, 0.3f, 0.3f, 0.6f } });
-		all.push_back({ { float(n), 0.f, 0.f }, { 0.9f, 0.3f, 0.3f, 0.6f } });
-		all.push_back({ { 0.f, 0.f, float(-n) }, { 0.3f, 0.5f, 0.95f, 0.6f } });
-		all.push_back({ { 0.f, 0.f, float(n) }, { 0.3f, 0.5f, 0.95f, 0.6f } });
 	}
-	all.insert(all.end(), lines.begin(), lines.end());
+	if (frame.grid != GridLines::None) {
+		// Axes alone are drawn over someone else's ground: lift them off it.
+		const int n = 10;
+		const float y = frame.grid == GridLines::Axes ? 0.004f : 0.f;
+		all.push_back({ { float(-n), y, 0.f }, { 0.9f, 0.3f, 0.3f, 0.6f } });
+		all.push_back({ { float(n), y, 0.f }, { 0.9f, 0.3f, 0.3f, 0.6f } });
+		all.push_back({ { 0.f, y, float(-n) }, { 0.3f, 0.5f, 0.95f, 0.6f } });
+		all.push_back({ { 0.f, y, float(n) }, { 0.3f, 0.5f, 0.95f, 0.6f } });
+	}
+	if (frame.lines)
+		all.insert(all.end(), frame.lines->begin(), frame.lines->end());
 	const size_t lineBytes = std::max<size_t>(all.size(), 1) * sizeof(LineVertex);
 	if (f.linesCapacity < lineBytes) {
 		m_ctx->waitIdle();
@@ -681,20 +725,22 @@ void Renderer3D::prepare(const RenderList& list, AssetCache& assets, const Orbit
 	m_lineCount = uint32_t(all.size());
 }
 
-void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3& background)
+void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
 {
 	if (rect.extent.width == 0 || rect.extent.height == 0)
 		return;
 	FrameData& f = m_frames[m_frame];
 
-	VkClearAttachment clears[2]{};
-	clears[0].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	clears[0].colorAttachment = 0;
-	clears[0].clearValue.color = { { background.r, background.g, background.b, 1.f } };
-	clears[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-	clears[1].clearValue.depthStencil = { 1.f, 0 };
-	VkClearRect cr{ rect, 0, 1 };
-	vkCmdClearAttachments(cmd, 2, clears, 1, &cr);
+	if (background) {
+		VkClearAttachment clears[2]{};
+		clears[0].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		clears[0].colorAttachment = 0;
+		clears[0].clearValue.color = { { background->r, background->g, background->b, 1.f } };
+		clears[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		clears[1].clearValue.depthStencil = { 1.f, 0 };
+		VkClearRect cr{ rect, 0, 1 };
+		vkCmdClearAttachments(cmd, 2, clears, 1, &cr);
+	}
 
 	VkViewport vp{ float(rect.offset.x), float(rect.offset.y), float(rect.extent.width), float(rect.extent.height), 0.f, 1.f };
 	vkCmdSetViewport(cmd, 0, 1, &vp);
@@ -812,13 +858,10 @@ void Renderer3D::shutdown()
 		f.instances.destroy(m_dev);
 		f.lines.destroy(m_dev);
 	}
-	for (VkPipeline p : { m_linePipe, m_meshOpaque, m_particleMeshSolid })
-		if (p) vkDestroyPipeline(m_dev.device, p, nullptr);
-	for (int i = 0; i < kBlendModeCount; ++i)
-		for (VkPipeline p : { m_meshPipe[i], m_particlePipe[i], m_particleMeshPipe[i] })
-			if (p) vkDestroyPipeline(m_dev.device, p, nullptr);
+	destroyPipelines();
 	for (VkPipelineLayout l : { m_lineLayout, m_meshLayout, m_particleLayout })
 		if (l) vkDestroyPipelineLayout(m_dev.device, l, nullptr);
+	m_lineLayout = m_meshLayout = m_particleLayout = VK_NULL_HANDLE;
 	if (m_sampler) vkDestroySampler(m_dev.device, m_sampler, nullptr);
 	if (m_frameLayout) vkDestroyDescriptorSetLayout(m_dev.device, m_frameLayout, nullptr);
 	if (m_texLayout) vkDestroyDescriptorSetLayout(m_dev.device, m_texLayout, nullptr);

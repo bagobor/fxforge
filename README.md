@@ -20,7 +20,7 @@ An effect can be split into named **stages**, such as cast, fly and hit. A stage
 
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
-It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device.
+It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device. The 3D viewport goes through a small renderer interface with two backends: [vsd-render](https://github.com/bagobor/vsd-render) (the default: lit, shadowed, tonemapped HDR) and fxforge's own forward renderer (`classic`).
 
 ![Fire fountain: a dynamic emitter next to its baked twin, colour-over-life curve](docs/fire_fountain.png)
 
@@ -72,7 +72,7 @@ Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
-You need CMake 3.24 or newer, Ninja, a C++20 compiler, the Vulkan SDK (on macOS, MoltenVK) and `glslangValidator`. All other dependencies are fetched by CMake: gamegui, GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
+You need CMake 3.24 or newer, Ninja, a C++20 compiler, the Vulkan SDK (on macOS, MoltenVK) and `glslangValidator`. All other dependencies are fetched by CMake: gamegui, vsd-render (which fetches the Slang compiler for its shaders), GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -86,7 +86,7 @@ ninja -C build
 ./build/fxcore_tests
 ```
 
-`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore` and its tests, with no GPU or UI.
+`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore` and its tests, with no GPU or UI. `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
 
 ## Run
 
@@ -174,6 +174,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--mute` | No audio |
 | `--width W --height H` | Window size |
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
+| `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
@@ -184,7 +185,7 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 | Path | Contents |
 |---|---|
 | `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection |
-| `src/render` | `fxrender`: Vulkan context, the 3D renderer (meshes, particles, lines) and shaders |
+| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines) and shaders |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
@@ -198,9 +199,10 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
 - Mesh particles are drawn in their rest pose: no clips and no skinning.
-- Meshes are drawn with simple lighting and no shadows.
+- vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer inside vsd's scene pass: they cast no shadows. A new mesh in the scene rebuilds vsd's scene, which takes a moment.
+- classic backend: meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
-- No HDR. Over-bright colours are compressed per mesh, and additive particles clip.
+- classic backend: no HDR. Over-bright colours are compressed per mesh, and additive particles clip. Under vsd they are tonemapped with the rest of the frame, so effects look somewhat different between the two.
 - gamegui's `Renderer::drawLine` treats its points as separate pairs and reads past the end for more than two points. The editor works around this by drawing polylines one segment at a time.
 
 ## License

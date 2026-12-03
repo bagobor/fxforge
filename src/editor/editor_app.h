@@ -15,7 +15,7 @@
 #include "editor/timeline_view.h"
 #include "editor/toolbar_view.h"
 #include "editor/viewport_view.h"
-#include "render/renderer3d.h"
+#include "render/viewport_renderer.h"
 #include "render/vk_context.h"
 
 #include <string>
@@ -40,6 +40,7 @@ struct EditorOptions {
 	float cameraDistance = 7.f, cameraYaw = 35.f, cameraPitch = 22.f;
 	int width = 1440, height = 900;
 	bool validation = false;
+	std::string renderer;		///< viewport backend; empty = the default
 	/// Scripted input, one step per frame, before the frame's update:
 	/// "move X Y", "down B", "up B", "click X Y [B] [mods]" and
 	/// "dbl X Y" (expanded to move, down, up on separate frames),
@@ -80,7 +81,7 @@ private:
 	void layout();
 	void draw(const std::string& panel, const Box& area);
 	void drawToolbar(Painter& p, const Box& area);
-	void record3D(float left, float top, float right, float bottom);
+	VkRect2D viewportPixels(float left, float top, float right, float bottom) const;
 	void menuChosen(const std::string& id, int index);
 	View* viewFor(const std::string& window);
 	void openEffect(const std::string& path);
@@ -93,7 +94,8 @@ private:
 
 	GLFWwindow* m_window = nullptr;
 	vk::Context m_ctx;
-	Renderer3D m_r3d;
+	std::unique_ptr<ViewportRenderer> m_renderer;
+	std::vector<LineVertex> m_gizmoLines;
 	GuiHost m_gui;
 	AssetCache m_assets;
 	AudioEngine m_audio;

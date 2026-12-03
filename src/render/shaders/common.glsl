@@ -60,6 +60,29 @@ vec3 rolloff(vec3 rgb)
 	return rgb;
 }
 
+// Where the colour goes, set per pipeline: 0 is the window, which takes
+// display colours, so over-bright ones are rolled off here; 1 is a linear HDR
+// target that is exposed and tonemapped later (the vsd-render backend), so
+// display colours are converted to linear and over-bright ones are kept.
+layout(constant_id = 0) const int kLinearOutput = 0;
+
+vec3 toLinear(vec3 rgb)
+{
+	return pow(max(rgb, vec3(0.0)), vec3(2.2));
+}
+
+// A lit or emissive colour, ready for the target.
+vec3 finalColor(vec3 rgb)
+{
+	return kLinearOutput != 0 ? toLinear(rgb) : rolloff(rgb);
+}
+
+// A colour drawn as it is in the window (no roll-off there), ready for the target.
+vec3 plainColor(vec3 rgb)
+{
+	return kLinearOutput != 0 ? toLinear(rgb) : rgb;
+}
+
 // How much of a texel is left at an erosion of 0 (all) .. 1 (none): the
 // faintest parts of `value` go first, over a soft edge.
 float eroded(float value, float erosion, float edge)

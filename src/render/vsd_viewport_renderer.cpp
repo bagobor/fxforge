@@ -1,0 +1,646 @@
+#include "render/vsd_viewport_renderer.h"
+
+#include <vsd/device.hpp>
+#include <vsd/model_builder.hpp>
+#include <vsd/renderer.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <iostream>
+#include <map>
+#include <utility>
+
+#include "blit_frag.h"
+#include "blit_vert.h"
+
+namespace fx {
+
+namespace {
+
+constexpr uint32_t kFrames = vk::Context::kFramesInFlight;
+static_assert(kFrames == vsd::Renderer::kFramesInFlight,
+	"recordFrame() is called once per window frame, so both must keep as many frames in flight");
+
+/// Half the ground plane's side, as the classic grid.
+constexpr float kGroundHalf = 10.f;
+/// The key light sits this far from the camera's target, towards Renderer3D's light.
+constexpr float kLightDistance = 14.f;
+const glm::vec3 kLightDir = glm::normalize(glm::vec3(0.4f, 1.f, 0.6f));
+
+glm::vec3 toLinear(const glm::vec3& c)
+{
+	return glm::pow(glm::max(c, glm::vec3(0.f)), glm::vec3(2.2f));
+}
+
+/// Hides an object: vsd keeps every object of a scene until it is rebuilt.
+const glm::mat4 kHidden = glm::mat4(0.f);
+
+class VsdViewportRenderer final : public ViewportRenderer {
+public:
+	const char* name() const override { return "vsd"; }
+	bool init(vk::Context& ctx, std::string& error) override;
+	void shutdown() override;
+	void prepare(const ViewportFrame& frame) override;
+	void record(VkCommandBuffer cmd) override;
+	size_t drawCalls() const override { return m_r3d.drawCalls() + (m_renderer ? m_vsdDraws : 0); }
+
+private:
+	/// One mesh node of one track, as an object of the vsd scene.
+	struct Slot {
+		std::weak_ptr<const Model> model;
+		int mesh = -1;
+		uint32_t object = 0;					///< index into the scene's objects
+		std::vector<glm::vec4> bases;			///< per part: the material's base colour
+		std::vector<uint32_t> materials;		///< per part: index into the scene's materials
+		glm::vec4 tint{ -1.f };					///< last applied
+		bool hidden = false;
+	};
+	using SlotKey = std::pair<uint32_t, int>;	///< track id, node
+
+	struct Target {
+		VkImage image = VK_NULL_HANDLE;
+		VkDeviceMemory memory = VK_NULL_HANDLE;
+		VkImageView srgb = VK_NULL_HANDLE;	///< what vsd renders through
+		VkImageView unorm = VK_NULL_HANDLE;	///< what the blit samples: the sRGB bytes as they are
+		VkDescriptorSet set = VK_NULL_HANDLE;
+	};
+
+	bool createBlit(std::string& error);
+	bool createTargets(VkExtent2D extent);
+	void destroyTargets();
+	bool build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent);
+	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh);
+	static bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
+	vsd::Config config() const;
+
+	vk::Context* m_ctx = nullptr;
+	Renderer3D m_r3d;
+	std::unique_ptr<vsd::Device> m_device;
+	std::unique_ptr<vsd::Renderer> m_renderer;
+	bool m_failed = false;	///< the last build threw: draw the background only
+
+	std::map<SlotKey, Slot> m_slots;
+	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
+	bool m_groundShown = false;
+
+	Target m_targets[kFrames];
+	VkExtent2D m_extent{ 0, 0 };
+	VkDescriptorSetLayout m_blitSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE;
+	VkPipeline m_blit = VK_NULL_HANDLE;
+	VkDescriptorPool m_blitPool = VK_NULL_HANDLE;
+	VkSampler m_sampler = VK_NULL_HANDLE;
+
+	// this frame
+	VkRect2D m_rect{};
+	glm::vec3 m_background{ 0.f };
+	bool m_drawn = false;	///< prepare() recorded a vsd frame into m_targets[m_frame]
+	uint32_t m_frame = 0;
+	size_t m_vsdDraws = 0;
+};
+
+vsd::Config VsdViewportRenderer::config() const
+{
+	vsd::Config c;
+	c.ui = false;
+	c.dynamicObjects = true;
+	c.lightMarkers = false;
+	c.lightCount = 1;
+	c.shadowLightCount = 1;
+	c.refraction = false;	// nothing in the scene is see-through
+	c.noDof = true;
+	c.shadowSize = 1024;
+	c.shadowFar = 100.f;
+	c.ambientIntensity = 0.35f;
+	return c;
+}
+
+bool VsdViewportRenderer::init(vk::Context& ctx, std::string& error)
+{
+	m_ctx = &ctx;
+	if (!m_r3d.init(ctx, error))
+		return false;
+	if (!createBlit(error))
+		return false;
+	try {
+		vsd::ExternalDevice external;
+		external.instance = ctx.instance();
+		external.physicalDevice = ctx.device().physical;
+		external.device = ctx.device().device;
+		external.queueFamily = ctx.device().queueFamily;
+		external.queue = ctx.device().queue;
+		external.enabledFeatures = ctx.enabledFeatures();
+		external.multiviewEnabled = ctx.multiviewEnabled();
+		m_device = std::make_unique<vsd::Device>(external);
+	} catch (const std::exception& e) {
+		error = std::string("vsd-render: ") + e.what();
+		return false;
+	}
+	// Build once now, so a missing shader or feature shows at start-up rather
+	// than as an empty viewport.
+	if (!build({}, { 64, 64 })) {
+		error = "vsd-render could not build its renderer (see above)";
+		return false;
+	}
+	return true;
+}
+
+bool VsdViewportRenderer::createBlit(std::string& error)
+{
+	const VkDevice dev = m_ctx->device().device;
+	VkDescriptorSetLayoutBinding b{};
+	b.binding = 0;
+	b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	b.descriptorCount = 1;
+	b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	VkDescriptorSetLayoutCreateInfo dslci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+	dslci.bindingCount = 1;
+	dslci.pBindings = &b;
+	vkCreateDescriptorSetLayout(dev, &dslci, nullptr, &m_blitSetLayout);
+
+	VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+	plci.setLayoutCount = 1;
+	plci.pSetLayouts = &m_blitSetLayout;
+	vkCreatePipelineLayout(dev, &plci, nullptr, &m_blitLayout);
+
+	VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames };
+	VkDescriptorPoolCreateInfo dpci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+	dpci.maxSets = kFrames;
+	dpci.poolSizeCount = 1;
+	dpci.pPoolSizes = &size;
+	vkCreateDescriptorPool(dev, &dpci, nullptr, &m_blitPool);
+	for (Target& t : m_targets) {
+		VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+		ai.descriptorPool = m_blitPool;
+		ai.descriptorSetCount = 1;
+		ai.pSetLayouts = &m_blitSetLayout;
+		vkAllocateDescriptorSets(dev, &ai, &t.set);
+	}
+
+	VkSamplerCreateInfo sci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+	sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
+	sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	vkCreateSampler(dev, &sci, nullptr, &m_sampler);
+
+	VkShaderModule vs = vk::createShader(dev, blit_vert_spv, sizeof(blit_vert_spv));
+	VkShaderModule fs = vk::createShader(dev, blit_frag_spv, sizeof(blit_frag_spv));
+	VkPipelineShaderStageCreateInfo stages[2]{};
+	stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+	stages[0].module = vs;
+	stages[0].pName = "main";
+	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+	stages[1].module = fs;
+	stages[1].pName = "main";
+	VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+	VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+	ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	VkPipelineViewportStateCreateInfo vp{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+	vp.viewportCount = 1;
+	vp.scissorCount = 1;
+	VkPipelineRasterizationStateCreateInfo rs{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+	rs.polygonMode = VK_POLYGON_MODE_FILL;
+	rs.cullMode = VK_CULL_MODE_NONE;
+	rs.lineWidth = 1.f;
+	VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+	ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	VkPipelineDepthStencilStateCreateInfo ds{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+	VkPipelineColorBlendAttachmentState cb{};
+	cb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+	VkPipelineColorBlendStateCreateInfo cbs{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+	cbs.attachmentCount = 1;
+	cbs.pAttachments = &cb;
+	const VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+	VkPipelineDynamicStateCreateInfo dy{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+	dy.dynamicStateCount = 2;
+	dy.pDynamicStates = dyn;
+	VkGraphicsPipelineCreateInfo pci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+	pci.stageCount = 2;
+	pci.pStages = stages;
+	pci.pVertexInputState = &in;
+	pci.pInputAssemblyState = &ia;
+	pci.pViewportState = &vp;
+	pci.pRasterizationState = &rs;
+	pci.pMultisampleState = &ms;
+	pci.pDepthStencilState = &ds;
+	pci.pColorBlendState = &cbs;
+	pci.pDynamicState = &dy;
+	pci.layout = m_blitLayout;
+	pci.renderPass = m_ctx->renderPass();
+	vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_blit);
+	vkDestroyShaderModule(dev, vs, nullptr);
+	vkDestroyShaderModule(dev, fs, nullptr);
+	if (!m_blit) {
+		error = "blit pipeline";
+		return false;
+	}
+	return true;
+}
+
+bool VsdViewportRenderer::createTargets(VkExtent2D extent)
+{
+	const vk::Device& d = m_ctx->device();
+	for (Target& t : m_targets) {
+		VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+		ici.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+		ici.imageType = VK_IMAGE_TYPE_2D;
+		ici.format = VK_FORMAT_R8G8B8A8_SRGB;
+		ici.extent = { extent.width, extent.height, 1 };
+		ici.mipLevels = 1;
+		ici.arrayLayers = 1;
+		ici.samples = VK_SAMPLE_COUNT_1_BIT;
+		ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+		ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+		ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		if (vkCreateImage(d.device, &ici, nullptr, &t.image) != VK_SUCCESS)
+			return false;
+		VkMemoryRequirements req;
+		vkGetImageMemoryRequirements(d.device, t.image, &req);
+		VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+		mai.allocationSize = req.size;
+		mai.memoryTypeIndex = vk::findMemoryType(d, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		if (vkAllocateMemory(d.device, &mai, nullptr, &t.memory) != VK_SUCCESS)
+			return false;
+		vkBindImageMemory(d.device, t.image, t.memory, 0);
+		VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+		vci.image = t.image;
+		vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		vci.format = VK_FORMAT_R8G8B8A8_SRGB;
+		vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		vkCreateImageView(d.device, &vci, nullptr, &t.srgb);
+		vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+		vkCreateImageView(d.device, &vci, nullptr, &t.unorm);
+
+		VkDescriptorImageInfo ii{ m_sampler, t.unorm, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkWriteDescriptorSet w{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+		w.dstSet = t.set;
+		w.descriptorCount = 1;
+		w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		w.pImageInfo = &ii;
+		vkUpdateDescriptorSets(d.device, 1, &w, 0, nullptr);
+	}
+	m_extent = extent;
+	return true;
+}
+
+void VsdViewportRenderer::destroyTargets()
+{
+	const VkDevice dev = m_ctx->device().device;
+	for (Target& t : m_targets) {
+		if (t.srgb) vkDestroyImageView(dev, t.srgb, nullptr);
+		if (t.unorm) vkDestroyImageView(dev, t.unorm, nullptr);
+		if (t.image) vkDestroyImage(dev, t.image, nullptr);
+		if (t.memory) vkFreeMemory(dev, t.memory, nullptr);
+		t.srgb = t.unorm = VK_NULL_HANDLE;
+		t.image = VK_NULL_HANDLE;
+		t.memory = VK_NULL_HANDLE;
+	}
+	m_extent = { 0, 0 };
+}
+
+bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
+{
+	// Solid, lit and not skinned: what vsd's opaque path draws the same way.
+	// The rest stays with Renderer3D, which has the blend modes, skinning and
+	// fades.
+	if (!md.model || md.unlit || md.emissive > 0.f || md.blend != BlendMode::Alpha || md.tint.a < 0.999f)
+		return false;
+	const Model& m = *md.model;
+	if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()) || nd.jointOffset >= 0)
+		return false;
+	const ModelMesh& mesh = m.meshes[size_t(nd.mesh)];
+	if (mesh.primitives.empty())
+		return false;
+	for (const ModelPrimitive& p : mesh.primitives) {
+		if (p.skinned || p.indexCount == 0)
+			return false;
+		if (p.material >= 0 && p.material < int(m.materials.size())) {
+			const ModelMaterial& mat = m.materials[size_t(p.material)];
+			if (mat.blend || mat.baseColor.a < 0.999f || glm::any(glm::greaterThan(mat.emissive, glm::vec3(0.f))))
+				return false;
+		}
+	}
+	return true;
+}
+
+std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::shared_ptr<const Model>& model, int mesh)
+{
+	auto key = std::make_pair(model.get(), mesh);
+	auto it = m_meshes.find(key);
+	if (it != m_meshes.end() && !it->second.first.expired())
+		return it->second.second;
+
+	const Model& m = *model;
+	vsd::ModelBuilder builder;
+	std::map<int, uint32_t> sets;	// model image -> texture set
+	for (const ModelPrimitive& p : m.meshes[size_t(mesh)].primitives) {
+		std::vector<vsd::Vertex> vertices;
+		std::vector<uint32_t> indices;
+		vertices.reserve(p.indexCount);
+		indices.reserve(p.indexCount);
+		// The primitive's own vertices, renumbered from 0.
+		std::map<uint32_t, uint32_t> remap;
+		for (uint32_t i = 0; i < p.indexCount; ++i) {
+			const uint32_t src = uint32_t(int64_t(m.indices[p.firstIndex + i]) + p.vertexOffset);
+			auto [r, added] = remap.emplace(src, uint32_t(vertices.size()));
+			if (added) {
+				const ModelVertex& v = m.vertices[src];
+				vsd::Vertex out;
+				out.position = v.pos;
+				out.normal = v.normal;
+				out.uv = glm::vec4(v.uv, 0.f, 0.f);
+				vertices.push_back(out);
+			}
+			indices.push_back(r->second);
+		}
+		uint32_t set = 0;
+		if (p.material >= 0 && p.material < int(m.materials.size())) {
+			const int image = m.materials[size_t(p.material)].baseColorImage;
+			if (image >= 0 && image < int(m.images.size())) {
+				auto s = sets.find(image);
+				if (s == sets.end()) {
+					const ModelImage& img = m.images[size_t(image)];
+					vsd::MaterialTextures maps;
+					maps.slots[vsd::MaterialTextures::BaseColor].image = builder.addImage(uint32_t(img.width), uint32_t(img.height), img.rgba);
+					s = sets.emplace(image, builder.addTextureSet(maps)).first;
+				}
+				set = s->second;
+			}
+		}
+		// Colours are set per object by editMaterial(); this is a placeholder.
+		builder.addPart(std::move(vertices), std::move(indices), vsd::Material{}, set);
+	}
+	std::shared_ptr<const vsd::GltfModel> built = builder.build();
+	m_meshes[key] = { model, built };
+	return built;
+}
+
+bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent)
+{
+	// Keep the slots whose model is still loaded, add the wanted ones.
+	std::map<SlotKey, Slot> slots;
+	std::vector<vsd::SceneObject> objects;
+
+	vsd::SceneObject ground;
+	ground.primitive = vsd::Primitive::Plane;
+	ground.model = glm::scale(glm::mat4(1.f), glm::vec3(2.f * kGroundHalf, 1.f, 2.f * kGroundHalf));
+	ground.material.color = glm::vec3(0.03f);
+	ground.material.roughness = 0.9f;
+	ground.grid = true;
+	ground.name = "ground";
+	objects.push_back(ground);
+
+	auto add = [&](const SlotKey& key, const std::shared_ptr<const Model>& model, int mesh, const glm::vec4& tint,
+				   const glm::mat4& world) {
+		Slot s;
+		s.model = model;
+		s.mesh = mesh;
+		s.object = uint32_t(objects.size());
+		for (const ModelPrimitive& p : model->meshes[size_t(mesh)].primitives)
+			s.bases.push_back(p.material >= 0 && p.material < int(model->materials.size())
+				? model->materials[size_t(p.material)].baseColor : glm::vec4(1.f));
+		vsd::SceneObject o;
+		o.mesh = vsdMesh(model, mesh);
+		o.model = world;
+		o.materialGiven = false;
+		o.name = "track " + std::to_string(key.first) + " node " + std::to_string(key.second);
+		objects.push_back(o);
+		s.tint = tint;
+		s.hidden = world == kHidden;
+		slots.emplace(key, std::move(s));
+	};
+	for (const auto& [key, md] : wanted) {
+		const MeshNodeDraw* nd = nullptr;
+		for (const MeshNodeDraw& n : md->nodes)
+			if (n.node == key.second) nd = &n;
+		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world);
+	}
+	for (auto& [key, s] : m_slots) {
+		if (wanted.count(key))
+			continue;
+		if (std::shared_ptr<const Model> model = s.model.lock())
+			if (s.mesh >= 0 && s.mesh < int(model->meshes.size()))
+				add(key, model, s.mesh, glm::vec4(-1.f), kHidden);
+	}
+
+	// One renderer per device at a time: the old one goes first.
+	m_renderer.reset();
+	m_failed = true;
+	try {
+		vsd::RenderTarget target;
+		target.format = VK_FORMAT_R8G8B8A8_SRGB;
+		target.extent = extent;
+		target.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		target.colorMode = vsd::ColorMode::Srgb;
+		m_renderer = std::make_unique<vsd::Renderer>(*m_device, config(), vsd::buildScene("fxforge", objects), target);
+	} catch (const std::exception& e) {
+		std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+		m_slots.clear();
+		return false;
+	}
+
+	const vsd::SceneData& scene = m_renderer->scene();
+	for (auto& [key, s] : slots) {
+		if (s.object < scene.objects.size())
+			s.materials = scene.objects[s.object].materials;
+		s.materials.resize(s.bases.size(), UINT32_MAX);
+	}
+	m_slots = std::move(slots);
+	m_groundShown = true;
+
+	const vsd::Renderer::SceneDrawTarget t = m_renderer->sceneDrawTarget();
+	Renderer3DTarget r3d;
+	r3d.renderPass = t.renderPass;
+	r3d.subpass = t.subpass;
+	r3d.samples = t.samples;
+	r3d.linear = true;
+	std::string error;
+	if (!m_r3d.setTarget(r3d, error)) {
+		std::cerr << "fxforge: " << error << "\n";
+		m_renderer.reset();
+		return false;
+	}
+	m_renderer->setSceneDraw([this](VkCommandBuffer cmd) {
+		m_r3d.record(cmd, VkRect2D{ { 0, 0 }, m_extent }, nullptr);
+	});
+	m_failed = false;
+	return true;
+}
+
+void VsdViewportRenderer::prepare(const ViewportFrame& frame)
+{
+	m_rect = frame.rect;
+	m_background = frame.background;
+	m_frame = m_ctx->frameIndex();
+	m_drawn = false;
+	const VkExtent2D extent = frame.rect.extent;
+	if (extent.width == 0 || extent.height == 0 || !m_device)
+		return;
+
+	// What vsd draws this frame, by slot.
+	const RenderList& list = *frame.list;
+	std::map<SlotKey, const MeshDraw*> wanted;
+	std::vector<std::vector<bool>> mine(list.meshes.size());
+	bool rebuild = !m_renderer && !m_failed;
+	for (size_t mi = 0; mi < list.meshes.size(); ++mi) {
+		const MeshDraw& md = list.meshes[mi];
+		mine[mi].assign(md.nodes.size(), false);
+		for (size_t ni = 0; ni < md.nodes.size(); ++ni) {
+			const MeshNodeDraw& nd = md.nodes[ni];
+			if (!drawnByVsd(md, nd))
+				continue;
+			const SlotKey key{ md.trackId, nd.node };
+			if (wanted.count(key))
+				continue;	// the same node twice: Renderer3D draws the second
+			wanted[key] = &md;
+			mine[mi][ni] = true;
+			auto it = m_slots.find(key);
+			if (it == m_slots.end() || it->second.model.lock() != md.model || it->second.mesh != nd.mesh)
+				rebuild = true;
+		}
+	}
+
+	if (extent.width != m_extent.width || extent.height != m_extent.height) {
+		m_ctx->waitIdle();
+		destroyTargets();
+		if (!createTargets(extent)) {
+			destroyTargets();
+			return;
+		}
+		if (m_renderer && !rebuild)
+			m_renderer->setTargetExtent(extent);
+	}
+	if (rebuild) {
+		m_ctx->waitIdle();
+		build(wanted, extent);
+	}
+	if (!m_renderer)
+		return;
+
+	// Place this frame's objects, hide the rest.
+	m_vsdDraws = 0;
+	for (auto& [key, s] : m_slots) {
+		auto w = wanted.find(key);
+		if (w == wanted.end()) {
+			if (!s.hidden) {
+				m_renderer->setObjectTransform(s.object, kHidden);
+				s.hidden = true;
+			}
+			continue;
+		}
+		const MeshDraw& md = *w->second;
+		for (const MeshNodeDraw& nd : md.nodes)
+			if (nd.node == key.second) {
+				m_renderer->setObjectTransform(s.object, nd.world);
+				break;
+			}
+		s.hidden = false;
+		m_vsdDraws += s.bases.size();
+		if (s.tint != md.tint) {
+			s.tint = md.tint;
+			for (size_t k = 0; k < s.bases.size() && k < s.materials.size(); ++k) {
+				if (s.materials[k] == UINT32_MAX)
+					continue;
+				vsd::Material mat;
+				// glTF base colours are linear; tints are picked on screen.
+				mat.color = glm::vec3(s.bases[k]) * toLinear(glm::vec3(md.tint));
+				mat.metallic = 0.f;
+				mat.roughness = 0.55f;
+				m_renderer->editMaterial(s.materials[k], mat);
+			}
+		}
+	}
+	if (frame.grid != m_groundShown) {
+		m_renderer->setObjectTransform(0, frame.grid
+			? glm::scale(glm::mat4(1.f), glm::vec3(2.f * kGroundHalf, 1.f, 2.f * kGroundHalf)) : kHidden);
+		m_groundShown = frame.grid;
+	}
+	if (frame.grid)
+		++m_vsdDraws;
+
+	// Renderer3D: everything vsd does not draw, into vsd's scene pass.
+	const OrbitCamera& camera = *frame.camera;
+	const float aspect = float(extent.width) / float(extent.height);
+	Renderer3DFrame f;
+	f.list = frame.list;
+	f.assets = frame.assets;
+	f.camera = frame.camera;
+	f.aspect = aspect;
+	f.lines = frame.lines;
+	f.grid = frame.grid ? GridLines::Axes : GridLines::None;
+	f.lightDir = kLightDir;
+	f.skipNode = [&mine](size_t mi, size_t ni) { return mi < mine.size() && ni < mine[mi].size() && mine[mi][ni]; };
+	m_r3d.prepare(f);
+
+	vsd::FrameContext fc;
+	fc.view = camera.view();
+	fc.proj = camera.projection(aspect);
+	fc.cameraPos = camera.position();
+	fc.lights[0].position = camera.target + kLightDir * kLightDistance;
+	fc.lights[0].color = glm::vec3(1.f, 0.96f, 0.9f);
+	fc.lights[0].intensity = 2.6f;
+	fc.ambientIntensity = 0.35f;
+	fc.skyColor = toLinear(frame.background);
+	try {
+		const Target& t = m_targets[m_frame];
+		m_renderer->recordFrame(m_ctx->cmd(), fc, vsd::TargetImage{ t.image, t.srgb });
+		m_drawn = true;
+	} catch (const std::exception& e) {
+		std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+	}
+}
+
+void VsdViewportRenderer::record(VkCommandBuffer cmd)
+{
+	if (m_rect.extent.width == 0 || m_rect.extent.height == 0)
+		return;
+	if (!m_drawn) {
+		VkClearAttachment clear{};
+		clear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		clear.clearValue.color = { { m_background.r, m_background.g, m_background.b, 1.f } };
+		VkClearRect cr{ m_rect, 0, 1 };
+		vkCmdClearAttachments(cmd, 1, &clear, 1, &cr);
+		return;
+	}
+	VkViewport vp{ float(m_rect.offset.x), float(m_rect.offset.y), float(m_rect.extent.width), float(m_rect.extent.height), 0.f, 1.f };
+	vkCmdSetViewport(cmd, 0, 1, &vp);
+	vkCmdSetScissor(cmd, 0, 1, &m_rect);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_blit);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_blitLayout, 0, 1, &m_targets[m_frame].set, 0, nullptr);
+	vkCmdDraw(cmd, 3, 1, 0, 0);
+}
+
+void VsdViewportRenderer::shutdown()
+{
+	if (!m_ctx)
+		return;
+	m_ctx->waitIdle();
+	m_renderer.reset();
+	m_device.reset();
+	m_meshes.clear();
+	m_slots.clear();
+	m_r3d.shutdown();
+	const VkDevice dev = m_ctx->device().device;
+	destroyTargets();
+	if (m_blit) vkDestroyPipeline(dev, m_blit, nullptr);
+	if (m_blitLayout) vkDestroyPipelineLayout(dev, m_blitLayout, nullptr);
+	if (m_blitSetLayout) vkDestroyDescriptorSetLayout(dev, m_blitSetLayout, nullptr);
+	if (m_blitPool) vkDestroyDescriptorPool(dev, m_blitPool, nullptr);
+	if (m_sampler) vkDestroySampler(dev, m_sampler, nullptr);
+	m_blit = VK_NULL_HANDLE;
+	m_blitLayout = VK_NULL_HANDLE;
+	m_blitSetLayout = VK_NULL_HANDLE;
+	m_blitPool = VK_NULL_HANDLE;
+	m_sampler = VK_NULL_HANDLE;
+	m_ctx = nullptr;
+}
+
+} // namespace
+
+std::unique_ptr<ViewportRenderer> makeVsdViewportRenderer()
+{
+	return std::make_unique<VsdViewportRenderer>();
+}
+
+} // namespace fx

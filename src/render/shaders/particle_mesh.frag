@@ -41,7 +41,7 @@ void main()
 			c.a *= 0.12 + 0.88 * rim;
 		}
 	}
-	c.rgb = rolloff(c.rgb);
+	c.rgb = finalColor(c.rgb);
 	if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
 	outColor = blendOutput(c, mode);
 }

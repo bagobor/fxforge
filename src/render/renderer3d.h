@@ -9,6 +9,7 @@
 #include "render/camera.h"
 #include "render/vk_context.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -21,18 +22,51 @@ struct LineVertex {
 	glm::vec4 color;
 };
 
+/// The render pass Renderer3D's pipelines draw in.
+struct Renderer3DTarget {
+	VkRenderPass renderPass = VK_NULL_HANDLE;
+	uint32_t subpass = 0;
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	/// A linear HDR target that is tonemapped later, instead of the window.
+	bool linear = false;
+
+	bool operator==(const Renderer3DTarget&) const = default;
+};
+
+/// Which reference lines prepare() adds under the effect.
+enum class GridLines { None, Full, Axes };
+
+/// What a frame looks like besides the render list.
+struct Renderer3DFrame {
+	const RenderList* list = nullptr;
+	AssetCache* assets = nullptr;
+	const OrbitCamera* camera = nullptr;
+	float aspect = 1.f;
+	const std::vector<LineVertex>* lines = nullptr;	///< gizmos, may be null
+	GridLines grid = GridLines::Full;
+	glm::vec3 lightDir{ 0.4f, 1.f, 0.6f };	///< towards the key light
+	/// Mesh nodes another renderer draws: (index into list->meshes, index into
+	/// that MeshDraw's nodes). May be empty.
+	std::function<bool(size_t mesh, size_t node)> skipNode;
+};
+
 class Renderer3D {
 public:
+	/// Draws in the window's render pass until setTarget() says otherwise.
 	bool init(vk::Context& ctx, std::string& error);
 	void shutdown();
 
+	/// Rebuilds the pipelines for another render pass, when it differs from
+	/// the current one.
+	bool setTarget(const Renderer3DTarget& target, std::string& error);
+	const Renderer3DTarget& target() const { return m_target; }
+
 	/// Uploads what the list needs and fills this frame's buffers. Call once
 	/// per frame, after Context::beginFrame and before record().
-	void prepare(const RenderList& list, AssetCache& assets, const OrbitCamera& camera, float aspect,
-		const std::vector<LineVertex>& lines, bool grid);
+	void prepare(const Renderer3DFrame& frame);
 	/// Records the draws into `cmd`, in `rect` (framebuffer pixels), after
-	/// clearing it to `background`.
-	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3& background);
+	/// clearing it to `background` when that is given.
+	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
 
 	size_t drawCalls() const { return m_drawCalls; }
 
@@ -86,6 +120,7 @@ private:
 	};
 
 	bool createPipelines(std::string& error);
+	void destroyPipelines();
 	VkPipeline makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
 		const VkPipelineVertexInputStateCreateInfo& input, VkPrimitiveTopology topo, int blend, bool depthWrite);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
@@ -95,6 +130,7 @@ private:
 	void writeFrameSet(FrameData& f);
 
 	vk::Context* m_ctx = nullptr;
+	Renderer3DTarget m_target;
 	vk::Device m_dev;
 	VkDescriptorPool m_pool = VK_NULL_HANDLE;
 	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;

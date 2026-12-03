@@ -23,7 +23,7 @@ library the editor uses.
 | Module | Depends on | Contents |
 | --- | --- | --- |
 | `fxcore` | glm, nlohmann/json, cgltf, stb_image, miniaudio | Effect model, curves, JSON I/O, particle simulation, bake caches, glTF models and animation, effect player, audio, transform and view gizmo maths |
-| `fxrender` | fxcore, Vulkan | Vulkan context helpers, 3D renderer for meshes, particles and the grid |
+| `fxrender` | fxcore, Vulkan, vsd-render (optional) | Vulkan context helpers, the viewport renderer interface and its vsd and classic backends |
 | `fxforge` (app) | fxrender, gamegui (guilib + Vulkan device), GLFW | The editor |
 | `fxcore_tests` | fxcore, doctest | Headless unit tests |
 
@@ -135,10 +135,29 @@ against the effect's folder, then the search paths the host adds.
 
 ## Renderer
 
-One Vulkan device, shared by the 3D renderer and gamegui's Vulkan render device. The swapchain
-render pass has colour + depth. The GUI draws in that pass; the viewport window registers an
-after-render callback that sets its own viewport and scissor, clears depth (and colour) inside the
-window's rectangle and draws the scene there, so the 3D view composes with the GUI in z-order.
+One Vulkan device, shared by the 3D renderers and gamegui's Vulkan render device. The swapchain
+render pass has colour + depth, and the GUI draws in it.
+
+The editor sees the 3D viewport only through `ViewportRenderer` (`src/render/viewport_renderer.h`):
+`prepare(frame)` is called after the frame's command buffer begins and before the window's pass,
+so a backend may render offscreen there; `record(cmd)` draws into the viewport's rectangle inside
+the pass. `Context::beginFrame()` begins the command buffer and `beginPass()` the window pass. Two
+backends:
+
+- `vsd` (default, `src/render/vsd_viewport_renderer.cpp`): wraps the window's device in a
+  `vsd::Device` and renders a `vsd::Renderer` into one sRGB image per frame in flight, which a
+  blit pipeline draws into the viewport. The scene is a ground plane with vsd's grid plus one
+  object per solid, lit, unskinned mesh node, keyed by (track, node); transforms and tints are
+  updated per frame with `setObjectTransform` / `editMaterial`, and the scene is rebuilt only when a
+  new node or model appears. Everything else (particles, skinned or emissive or see-through
+  meshes, gizmo lines, the axes) is drawn by `Renderer3D` inside vsd's scene pass through
+  `setSceneDraw`, with pipelines built for that pass and a specialization constant that makes the
+  shaders write linear colour for vsd's tonemap.
+- `classic`: `Renderer3D` straight into the window pass, clearing the rectangle to the effect's
+  preview background.
+
+`Renderer3D` targets any render pass (`setTarget`) and can skip the mesh nodes another backend
+draws (`Renderer3DFrame::skipNode`).
 
 Pipelines: grid lines, meshes (one vertex layout with joints and weights; skinning from a storage
 buffer palette), sprite particles (instanced quads) and mesh particles (a model's primitives
