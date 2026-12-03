@@ -71,17 +71,23 @@ private:
 	void destroyTargets();
 	bool build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent);
 	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh);
-	static bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
+	bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
+	bool opaqueImage(const std::shared_ptr<const Model>& model, int image);
+	/// Renderer3D straight into the window, as the classic backend: what is
+	/// left when vsd could not build.
+	void fallBack();
 	vsd::Config config() const;
 
 	vk::Context* m_ctx = nullptr;
 	Renderer3D m_r3d;
 	std::unique_ptr<vsd::Device> m_device;
 	std::unique_ptr<vsd::Renderer> m_renderer;
-	bool m_failed = false;	///< the last build threw: draw the background only
+	bool m_failed = false;	///< the last build failed: Renderer3D draws into the window
 
 	std::map<SlotKey, Slot> m_slots;
 	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
+	/// (model, image) -> whether every texel is opaque.
+	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, bool>> m_opaqueImages;
 	bool m_groundShown = false;
 
 	Target m_targets[kFrames];
@@ -96,6 +102,7 @@ private:
 	VkRect2D m_rect{};
 	glm::vec3 m_background{ 0.f };
 	bool m_drawn = false;	///< prepare() recorded a vsd frame into m_targets[m_frame]
+	bool m_direct = false;	///< prepare() set Renderer3D up to draw into the window
 	uint32_t m_frame = 0;
 	size_t m_vsdDraws = 0;
 };
@@ -299,6 +306,25 @@ void VsdViewportRenderer::destroyTargets()
 	m_extent = { 0, 0 };
 }
 
+bool VsdViewportRenderer::opaqueImage(const std::shared_ptr<const Model>& model, int image)
+{
+	const auto key = std::make_pair(model.get(), image);
+	auto it = m_opaqueImages.find(key);
+	if (it != m_opaqueImages.end() && !it->second.first.expired())
+		return it->second.second;
+	bool opaque = true;
+	if (image < int(model->images.size())) {
+		const std::vector<uint8_t>& rgba = model->images[size_t(image)].rgba;
+		for (size_t i = 3; i < rgba.size(); i += 4)
+			if (rgba[i] < 255) {
+				opaque = false;
+				break;
+			}
+	}
+	m_opaqueImages[key] = { model, opaque };
+	return opaque;
+}
+
 bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 {
 	// Solid, lit and not skinned: what vsd's opaque path draws the same way.
@@ -318,6 +344,9 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 		if (p.material >= 0 && p.material < int(m.materials.size())) {
 			const ModelMaterial& mat = m.materials[size_t(p.material)];
 			if (mat.blend || mat.baseColor.a < 0.999f || glm::any(glm::greaterThan(mat.emissive, glm::vec3(0.f))))
+				return false;
+			// vsd draws its parts opaque: see-through texels stay with Renderer3D.
+			if (mat.baseColorImage >= 0 && !opaqueImage(md.model, mat.baseColorImage))
 				return false;
 		}
 	}
@@ -378,6 +407,12 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 
 bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted, VkExtent2D extent)
 {
+	// Forget the geometry of models that are gone.
+	for (auto it = m_meshes.begin(); it != m_meshes.end();)
+		it = it->second.first.expired() ? m_meshes.erase(it) : std::next(it);
+	for (auto it = m_opaqueImages.begin(); it != m_opaqueImages.end();)
+		it = it->second.first.expired() ? m_opaqueImages.erase(it) : std::next(it);
+
 	// Keep the slots whose model is still loaded, add the wanted ones.
 	std::map<SlotKey, Slot> slots;
 	std::vector<vsd::SceneObject> objects;
@@ -436,7 +471,9 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 		m_renderer = std::make_unique<vsd::Renderer>(*m_device, config(), vsd::buildScene("fxforge", objects), target);
 	} catch (const std::exception& e) {
 		std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
-		m_slots.clear();
+		// Kept without a renderer: the next attempt waits for a new mesh.
+		m_slots = std::move(slots);
+		fallBack();
 		return false;
 	}
 
@@ -459,6 +496,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	if (!m_r3d.setTarget(r3d, error)) {
 		std::cerr << "fxforge: " << error << "\n";
 		m_renderer.reset();
+		fallBack();
 		return false;
 	}
 	m_renderer->setSceneDraw([this](VkCommandBuffer cmd) {
@@ -468,12 +506,24 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	return true;
 }
 
+void VsdViewportRenderer::fallBack()
+{
+	m_renderer.reset();
+	m_failed = true;
+	Renderer3DTarget window;
+	window.renderPass = m_ctx->renderPass();
+	std::string error;
+	if (!m_r3d.setTarget(window, error))
+		std::cerr << "fxforge: " << error << "\n";
+}
+
 void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 {
 	m_rect = frame.rect;
 	m_background = frame.background;
 	m_frame = m_ctx->frameIndex();
 	m_drawn = false;
+	m_direct = false;
 	const VkExtent2D extent = frame.rect.extent;
 	if (extent.width == 0 || extent.height == 0 || !m_device)
 		return;
@@ -515,8 +565,19 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		m_ctx->waitIdle();
 		build(wanted, extent);
 	}
-	if (!m_renderer)
+	if (!m_renderer) {
+		// vsd could not build: Renderer3D draws everything into the window.
+		Renderer3DFrame f;
+		f.list = frame.list;
+		f.assets = frame.assets;
+		f.camera = frame.camera;
+		f.aspect = float(extent.width) / float(extent.height);
+		f.lines = frame.lines;
+		f.grid = frame.grid ? GridLines::Full : GridLines::None;
+		m_r3d.prepare(f);
+		m_direct = true;
 		return;
+	}
 
 	// Place this frame's objects, hide the rest.
 	m_vsdDraws = 0;
@@ -595,6 +656,10 @@ void VsdViewportRenderer::record(VkCommandBuffer cmd)
 {
 	if (m_rect.extent.width == 0 || m_rect.extent.height == 0)
 		return;
+	if (m_direct) {
+		m_r3d.record(cmd, m_rect, &m_background);
+		return;
+	}
 	if (!m_drawn) {
 		VkClearAttachment clear{};
 		clear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -619,6 +684,7 @@ void VsdViewportRenderer::shutdown()
 	m_renderer.reset();
 	m_device.reset();
 	m_meshes.clear();
+	m_opaqueImages.clear();
 	m_slots.clear();
 	m_r3d.shutdown();
 	const VkDevice dev = m_ctx->device().device;

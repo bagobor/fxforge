@@ -503,10 +503,10 @@ void Context::endFrame(bool capture)
 {
 	if (!m_inFrame)
 		return;
+	if (!m_inPass)
+		beginPass(glm::vec4(0.f, 0.f, 0.f, 1.f));	// needs m_inFrame still set
 	m_inFrame = false;
 	Frame& f = m_frames[m_frame];
-	if (!m_inPass)
-		beginPass(glm::vec4(0.f, 0.f, 0.f, 1.f));
 	vkCmdEndRenderPass(f.cmd);
 	m_inPass = false;
 
