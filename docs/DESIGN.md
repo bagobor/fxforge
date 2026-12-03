@@ -73,8 +73,8 @@ The file stores them as an optional `stages` array, so effects without stages ar
 - **Mesh** — a glTF 2.0 model (`.gltf` / `.glb`) with node hierarchy, TRS animation and skinning.
   The track plays clip A, optionally blended with clip B by a blend curve, at a speed, looped or
   held. Base colour factor and texture, emissive strength. `glass` (0 solid … 1 clear) and `frost`
-  make it see-through glass: vsd-render draws it as its refracting, frosted glass (without the
-  emissive), the classic renderer as a faded mesh.
+  make it see-through glass: vsd-render draws it as its refracting, frosted glass (glowing by the
+  emissive strength, through the mesh's texture sets), the classic renderer as a faded mesh.
 - **Sound** — a WAV / MP3 / FLAC file played through miniaudio with a volume curve and pitch. The
   editor plays sounds while the effect plays (not while scrubbing).
 - **Events** — named keys with a payload string. The player calls the game's handler when playback
@@ -156,7 +156,11 @@ backends:
   new node or model appears. Everything else (particles, skinned or emissive or see-through
   meshes, gizmo lines, the axes) is drawn by `Renderer3D` inside vsd's scene pass through
   `setSceneDraw`, with pipelines built for that pass and a specialization constant that makes the
-  shaders write linear colour for vsd's tonemap.
+  shaders write linear colour for vsd's tonemap. vsd's sRGB tonemap is Reinhard over the whole
+  frame, which would show white at half, so those colours are first expanded by its inverse
+  (alpha-aware, gain capped at 8): one layer shows as it does in the window. Additive stacks still
+  come out dimmer than in `classic`, which sums display colours and clips: a sum of linear light
+  cannot be matched per fragment.
 - `classic`: `Renderer3D` straight into the window pass, clearing the rectangle to the effect's
   preview background.
 

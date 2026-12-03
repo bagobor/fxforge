@@ -71,16 +71,30 @@ vec3 toLinear(vec3 rgb)
 	return pow(max(rgb, vec3(0.0)), vec3(2.2));
 }
 
-// A lit or emissive colour, ready for the target.
-vec3 finalColor(vec3 rgb)
+// vsd's sRGB tonemap is Reinhard, x / (1 + x), over the whole frame, so a
+// colour written as it is comes out dimmer there (white at half). Effects are
+// authored to look as they do in the window, so colours bound for the linear
+// target are expanded by the curve's inverse first. At coverage `alpha` over a
+// dark background the window shows alpha * l; writing l / (1 - alpha * l)
+// lands there too, so faint and half-covered colours are not over-brightened.
+// The gain stops at 8, past which colours grow linearly, so over-bright ones
+// and additive stacks still brighten. Multiply is a factor, not a light, and
+// is left alone.
+vec3 untonemap(vec3 l, float alpha, int mode)
 {
-	return kLinearOutput != 0 ? toLinear(rgb) : rolloff(rgb);
+	return mode == BLEND_MULTIPLY ? l : l / max(1.0 - clamp(alpha, 0.0, 1.0) * l, vec3(0.125));
+}
+
+// A lit or emissive colour at coverage `alpha`, ready for the target.
+vec3 finalColor(vec3 rgb, float alpha, int mode)
+{
+	return kLinearOutput != 0 ? untonemap(toLinear(rgb), alpha, mode) : rolloff(rgb);
 }
 
 // A colour drawn as it is in the window (no roll-off there), ready for the target.
-vec3 plainColor(vec3 rgb)
+vec3 plainColor(vec3 rgb, float alpha, int mode)
 {
-	return kLinearOutput != 0 ? toLinear(rgb) : rgb;
+	return kLinearOutput != 0 ? untonemap(toLinear(rgb), alpha, mode) : rgb;
 }
 
 // How much of a texel is left at an erosion of 0 (all) .. 1 (none): the

@@ -9,6 +9,7 @@
 #include <exception>
 #include <iostream>
 #include <map>
+#include <tuple>
 #include <utility>
 
 #include "blit_frag.h"
@@ -69,13 +70,19 @@ private:
 		glm::vec4 tint{ -1.f };					///< last applied
 		float glass = 0.f;						///< transparency: fixed at build
 		float frost = -1.f;						///< last applied
+		float glow = 0.f;						///< glass emissive: baked into the mesh
 		bool hidden = false;
 	};
+	/// The emissive strength vsd draws `md` with: glass only, as other
+	/// emissive meshes are Renderer3D's.
+	static float glowOf(const MeshDraw& md) { return md.glass > 0.f ? md.emissive : 0.f; }
 	/// Whether a slot built for `s` can draw `md` as it is: vsd cannot change
-	/// a material's transparency, and frost on or off changes its passes.
+	/// a material's transparency, frost on or off changes its passes, and the
+	/// glow lives in the mesh's texture sets.
 	static bool sameGlass(const Slot& s, const MeshDraw& md)
 	{
-		return s.glass == md.glass && (s.glass > 0.f && s.frost > 0.f) == (md.glass > 0.f && md.frost > 0.f);
+		return s.glass == md.glass && (s.glass > 0.f && s.frost > 0.f) == (md.glass > 0.f && md.frost > 0.f)
+			&& s.glow == glowOf(md);
 	}
 	using SlotKey = std::pair<uint32_t, int>;	///< track id, node
 
@@ -98,7 +105,14 @@ private:
 	/// Points vsd's hooks at Renderer3D: its draws into the scene pass, its
 	/// casters into the shadow cubes.
 	bool hook();
-	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh);
+	/// The mesh as a vsd model. Glass (`glass` > 0, frosted by `frost`) is
+	/// baked into its parts' materials, as vsd fixes transparency when it
+	/// builds a scene, and `glow` > 0 makes them emissive as Renderer3D draws
+	/// an emissive mesh (glTF emissive + base colour * glow). Both live in the
+	/// model because an object given one material of its own loses the
+	/// model's texture sets, which hold the emissive.
+	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh,
+		float glass, float frost, float glow);
 	bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
 	bool opaqueImage(const std::shared_ptr<const Model>& model, int image);
 	/// Renderer3D straight into the window, as the classic backend: what is
@@ -115,7 +129,7 @@ private:
 	bool m_transparent = false, m_frosted = false;
 
 	std::map<SlotKey, Slot> m_slots;
-	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
+	std::map<std::tuple<const Model*, int, float, float, float>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
 	/// (model, image) -> whether every texel is opaque.
 	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, bool>> m_opaqueImages;
 	bool m_groundShown = false;
@@ -360,8 +374,9 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 	// Solid, lit and not skinned: what vsd's opaque path draws the same way.
 	// The rest stays with Renderer3D, which has the blend modes, skinning and
 	// fades.
-	// Glass is vsd's own see-through material: its emissive and the mesh's
-	// alpha are left out, so those do not hand it to Renderer3D.
+	// Glass is vsd's own see-through material, its glow baked into the
+	// mesh's texture sets; the mesh's alpha is left out, so neither hands it
+	// to Renderer3D.
 	const bool glass = md.glass > 0.f;
 	if (!md.model || md.unlit || (md.emissive > 0.f && !glass) || md.blend != BlendMode::Alpha || md.tint.a < 0.999f)
 		return false;
@@ -386,16 +401,17 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 	return true;
 }
 
-std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::shared_ptr<const Model>& model, int mesh)
+std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::shared_ptr<const Model>& model, int mesh,
+	float glass, float frost, float glow)
 {
-	auto key = std::make_pair(model.get(), mesh);
+	auto key = std::make_tuple(model.get(), mesh, glass, frost, glow);
 	auto it = m_meshes.find(key);
 	if (it != m_meshes.end() && !it->second.first.expired())
 		return it->second.second;
 
 	const Model& m = *model;
 	vsd::ModelBuilder builder;
-	std::map<int, uint32_t> sets;	// model image -> texture set
+	std::map<std::pair<int, int>, uint32_t> sets;	// (model image, material) -> texture set
 	for (const ModelPrimitive& p : m.meshes[size_t(mesh)].primitives) {
 		std::vector<vsd::Vertex> vertices;
 		std::vector<uint32_t> indices;
@@ -417,21 +433,33 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 			indices.push_back(r->second);
 		}
 		uint32_t set = 0;
-		if (p.material >= 0 && p.material < int(m.materials.size())) {
-			const int image = m.materials[size_t(p.material)].baseColorImage;
-			if (image >= 0 && image < int(m.images.size())) {
-				auto s = sets.find(image);
-				if (s == sets.end()) {
+		const ModelMaterial* mat = p.material >= 0 && p.material < int(m.materials.size())
+			? &m.materials[size_t(p.material)] : nullptr;
+		int image = mat ? mat->baseColorImage : -1;
+		if (image >= int(m.images.size()))
+			image = -1;
+		// Glowing parts each need their own set: the emissive is per set.
+		const glm::vec3 emissive = glow > 0.f
+			? (mat ? mat->emissive + glm::vec3(mat->baseColor) * glow : glm::vec3(glow)) : glm::vec3(0.f);
+		if (image >= 0 || glow > 0.f) {
+			const auto setKey = std::make_pair(image, glow > 0.f ? p.material : -2);
+			auto s = sets.find(setKey);
+			if (s == sets.end()) {
+				vsd::MaterialTextures maps;
+				if (image >= 0) {
 					const ModelImage& img = m.images[size_t(image)];
-					vsd::MaterialTextures maps;
 					maps.slots[vsd::MaterialTextures::BaseColor].image = builder.addImage(uint32_t(img.width), uint32_t(img.height), img.rgba);
-					s = sets.emplace(image, builder.addTextureSet(maps)).first;
 				}
-				set = s->second;
+				maps.emissive = emissive;
+				s = sets.emplace(setKey, builder.addTextureSet(maps)).first;
 			}
+			set = s->second;
 		}
-		// Colours are set per object by editMaterial(); this is a placeholder.
-		builder.addPart(std::move(vertices), std::move(indices), vsd::Material{}, set);
+		// Colours are set per object by editMaterial(); this is a placeholder,
+		// but for whether it is glass and frosted, which vsd fixes at build.
+		const vsd::Material placeholder = glass > 0.f
+			? material(mat ? mat->baseColor : glm::vec4(1.f), glm::vec4(1.f), glass, frost) : vsd::Material{};
+		builder.addPart(std::move(vertices), std::move(indices), placeholder, set);
 	}
 	std::shared_ptr<const vsd::GltfModel> built = builder.build();
 	m_meshes[key] = { model, built };
@@ -441,9 +469,14 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted,
 	const std::map<SlotKey, const MeshDraw*>& preload, VkExtent2D extent)
 {
-	// Forget the geometry of models that are gone.
-	for (auto it = m_meshes.begin(); it != m_meshes.end();)
-		it = it->second.first.expired() ? m_meshes.erase(it) : std::next(it);
+	// Forget the geometry of models that are gone, and the glass and glowing
+	// variants, which are rebuilt for what this scene wants: kept, every
+	// value a slider passed through would stay.
+	for (auto it = m_meshes.begin(); it != m_meshes.end();) {
+		const auto& [model, mesh, glass, frost, glow] = it->first;
+		const bool variant = glass > 0.f || frost > 0.f || glow > 0.f;
+		it = it->second.first.expired() || variant ? m_meshes.erase(it) : std::next(it);
+	}
 	for (auto it = m_opaqueImages.begin(); it != m_opaqueImages.end();)
 		it = it->second.first.expired() ? m_opaqueImages.erase(it) : std::next(it);
 
@@ -461,7 +494,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	objects.push_back(ground);
 
 	auto add = [&](const SlotKey& key, const std::shared_ptr<const Model>& model, int mesh, const glm::vec4& tint,
-				   const glm::mat4& world, float glass, float frost) {
+				   const glm::mat4& world, float glass, float frost, float glow) {
 		Slot s;
 		s.model = model;
 		s.mesh = mesh;
@@ -470,20 +503,14 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 			s.bases.push_back(p.material >= 0 && p.material < int(model->materials.size())
 				? model->materials[size_t(p.material)].baseColor : glm::vec4(1.f));
 		vsd::SceneObject o;
-		o.mesh = vsdMesh(model, mesh);
+		o.mesh = vsdMesh(model, mesh, glass, glass > 0.f ? frost : 0.f, glow);
 		o.model = world;
-		// Opaque parts take their colours from editMaterial(); glass is given
-		// its material here, as vsd fixes transparency when it builds a scene.
-		o.materialGiven = glass > 0.f;
-		if (o.materialGiven)
-			o.material = material(s.bases.empty() ? glm::vec4(1.f) : s.bases[0], glm::vec4(1.f), glass, frost);
 		o.name = "track " + std::to_string(key.first) + " node " + std::to_string(key.second);
 		objects.push_back(o);
 		s.tint = tint;
 		s.glass = glass;
 		s.frost = glass > 0.f ? frost : 0.f;
-		if (glass > 0.f)
-			s.bases.resize(1);	// one material for every part
+		s.glow = glow;
 		s.hidden = world == kHidden;
 		slots.emplace(key, std::move(s));
 	};
@@ -491,14 +518,14 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 		const MeshNodeDraw* nd = nullptr;
 		for (const MeshNodeDraw& n : md->nodes)
 			if (n.node == key.second) nd = &n;
-		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world, md->glass, md->frost);
+		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world, md->glass, md->frost, glowOf(*md));
 	}
 	for (const auto& [key, md] : preload) {
 		if (wanted.count(key))
 			continue;
 		for (const MeshNodeDraw& n : md->nodes)
 			if (n.node == key.second) {
-				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden, md->glass, md->frost);
+				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden, md->glass, md->frost, glowOf(*md));
 				break;
 			}
 	}
@@ -507,7 +534,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 			continue;
 		if (std::shared_ptr<const Model> model = s.model.lock())
 			if (s.mesh >= 0 && s.mesh < int(model->meshes.size()))
-				add(key, model, s.mesh, glm::vec4(-1.f), kHidden, s.glass, s.frost);
+				add(key, model, s.mesh, glm::vec4(-1.f), kHidden, s.glass, s.frost, s.glow);
 	}
 
 	m_failed = true;

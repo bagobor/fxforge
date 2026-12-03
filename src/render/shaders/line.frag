@@ -7,5 +7,6 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-	outColor = vec4(plainColor(vColor.rgb), vColor.a);
+	// Guides, not effects: plain linear, as they are not meant to glow.
+	outColor = vec4(kLinearOutput != 0 ? toLinear(vColor.rgb) : vColor.rgb, vColor.a);
 }
