@@ -192,7 +192,8 @@ namespace {
 	void fromVec4(const glm::vec4& v, glm::vec3& out) { out = glm::vec3(v); }
 	void fromVec4(const glm::vec4& v, glm::vec4& out) { out = v; }
 
-	float clampTo(const Property& p, float v) { return std::clamp(v, p.min, p.max); }
+	// NaN would pass std::clamp untouched: it becomes the lower bound.
+	float clampTo(const Property& p, float v) { return std::isnan(v) ? p.min : std::clamp(v, p.min, p.max); }
 }
 
 std::vector<Property> effectProperties(Effect& e)

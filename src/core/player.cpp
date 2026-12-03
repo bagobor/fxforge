@@ -340,6 +340,9 @@ void EffectPlayer::stopSounds(float keepStart, float keepEnd)
 }
 
 namespace {
+
+// 0..1, with NaN as 0 (std::clamp lets NaN through)
+float unitOrZero(float v) { return std::isnan(v) ? 0.f : std::clamp(v, 0.f, 1.f); }
 	glm::vec3 transformPoint(const glm::mat4& m, const glm::vec3& p) { return glm::vec3(m * glm::vec4(p, 1.f)); }
 	glm::vec3 transformDir(const glm::mat4& m, const glm::vec3& d) { return glm::vec3(m * glm::vec4(d, 0.f)); }
 
@@ -630,8 +633,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.blend = t.blend;
 				draw.emissive = m->emissive;
 				draw.unlit = m->unlit;
-				draw.glass = std::clamp(m->glass, 0.f, 1.f);
-				draw.frost = std::clamp(m->frost, 0.f, 1.f);
+				draw.glass = unitOrZero(m->glass);
+				draw.frost = unitOrZero(m->frost);
 				for (size_t n = 0; n < model->nodes.size(); ++n) {
 					const ModelNode& node = model->nodes[n];
 					if (node.mesh < 0) continue;
@@ -673,8 +676,8 @@ void EffectPlayer::preloadMeshes(RenderList& out) const
 		draw.blend = t.blend;
 		draw.emissive = m->emissive;
 		draw.unlit = m->unlit;
-		draw.glass = std::clamp(m->glass, 0.f, 1.f);
-		draw.frost = std::clamp(m->frost, 0.f, 1.f);
+		draw.glass = unitOrZero(m->glass);
+		draw.frost = unitOrZero(m->frost);
 		for (size_t n = 0; n < model->nodes.size(); ++n) {
 			const ModelNode& node = model->nodes[n];
 			if (node.mesh < 0) continue;

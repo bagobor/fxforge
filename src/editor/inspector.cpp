@@ -297,7 +297,7 @@ void Inspector::commitEdit()
 	}
 	char* end = nullptr;
 	const float v = std::strtof(m_edit.text.c_str(), &end);
-	if (end == m_edit.text.c_str()) {
+	if (end == m_edit.text.c_str() || !std::isfinite(v)) {	// strtof takes "nan" and "inf"
 		m_app.status("Not a number: " + m_edit.text, true);
 		return;
 	}

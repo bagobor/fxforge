@@ -74,7 +74,8 @@ The file stores them as an optional `stages` array, so effects without stages ar
   The track plays clip A, optionally blended with clip B by a blend curve, at a speed, looped or
   held. Base colour factor and texture, emissive strength. `glass` (0 solid … 1 clear) and `frost`
   make it see-through glass: vsd-render draws it as its refracting, frosted glass (glowing by the
-  emissive strength, through the mesh's texture sets), the classic renderer as a faded mesh.
+  emissive strength, through the mesh's texture sets), the classic renderer as a faded mesh in
+  alpha blend (other blend modes ignore it there). Double-sided materials stay with the classic renderer.
 - **Sound** — a WAV / MP3 / FLAC file played through miniaudio with a volume curve and pitch. The
   editor plays sounds while the effect plays (not while scrubbing).
 - **Events** — named keys with a payload string. The player calls the game's handler when playback

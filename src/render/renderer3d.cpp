@@ -424,11 +424,13 @@ bool Renderer3D::createPipelines(std::string& error)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
 	if (!ok)
 		error = "pipeline creation failed";
+	m_pipelinesOk = ok;
 	return ok;
 }
 
 void Renderer3D::destroyPipelines()
 {
+	m_pipelinesOk = false;
 	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth }) {
 		if (*p) vkDestroyPipeline(m_dev.device, *p, nullptr);
 		*p = VK_NULL_HANDLE;
@@ -442,7 +444,7 @@ void Renderer3D::destroyPipelines()
 
 bool Renderer3D::setTarget(const Renderer3DTarget& target, std::string& error)
 {
-	if (target == m_target && m_linePipe)
+	if (target == m_target && m_pipelinesOk)
 		return true;
 	m_ctx->waitIdle();
 	destroyPipelines();
@@ -702,7 +704,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 				const ModelMaterial* mat = p.material >= 0 && p.material < int(m.materials.size()) ? &m.materials[p.material] : nullptr;
 				const glm::vec4 base = mat ? mat->baseColor : glm::vec4(1.f);
 				c.color = base * md.tint;
-				c.color.a *= 1.f - md.glass;	// no refraction here: glass is see-through
+				if (md.blend == BlendMode::Alpha)
+			c.color.a *= 1.f - md.glass;	// no refraction here: glass is see-through
 				const glm::vec3 emissive = (mat ? mat->emissive : glm::vec3(0.f)) + glm::vec3(c.color) * md.emissive;
 				c.emissive = glm::vec4(emissive * md.tint.a, md.unlit ? 1.f : 0.f);
 				c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
@@ -871,7 +874,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 
 void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
 {
-	if (rect.extent.width == 0 || rect.extent.height == 0)
+	// A failed setTarget() leaves some pipelines null: draw nothing.
+	if (rect.extent.width == 0 || rect.extent.height == 0 || !m_pipelinesOk)
 		return;
 	FrameData& f = m_frames[m_frame];
 
@@ -900,18 +904,9 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		++m_drawCalls;
 	}
 
-	// grid and guide lines under the effect
-	if (m_lineCount) {
-		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
-		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
-		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
-		vkCmdDraw(cmd, m_lineCount, 1, 0, 0);
-		++m_drawCalls;
-	}
-
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
-	for (const MeshCmd& c : m_meshCmds) {
+	auto drawMesh = [&](const MeshCmd& c) {
 		VkPipeline p = c.depthOnly ? m_meshDepth
 			: c.opaque && c.blend != BlendMode::Cutout ? m_meshOpaque : m_meshPipe[int(c.blend)];
 		if (p != bound) {
@@ -930,7 +925,27 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		vkCmdPushConstants(cmd, m_meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
 		vkCmdDrawIndexed(cmd, c.prim->indexCount, 1, c.prim->firstIndex, c.prim->vertexOffset, 0);
 		++m_drawCalls;
+	};
+	// Meshes another renderer drew write their depth before the lines, so
+	// the grid is hidden behind them too.
+	for (const MeshCmd& c : m_meshCmds)
+		if (c.depthOnly)
+			drawMesh(c);
+
+	// grid and guide lines under the effect
+	if (m_lineCount) {
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
+		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
+		vkCmdDraw(cmd, m_lineCount, 1, 0, 0);
+		++m_drawCalls;
+		bound = VK_NULL_HANDLE;	// the mesh layout's sets need binding again
+		boundModel = nullptr;
 	}
+
+	for (const MeshCmd& c : m_meshCmds)
+		if (!c.depthOnly)
+			drawMesh(c);
 
 	bound = VK_NULL_HANDLE;
 	boundModel = nullptr;

@@ -38,6 +38,8 @@ struct Renderer3DShadowTarget {
 	uint32_t subpass = 0;
 	uint32_t colorAttachments = 1;	///< written: the first one's R only
 	bool multiview = false;			///< one pass for every face, the view from gl_ViewIndex
+	VkFormat colorFormat = VK_FORMAT_UNDEFINED;	///< part of the key: a new pass can reuse a handle
+	VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 
 	bool operator==(const Renderer3DShadowTarget&) const = default;
 };
@@ -178,6 +180,7 @@ private:
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
+	bool m_pipelinesOk = false;	///< every pipeline above was built for m_target
 	Renderer3DShadowTarget m_shadowTarget;
 	VkPipeline m_meshShadow = VK_NULL_HANDLE, m_particleMeshShadow = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;

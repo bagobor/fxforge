@@ -25,7 +25,6 @@ static_assert(kFrames == vsd::Renderer::kFramesInFlight,
 
 /// Half the ground plane's side, as the classic grid.
 constexpr float kGroundHalf = 10.f;
-constexpr VkFormat kEffectsDepth = VK_FORMAT_D32_SFLOAT;
 /// The key light sits this far from the camera's target, towards Renderer3D's light.
 constexpr float kLightDistance = 14.f;
 const glm::vec3 kLightDir = glm::normalize(glm::vec3(0.4f, 1.f, 0.6f));
@@ -33,6 +32,22 @@ const glm::vec3 kLightDir = glm::normalize(glm::vec3(0.4f, 1.f, 0.6f));
 glm::vec3 toLinear(const glm::vec3& c)
 {
 	return glm::pow(glm::max(c, glm::vec3(0.f)), glm::vec3(2.2f));
+}
+
+/// The HDR colour vsd's tonemap (Reinhard, x / (x + 1)) shows as the display
+/// colour `c`, so a sky cleared to it looks like the classic background.
+/// Kept below white, which no finite colour reaches.
+glm::vec3 untonemapped(const glm::vec3& c)
+{
+	const glm::vec3 l = glm::min(toLinear(c), glm::vec3(0.95f));
+	return l / (glm::vec3(1.f) - l);
+}
+
+/// Whether a decoded image can go to vsd: an image the loader could not read
+/// is kept empty, which vsd refuses.
+bool usableImage(const ModelImage& img)
+{
+	return img.width > 0 && img.height > 0 && img.rgba.size() >= size_t(img.width) * size_t(img.height) * 4;
 }
 
 /// One part's vsd material: the glTF base colour (linear) times the tint
@@ -49,7 +64,13 @@ vsd::Material material(const glm::vec4& base, const glm::vec4& tint, float glass
 }
 
 /// Hides an object: vsd keeps every object of a scene until it is rebuilt.
-const glm::mat4 kHidden = glm::mat4(0.f);
+/// Collapsed to a point far below the ground, so vsd's culling drops it from
+/// the camera's and the light's passes (at the origin it would still draw).
+const glm::mat4 kHidden = [] {
+	glm::mat4 m(0.f);
+	m[3] = glm::vec4(0.f, -1.0e6f, 0.f, 1.f);
+	return m;
+}();
 
 class VsdViewportRenderer final : public ViewportRenderer {
 public:
@@ -72,18 +93,22 @@ private:
 		float glass = 0.f;						///< transparency: fixed at build
 		float frost = -1.f;						///< last applied
 		float glow = 0.f;						///< glass emissive: baked into the mesh
+		glm::vec3 glowTint{ 1.f };				///< the tint the glow was baked with
 		bool hidden = false;
 	};
 	/// The emissive strength vsd draws `md` with: glass only, as other
 	/// emissive meshes are Renderer3D's.
-	static float glowOf(const MeshDraw& md) { return md.glass > 0.f ? md.emissive : 0.f; }
+	static float glowOf(const MeshDraw& md) { return md.glass > 0.f && md.emissive > 0.f ? md.emissive : 0.f; }
+	/// The tint a glow is baked with: none without one, so tinting glass
+	/// that does not glow needs no new mesh.
+	static glm::vec3 glowTintOf(const MeshDraw& md) { return glowOf(md) > 0.f ? glm::vec3(md.tint) : glm::vec3(1.f); }
 	/// Whether a slot built for `s` can draw `md` as it is: vsd cannot change
 	/// a material's transparency, frost on or off changes its passes, and the
-	/// glow lives in the mesh's texture sets.
+	/// glow (tinted) lives in the mesh's texture sets.
 	static bool sameGlass(const Slot& s, const MeshDraw& md)
 	{
 		return s.glass == md.glass && (s.glass > 0.f && s.frost > 0.f) == (md.glass > 0.f && md.frost > 0.f)
-			&& s.glow == glowOf(md);
+			&& s.glow == glowOf(md) && s.glowTint == glowTintOf(md);
 	}
 	using SlotKey = std::pair<uint32_t, int>;	///< track id, node
 
@@ -121,7 +146,7 @@ private:
 	/// model because an object given one material of its own loses the
 	/// model's texture sets, which hold the emissive.
 	std::shared_ptr<const vsd::GltfModel> vsdMesh(const std::shared_ptr<const Model>& model, int mesh,
-		float glass, float frost, float glow);
+		float glass, float frost, float glow, const glm::vec3& glowTint);
 	bool drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd);
 	bool opaqueImage(const std::shared_ptr<const Model>& model, int image);
 	/// Renderer3D straight into the window, as the classic backend: what is
@@ -138,13 +163,17 @@ private:
 	bool m_transparent = false, m_frosted = false;
 
 	std::map<SlotKey, Slot> m_slots;
-	std::map<std::tuple<const Model*, int, float, float, float>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
+	std::map<std::tuple<const Model*, int, float, float, float, float, float, float>, std::pair<std::weak_ptr<const Model>, std::shared_ptr<const vsd::GltfModel>>> m_meshes;
+	/// Meshes vsd refused to build: Renderer3D's.
+	std::map<std::pair<const Model*, int>, std::weak_ptr<const Model>> m_refused;
 	/// (model, image) -> whether every texel is opaque.
 	std::map<std::pair<const Model*, int>, std::pair<std::weak_ptr<const Model>, bool>> m_opaqueImages;
 	bool m_groundShown = false;
 
 	Target m_targets[kFrames];
 	VkExtent2D m_extent{ 0, 0 };
+	VkExtent2D m_badExtent{ 0, 0 };	///< targets of this size could not be made: not retried every frame
+	VkFormat m_depthFormat = VK_FORMAT_D32_SFLOAT;	///< the effects pass's, as the window's
 	VkDescriptorSetLayout m_blitSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE;
 	VkPipeline m_blit = VK_NULL_HANDLE;
@@ -169,7 +198,7 @@ vsd::Config VsdViewportRenderer::config() const
 	c.lightMarkers = false;
 	c.lightCount = 1;
 	c.shadowLightCount = 1;
-	c.refraction = false;	// nothing in the scene is see-through
+	c.refraction = true;	// frosted glass blurs what is seen through it (vsd only pays for it with frost)
 	c.noDof = true;
 	c.shadowSize = 1024;
 	c.shadowFar = 100.f;
@@ -180,6 +209,7 @@ vsd::Config VsdViewportRenderer::config() const
 bool VsdViewportRenderer::init(vk::Context& ctx, std::string& error)
 {
 	m_ctx = &ctx;
+	m_depthFormat = ctx.depthFormat();	// one the device can render depth in
 	if (!m_r3d.init(ctx, error))
 		return false;
 	if (!createBlit(error) || !createEffectsPass(error))
@@ -218,31 +248,46 @@ bool VsdViewportRenderer::createBlit(std::string& error)
 	VkDescriptorSetLayoutCreateInfo dslci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	dslci.bindingCount = 1;
 	dslci.pBindings = &b;
-	vkCreateDescriptorSetLayout(dev, &dslci, nullptr, &m_blitSetLayout);
+	if (vkCreateDescriptorSetLayout(dev, &dslci, nullptr, &m_blitSetLayout) != VK_SUCCESS) {
+		error = "blit descriptor set layout";
+		return false;
+	}
 
 	VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
 	plci.setLayoutCount = 1;
 	plci.pSetLayouts = &m_blitSetLayout;
-	vkCreatePipelineLayout(dev, &plci, nullptr, &m_blitLayout);
+	if (vkCreatePipelineLayout(dev, &plci, nullptr, &m_blitLayout) != VK_SUCCESS) {
+		error = "blit pipeline layout";
+		return false;
+	}
 
 	VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames };
 	VkDescriptorPoolCreateInfo dpci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 	dpci.maxSets = kFrames;
 	dpci.poolSizeCount = 1;
 	dpci.pPoolSizes = &size;
-	vkCreateDescriptorPool(dev, &dpci, nullptr, &m_blitPool);
+	if (vkCreateDescriptorPool(dev, &dpci, nullptr, &m_blitPool) != VK_SUCCESS) {
+		error = "blit descriptor pool";
+		return false;
+	}
 	for (Target& t : m_targets) {
 		VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
 		ai.descriptorPool = m_blitPool;
 		ai.descriptorSetCount = 1;
 		ai.pSetLayouts = &m_blitSetLayout;
-		vkAllocateDescriptorSets(dev, &ai, &t.set);
+		if (vkAllocateDescriptorSets(dev, &ai, &t.set) != VK_SUCCESS) {
+			error = "blit descriptor set";
+			return false;
+		}
 	}
 
 	VkSamplerCreateInfo sci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 	sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
 	sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-	vkCreateSampler(dev, &sci, nullptr, &m_sampler);
+	if (vkCreateSampler(dev, &sci, nullptr, &m_sampler) != VK_SUCCESS) {
+		error = "blit sampler";
+		return false;
+	}
 
 	VkShaderModule vs = vk::createShader(dev, blit_vert_spv, sizeof(blit_vert_spv));
 	VkShaderModule fs = vk::createShader(dev, blit_frag_spv, sizeof(blit_frag_spv));
@@ -310,7 +355,7 @@ bool VsdViewportRenderer::createEffectsPass(std::string& error)
 	att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[0].initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;	// vsd's final layout
 	att[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	att[1].format = kEffectsDepth;
+	att[1].format = m_depthFormat;
 	att[1].samples = VK_SAMPLE_COUNT_1_BIT;
 	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 	att[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -393,7 +438,7 @@ bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 
 		// the effects pass's depth buffer
 		ici.flags = 0;
-		ici.format = kEffectsDepth;
+		ici.format = m_depthFormat;
 		ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
 		if (vkCreateImage(d.device, &ici, nullptr, &t.depth) != VK_SUCCESS)
 			return false;
@@ -404,7 +449,7 @@ bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 			return false;
 		vkBindImageMemory(d.device, t.depth, t.depthMemory, 0);
 		vci.image = t.depth;
-		vci.format = kEffectsDepth;
+		vci.format = m_depthFormat;
 		vci.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
 		vkCreateImageView(d.device, &vci, nullptr, &t.depthView);
 		const VkImageView views[2] = { t.unorm, t.depthView };
@@ -415,7 +460,7 @@ bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 		fci.width = extent.width;
 		fci.height = extent.height;
 		fci.layers = 1;
-		if (!t.unorm || !t.depthView || vkCreateFramebuffer(d.device, &fci, nullptr, &t.effects) != VK_SUCCESS)
+		if (!t.srgb || !t.unorm || !t.depthView || vkCreateFramebuffer(d.device, &fci, nullptr, &t.effects) != VK_SUCCESS)
 			return false;
 
 		VkDescriptorImageInfo ii{ m_sampler, t.unorm, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -489,11 +534,19 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 	const ModelMesh& mesh = m.meshes[size_t(nd.mesh)];
 	if (mesh.primitives.empty())
 		return false;
+	auto refused = m_refused.find({ md.model.get(), nd.mesh });
+	if (refused != m_refused.end() && !refused->second.expired())
+		return false;
 	for (const ModelPrimitive& p : mesh.primitives) {
-		if (p.skinned || p.indexCount == 0)
+		if (p.skinned || p.indexCount < 3)
 			return false;
-		if (!glass && p.material >= 0 && p.material < int(m.materials.size())) {
+		if (p.material >= 0 && p.material < int(m.materials.size())) {
+			// vsd culls back faces: a two-sided surface would vanish from behind.
 			const ModelMaterial& mat = m.materials[size_t(p.material)];
+			if (mat.doubleSided)
+				return false;
+			if (glass)
+				continue;
 			if (mat.blend || mat.baseColor.a < 0.999f || glm::any(glm::greaterThan(mat.emissive, glm::vec3(0.f))))
 				return false;
 			// vsd draws its parts opaque: see-through texels stay with Renderer3D.
@@ -505,9 +558,9 @@ bool VsdViewportRenderer::drawnByVsd(const MeshDraw& md, const MeshNodeDraw& nd)
 }
 
 std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::shared_ptr<const Model>& model, int mesh,
-	float glass, float frost, float glow)
+	float glass, float frost, float glow, const glm::vec3& glowTint)
 {
-	auto key = std::make_tuple(model.get(), mesh, glass, frost, glow);
+	auto key = std::make_tuple(model.get(), mesh, glass, frost, glow, glowTint.r, glowTint.g, glowTint.b);
 	auto it = m_meshes.find(key);
 	if (it != m_meshes.end() && !it->second.first.expired())
 		return it->second.second;
@@ -518,11 +571,13 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 	for (const ModelPrimitive& p : m.meshes[size_t(mesh)].primitives) {
 		std::vector<vsd::Vertex> vertices;
 		std::vector<uint32_t> indices;
-		vertices.reserve(p.indexCount);
-		indices.reserve(p.indexCount);
+		// Whole triangles only, as Renderer3D draws them: vsd refuses the rest.
+		const uint32_t count = p.indexCount - p.indexCount % 3;
+		vertices.reserve(count);
+		indices.reserve(count);
 		// The primitive's own vertices, renumbered from 0.
 		std::map<uint32_t, uint32_t> remap;
-		for (uint32_t i = 0; i < p.indexCount; ++i) {
+		for (uint32_t i = 0; i < count; ++i) {
 			const uint32_t src = uint32_t(int64_t(m.indices[p.firstIndex + i]) + p.vertexOffset);
 			auto [r, added] = remap.emplace(src, uint32_t(vertices.size()));
 			if (added) {
@@ -539,13 +594,18 @@ std::shared_ptr<const vsd::GltfModel> VsdViewportRenderer::vsdMesh(const std::sh
 		const ModelMaterial* mat = p.material >= 0 && p.material < int(m.materials.size())
 			? &m.materials[size_t(p.material)] : nullptr;
 		int image = mat ? mat->baseColorImage : -1;
-		if (image >= int(m.images.size()))
+		// An image the loader could not read draws untextured, as in Renderer3D.
+		if (image >= int(m.images.size()) || (image >= 0 && !usableImage(m.images[size_t(image)])))
 			image = -1;
+		// As Renderer3D: the material's emissive, plus the tinted base colour
+		// times the track's glow. Only glass reaches vsd with either.
+		const glm::vec3 emissive = glass > 0.f
+			? (mat ? mat->emissive : glm::vec3(0.f)) + glm::vec3(mat ? mat->baseColor : glm::vec4(1.f)) * glowTint * glow
+			: glm::vec3(0.f);
+		const bool glows = glm::any(glm::greaterThan(emissive, glm::vec3(0.f)));
 		// Glowing parts each need their own set: the emissive is per set.
-		const glm::vec3 emissive = glow > 0.f
-			? (mat ? mat->emissive + glm::vec3(mat->baseColor) * glow : glm::vec3(glow)) : glm::vec3(0.f);
-		if (image >= 0 || glow > 0.f) {
-			const auto setKey = std::make_pair(image, glow > 0.f ? p.material : -2);
+		if (image >= 0 || glows) {
+			const auto setKey = std::make_pair(image, glows ? p.material : -2);
 			auto s = sets.find(setKey);
 			if (s == sets.end()) {
 				vsd::MaterialTextures maps;
@@ -576,12 +636,14 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	// variants, which are rebuilt for what this scene wants: kept, every
 	// value a slider passed through would stay.
 	for (auto it = m_meshes.begin(); it != m_meshes.end();) {
-		const auto& [model, mesh, glass, frost, glow] = it->first;
+		const float glass = std::get<2>(it->first), frost = std::get<3>(it->first), glow = std::get<4>(it->first);
 		const bool variant = glass > 0.f || frost > 0.f || glow > 0.f;
 		it = it->second.first.expired() || variant ? m_meshes.erase(it) : std::next(it);
 	}
 	for (auto it = m_opaqueImages.begin(); it != m_opaqueImages.end();)
 		it = it->second.first.expired() ? m_opaqueImages.erase(it) : std::next(it);
+	for (auto it = m_refused.begin(); it != m_refused.end();)
+		it = it->second.expired() ? m_refused.erase(it) : std::next(it);
 
 	// Keep the slots whose model is still loaded, add the wanted ones.
 	std::map<SlotKey, Slot> slots;
@@ -597,7 +659,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	objects.push_back(ground);
 
 	auto add = [&](const SlotKey& key, const std::shared_ptr<const Model>& model, int mesh, const glm::vec4& tint,
-				   const glm::mat4& world, float glass, float frost, float glow) {
+				   const glm::mat4& world, float glass, float frost, float glow, const glm::vec3& glowTint) {
 		Slot s;
 		s.model = model;
 		s.mesh = mesh;
@@ -606,7 +668,14 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 			s.bases.push_back(p.material >= 0 && p.material < int(model->materials.size())
 				? model->materials[size_t(p.material)].baseColor : glm::vec4(1.f));
 		vsd::SceneObject o;
-		o.mesh = vsdMesh(model, mesh, glass, glass > 0.f ? frost : 0.f, glow);
+		try {
+			o.mesh = vsdMesh(model, mesh, glass, glass > 0.f ? frost : 0.f, glow, glowTint);
+		} catch (const std::exception& e) {
+			// A mesh vsd cannot take: Renderer3D draws it from the next frame.
+			std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+			m_refused[{ model.get(), mesh }] = model;
+			return;
+		}
 		o.model = world;
 		o.name = "track " + std::to_string(key.first) + " node " + std::to_string(key.second);
 		objects.push_back(o);
@@ -614,30 +683,37 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 		s.glass = glass;
 		s.frost = glass > 0.f ? frost : 0.f;
 		s.glow = glow;
+		s.glowTint = glowTint;
 		s.hidden = world == kHidden;
 		slots.emplace(key, std::move(s));
 	};
 	for (const auto& [key, md] : wanted) {
 		const MeshNodeDraw* nd = nullptr;
 		for (const MeshNodeDraw& n : md->nodes)
-			if (n.node == key.second) nd = &n;
-		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world, md->glass, md->frost, glowOf(*md));
+			if (n.node == key.second) {
+				nd = &n;
+				break;
+			}
+		add(key, md->model, nd->mesh, glm::vec4(-1.f), nd->world, md->glass, md->frost, glowOf(*md), glowTintOf(*md));
 	}
 	for (const auto& [key, md] : preload) {
 		if (wanted.count(key))
 			continue;
 		for (const MeshNodeDraw& n : md->nodes)
 			if (n.node == key.second) {
-				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden, md->glass, md->frost, glowOf(*md));
+				add(key, md->model, n.mesh, glm::vec4(-1.f), kHidden, md->glass, md->frost, glowOf(*md), glowTintOf(*md));
 				break;
 			}
 	}
+	// Older slots stay plain: as glass they would keep the glass passes on
+	// and their variants baked for an effect no longer shown. Glass coming
+	// back rebuilds, as anything new does.
 	for (auto& [key, s] : m_slots) {
 		if (wanted.count(key) || preload.count(key))
 			continue;
 		if (std::shared_ptr<const Model> model = s.model.lock())
 			if (s.mesh >= 0 && s.mesh < int(model->meshes.size()))
-				add(key, model, s.mesh, glm::vec4(-1.f), kHidden, s.glass, s.frost, s.glow);
+				add(key, model, s.mesh, glm::vec4(-1.f), kHidden, 0.f, 0.f, 0.f, glm::vec3(1.f));
 	}
 
 	m_failed = true;
@@ -662,7 +738,10 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	}
 	try {
 		if (!swapped) {
-			// One renderer per device at a time: the old one goes first.
+			// One renderer per device at a time: the old one goes first, and
+			// the shadow pipelines made for its passes with it.
+			std::string err;
+			m_r3d.setShadowTarget(Renderer3DShadowTarget{}, err);
 			m_renderer.reset();
 			vsd::RenderTarget target;
 			target.format = VK_FORMAT_R8G8B8A8_SRGB;
@@ -722,6 +801,8 @@ bool VsdViewportRenderer::hook()
 	shadow.subpass = st.subpass;
 	shadow.colorAttachments = st.colorAttachmentCount;
 	shadow.multiview = st.multiview;
+	shadow.colorFormat = st.colorFormat;
+	shadow.depthFormat = st.depthFormat;
 	if (!m_r3d.setShadowTarget(shadow, error)) {
 		std::cerr << "fxforge: " << error << "\n";
 		m_renderer->setShadowDraw(nullptr);
@@ -740,6 +821,7 @@ void VsdViewportRenderer::fallBack()
 	Renderer3DTarget window;
 	window.renderPass = m_ctx->renderPass();
 	std::string error;
+	// On failure Renderer3D draws nothing until a later setTarget() works.
 	if (!m_r3d.setTarget(window, error))
 		std::cerr << "fxforge: " << error << "\n";
 	m_r3d.setShadowTarget(Renderer3DShadowTarget{}, error);
@@ -796,21 +878,36 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 					rebuild = true;
 			}
 
-	if (extent.width != m_extent.width || extent.height != m_extent.height) {
+	auto sameSize = [](VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; };
+	if (!sameSize(extent, m_extent) && !sameSize(extent, m_badExtent)) {
 		m_ctx->waitIdle();
 		destroyTargets();
-		if (!createTargets(extent)) {
+		if (createTargets(extent)) {
+			m_badExtent = { 0, 0 };
+			if (m_renderer) {
+				try {
+					m_renderer->setTargetExtent(extent);
+				} catch (const std::exception& e) {
+					std::cerr << "fxforge: vsd-render: " << e.what() << "\n";
+					fallBack();
+				}
+			} else {
+				rebuild = true;	// vsd may have failed for want of targets
+			}
+		} else {
+			// Not retried until the size changes: Renderer3D draws into the window.
+			std::cerr << "fxforge: vsd-render: no " << extent.width << "x" << extent.height << " targets\n";
 			destroyTargets();
-			return;
+			m_badExtent = extent;
+			fallBack();
 		}
-		if (m_renderer)
-			m_renderer->setTargetExtent(extent);
 	}
-	if (rebuild) {
+	const bool targets = sameSize(extent, m_extent);
+	if (rebuild && targets) {
 		m_ctx->waitIdle();
 		build(wanted, preload, extent);
 	}
-	if (!m_renderer) {
+	if (!m_renderer || !targets) {
 		// vsd could not build: Renderer3D draws everything into the window.
 		Renderer3DFrame f;
 		f.list = frame.list;
@@ -873,7 +970,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	f.lightDir = kLightDir;
 	f.skipNode = [&mine](size_t mi, size_t ni) { return mi < mine.size() && ni < mine[mi].size() && mine[mi][ni]; };
 	f.depthOnlyNode = [&list](size_t mi, size_t) { return list.meshes[mi].glass <= 0.f; };
-	f.groundDepth = frame.grid ? kGroundHalf : 0.f;
+	// vsd's ground is one-sided: seen from below it hides nothing.
+	f.groundDepth = frame.grid && camera.position().y > 0.f ? kGroundHalf : 0.f;
 	m_r3d.prepare(f);
 
 	vsd::FrameContext fc;
@@ -884,7 +982,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	fc.lights[0].color = glm::vec3(1.f, 0.96f, 0.9f);
 	fc.lights[0].intensity = 2.6f;
 	fc.ambientIntensity = 0.35f;
-	fc.skyColor = toLinear(frame.background);
+	fc.skyColor = untonemapped(frame.background);
 	try {
 		const Target& t = m_targets[m_frame];
 		m_renderer->recordFrame(m_ctx->cmd(), fc, vsd::TargetImage{ t.image, t.srgb });
