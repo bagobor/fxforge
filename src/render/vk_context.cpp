@@ -285,10 +285,9 @@ bool Context::createDevice(std::string& error)
 		VkPhysicalDeviceProperties props;
 		vkGetPhysicalDeviceProperties(m_dev.physical, &props);
 		auto getFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2)vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceFeatures2");
-		// Not on a CPU device: vsd-render's multiview shadow pass crashes
-		// lavapipe (Mesa 25.2) on submit, though validation finds nothing.
-		// vsd then draws the cube faces one pass each.
-		if (getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1 && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+		// vsd-render itself skips multiview on CPU devices (lavapipe crashes
+		// on its multiview shadow pass), so it is enabled wherever it exists.
+		if (getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1) {
 			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 			features.pNext = &multiview;
 			getFeatures2(m_dev.physical, &features);
