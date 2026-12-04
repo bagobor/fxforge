@@ -18,6 +18,11 @@ layout(location = 4) out vec3 vRight;		// the quad's axes and where it is, for l
 layout(location = 5) out vec3 vUp;
 layout(location = 6) out vec3 vWorld;
 
+vec3 rotate(vec4 q, vec3 v)
+{
+	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
 void main()
 {
 	// two triangles from the vertex index
@@ -52,12 +57,14 @@ void main()
 			spin = inVelRot.w;
 		}
 	} else if (orient == ORIENT_HORIZONTAL) {
-		// flat on the emitter's ground plane
+		// Flat on the emitter's ground plane: right on +Z and top on +X under
+		// the world's up, carried to the emitter's up by the shortest turn,
+		// so the heading does not jump as the emitter tilts. Mesh particles
+		// lie the same way (fx::meshParticleRotation).
 		vec3 n = pc.up.xyz;
-		vec3 ref = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-		vec3 side = normalize(cross(ref, n));
-		right = side * size;
-		up = cross(n, side) * size;
+		vec4 q = n.y < -0.9999 ? vec4(1.0, 0.0, 0.0, 0.0) : normalize(vec4(n.z, 0.0, -n.x, 1.0 + n.y));
+		right = rotate(q, vec3(0.0, 0.0, 1.0)) * size;
+		up = rotate(q, vec3(1.0, 0.0, 0.0)) * size;
 		spin = inVelRot.w;
 	} else if (orient == ORIENT_VERTICAL) {
 		// upright, turning about the up axis to face the camera
