@@ -122,7 +122,7 @@ json handle(const json& message, const Context& ctx)
 		json list = json::array();
 		for (const Tool& t : tools()) {
 			list.push_back({ { "name", t.name }, { "description", t.description }, { "inputSchema", t.inputSchema },
-				{ "annotations", { { "readOnlyHint", t.readOnly }, { "destructiveHint", false }, { "openWorldHint", false } } } });
+				{ "annotations", { { "readOnlyHint", t.readOnly }, { "destructiveHint", t.overwrites }, { "openWorldHint", false } } } });
 		}
 		return reply({ { "tools", list } });
 	}

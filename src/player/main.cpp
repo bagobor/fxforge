@@ -721,6 +721,8 @@ int main(int argc, char** argv)
 				if (!number(item.c_str(), t))
 					return bad("--times takes numbers separated by commas");
 				o.times.push_back(t);
+				if (o.times.size() > 64)
+					return bad("--times takes at most 64 times");
 			}
 		} else if (a == "--count") whole(o.count);
 		else if (a == "--columns") whole(o.columns);

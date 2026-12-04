@@ -22,6 +22,10 @@
 
 namespace fx {
 
+/// The longest side of a picture this writes: 16384 x 16384 x 4 bytes still
+/// fits the int the PNG writer counts in.
+inline constexpr uint32_t kMaxPictureSide = 16384;
+
 bool writePng(const std::string& path, const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
 /// A PNG file in memory (for MCP image results).
 std::vector<uint8_t> encodePng(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);

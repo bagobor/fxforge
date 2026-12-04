@@ -22,12 +22,18 @@ int runProcess(const std::vector<std::string>& argv, std::string* output, bool m
 {
 	if (argv.empty())
 		return -1;
-	// cmd.exe reads the line: every argument is quoted, and one that holds a
-	// quote or a percent sign (which no quoting protects) is refused.
+	// cmd.exe reads the line: every argument is quoted. Refused: an argument
+	// with a quote or a percent sign (no quoting protects those), with a
+	// control character, or ending in a backslash (it would escape the
+	// closing quote for the program that parses the line).
 	std::string line = "\"";
 	for (size_t i = 0; i < argv.size(); ++i) {
-		if (argv[i].find_first_of("\"%") != std::string::npos)
+		const std::string& a = argv[i];
+		if (a.find_first_of("\"%") != std::string::npos || (!a.empty() && a.back() == '\\'))
 			return -1;
+		for (unsigned char c : a)
+			if (c < 0x20 || c == 0x7f)
+				return -1;
 		line += (i ? " \"" : "\"") + argv[i] + "\"";
 	}
 	line += mergeErrors ? " 2>&1\"" : "\"";

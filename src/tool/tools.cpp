@@ -15,6 +15,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <initializer_list>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -120,8 +123,25 @@ std::string tempPicture(const std::string& effectPath, const char* kind)
 {
 	static std::atomic<unsigned> counter{ 0 };
 	std::error_code ec;
-	const fs::path dir = fs::temp_directory_path(ec) / "fxforge";
-	fs::create_directories(dir, ec);
+	// A folder of this process's own. The temporary folder may be shared
+	// (/tmp), where a fixed name could be someone else's folder or a link
+	// to anywhere: mkdtemp makes a new one only this user can open.
+	static const fs::path dir = [] {
+		std::error_code e;
+		const fs::path base = fs::temp_directory_path(e);
+#ifdef _WIN32
+		// per user already
+		const fs::path made = base / ("fxforge-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		fs::create_directories(made, e);
+		return made;
+#else
+		std::string pattern = (base / "fxforge-XXXXXX").string();
+		const char* made = mkdtemp(pattern.data());
+		if (!made)
+			throw ToolError("cannot make a temporary folder in " + base.string() + ": give \"out\"");
+		return fs::path(made);
+#endif
+	}();
 	const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
 		std::chrono::system_clock::now().time_since_epoch()).count();
 	return (dir / (slug(fs::path(effectPath).stem().string()) + "_" + kind + "_" + std::to_string(stamp) + "_"
@@ -157,7 +177,12 @@ void viewArguments(const json& args, std::vector<std::string>& argv, int width, 
 		if (args.contains("zoom")) argv.insert(argv.end(), { "--zoom", number(opt<double>(args, "zoom", 1.0)) });
 	}
 	if (!opt<bool>(args, "grid", true)) argv.push_back("--no-grid");
-	if (args.contains("renderer")) argv.insert(argv.end(), { "--renderer", opt<std::string>(args, "renderer", "") });
+	if (args.contains("renderer")) {
+		const std::string renderer = opt<std::string>(args, "renderer", "");
+		if (renderer != "vsd" && renderer != "classic")
+			throw ToolError("renderer is \"vsd\" or \"classic\"");
+		argv.insert(argv.end(), { "--renderer", renderer });
+	}
 }
 
 /// Runs fxplay headless on an effect and returns what it reports.
@@ -602,7 +627,7 @@ std::vector<Tool> build()
 		schemaOf(object({ kPathProperty,
 			R"("time": { "type": "number", "description": "Seconds into the effect (default: the middle)." })",
 			R"("out": { "type": "string", "description": "Where to save the .png (default: a temporary file)." })" }).c_str(),
-			{ "path" }, true), true,
+			{ "path" }, true), false,
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
@@ -628,7 +653,7 @@ std::vector<Tool> build()
 			R"("from": { "type": "number", "description": "Start of the span the count covers (default 0)." })",
 			R"("duration": { "type": "number", "description": "Length of that span (default: to the effect's end)." })",
 			R"("out": { "type": "string", "description": "Where to save the .png (default: a temporary file)." })" }).c_str(),
-			{ "path" }, true), true,
+			{ "path" }, true), false,
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
@@ -692,7 +717,13 @@ std::vector<Tool> build()
 
 const std::vector<Tool>& tools()
 {
-	static const std::vector<Tool> list = build();
+	static const std::vector<Tool> list = [] {
+		std::vector<Tool> all = build();
+		// every tool that writes takes the path to write to, and replaces
+		// what is there
+		for (Tool& t : all) t.overwrites = !t.readOnly;
+		return all;
+	}();
 	return list;
 }
 

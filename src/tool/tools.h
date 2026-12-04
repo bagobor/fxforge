@@ -29,10 +29,11 @@ struct Tool {
 	std::string name;
 	std::string description;
 	json inputSchema;
-	bool readOnly = true;	///< changes no file
+	bool readOnly = true;	///< writes no file
 	/// A result may name a PNG under "image": the MCP server sends the
 	/// picture along with the text.
 	std::function<json(const json& args, const Context& ctx)> run;
+	bool overwrites = false;	///< may replace a file that is already there
 };
 
 const std::vector<Tool>& tools();

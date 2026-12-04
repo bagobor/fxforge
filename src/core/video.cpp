@@ -173,7 +173,7 @@ constexpr Glyph kGlyphs[] = {
 
 bool writePng(const std::string& path, const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height)
 {
-	if (width == 0 || height == 0 || rgba.size() < size_t(width) * height * 4)
+	if (width == 0 || height == 0 || width > kMaxPictureSide || height > kMaxPictureSide || rgba.size() < size_t(width) * height * 4)
 		return false;
 	return stbi_write_png(path.c_str(), int(width), int(height), 4, rgba.data(), int(width * 4)) != 0;
 }
@@ -181,7 +181,7 @@ bool writePng(const std::string& path, const std::vector<uint8_t>& rgba, uint32_
 std::vector<uint8_t> encodePng(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height)
 {
 	std::vector<uint8_t> out;
-	if (width == 0 || height == 0 || rgba.size() < size_t(width) * height * 4)
+	if (width == 0 || height == 0 || width > kMaxPictureSide || height > kMaxPictureSide || rgba.size() < size_t(width) * height * 4)
 		return out;
 	stbi_write_png_to_func(appendBytes, &out, int(width), int(height), 4, rgba.data(), int(width * 4));
 	return out;
@@ -633,8 +633,14 @@ bool composeSheet(const std::vector<SheetFrame>& frames, int columns, std::vecto
 	cols = std::min(cols, n);
 	const uint32_t rows = (n + cols - 1) / cols;
 	const uint32_t gap = 2;
-	width = cols * fw + (cols - 1) * gap;
-	height = rows * fh + (rows - 1) * gap;
+	// in 64 bits first: a sheet too large to be a PNG (stb counts bytes in
+	// an int) is refused rather than wrapped around
+	const uint64_t wide = uint64_t(cols) * fw + uint64_t(cols - 1) * gap;
+	const uint64_t tall = uint64_t(rows) * fh + uint64_t(rows - 1) * gap;
+	if (wide > kMaxPictureSide || tall > kMaxPictureSide)
+		return false;
+	width = uint32_t(wide);
+	height = uint32_t(tall);
 	rgba.assign(size_t(width) * height * 4, 0);
 	for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
 	for (uint32_t i = 0; i < n; ++i) {

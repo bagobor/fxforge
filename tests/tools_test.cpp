@@ -386,3 +386,17 @@ TEST_CASE("advanceOnce leaves a looping stage after one lap")
 	CHECK(once.stage() == 2);
 	CHECK(once.time() == doctest::Approx(2.5f).epsilon(0.02));
 }
+
+TEST_CASE("a sheet too large to be a picture is refused")
+{
+	fx::SheetFrame f;
+	f.width = 9000;
+	f.height = 1;
+	f.rgba.assign(size_t(f.width) * 4, 255);
+	std::vector<fx::SheetFrame> frames = { f, f };
+	std::vector<uint8_t> rgba;
+	uint32_t w = 0, h = 0;
+	CHECK_FALSE(fx::composeSheet(frames, 2, rgba, w, h));	// 18002 wide
+	CHECK(fx::composeSheet(frames, 1, rgba, w, h));
+	CHECK((w == 9000 && h == 4));
+}
