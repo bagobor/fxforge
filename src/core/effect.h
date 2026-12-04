@@ -26,7 +26,8 @@ enum class EmitterShape : uint8_t { Point, Sphere, Cone, Box, Ring, Hemisphere, 
 enum class EmitDirection : uint8_t { Shape, Outward, Inward, Up, Random };
 /// How a particle faces. Sprites: towards the camera, along their velocity,
 /// flat on the emitter's ground plane, or upright turning to the camera.
-/// Mesh particles: tumbling, nose along the velocity, or upright (both).
+/// Mesh particles: tumbling, nose along the velocity, lying flat on the
+/// ground plane (front up), or upright; see meshParticleRotation.
 enum class ParticleOrient : uint8_t { Camera, Velocity, Horizontal, Vertical };
 enum class ParticleShading : uint8_t { Unlit, Lit, Rim };
 /// Which tile of a texture atlas a particle shows.

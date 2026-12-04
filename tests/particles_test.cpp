@@ -593,8 +593,19 @@ TEST_CASE("mesh particles turn by their orientation")
 	CHECK(std::abs(glm::dot(flat0 * y, flat90 * y)) < 1e-4f);
 	CHECK(glm::distance(flat90 * z, up) < 1e-4f);
 	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Vertical, vel, 90.f, 1, up) * y, up) < 1e-4f);
-	// With the world's up, a flat particle at rest heads along -Z.
-	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Horizontal, vel, 0.f, 1, y) * y, -z) < 1e-4f);
+	// With the world's up and no rotation a flat particle lies as a flat
+	// sprite does: its top on +X and its right on +Z.
+	const glm::quat rest = meshParticleRotation(ParticleOrient::Horizontal, vel, 0.f, 1, y);
+	CHECK(glm::distance(rest * y, glm::vec3(1.f, 0.f, 0.f)) < 1e-4f);
+	CHECK(glm::distance(rest * glm::vec3(1.f, 0.f, 0.f), z) < 1e-4f);
+	// A positive rotation turns it the way it turns the sprite: +X towards -Z.
+	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Horizontal, vel, 90.f, 1, y) * y, -z) < 1e-4f);
+	// Under an emitter turned upside down both still follow its up axis.
+	const glm::quat flatDown = meshParticleRotation(ParticleOrient::Horizontal, vel, 30.f, 1, -y);
+	CHECK(glm::distance(flatDown * z, -y) < 1e-4f);
+	CHECK(std::abs(glm::dot(flatDown * y, y)) < 1e-4f);
+	CHECK(glm::length(flatDown) == doctest::Approx(1.f));
+	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Vertical, vel, 30.f, 1, -y) * y, -y) < 1e-4f);
 	// Tumbling particles each get an axis of their own.
 	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Camera, vel, 90.f, 1, up) * y,
 		meshParticleRotation(ParticleOrient::Camera, vel, 90.f, 2, up) * y) > 1e-3f);

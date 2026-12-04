@@ -202,7 +202,8 @@ float particleRandom(uint32_t id, uint32_t channel = 0);
 /// axis of its own. Velocity: its +Y along the velocity, rolled by the
 /// rotation. Vertical: upright, its +Y along `up`, turned about it.
 /// Horizontal: lying flat, its +Z along `up` and its +Y on the ground plane,
-/// turned about `up`.
+/// turned about `up`; with the world's up and no rotation its +Y is on +X,
+/// where a flat sprite's top is.
 glm::quat meshParticleRotation(ParticleOrient orient, const glm::vec3& vel, float rotationDeg, uint32_t id,
 	const glm::vec3& up);
 

@@ -227,10 +227,9 @@ glm::quat meshParticleRotation(ParticleOrient orient, const glm::vec3& vel, floa
 		return fromUp(speed > 1e-5f ? vel / speed : up) * glm::angleAxis(angle, kUp);
 	}
 	case ParticleOrient::Horizontal:
-		// Laid down: +Y onto the ground plane and +Z up, before the turn
-		// about the up axis sets where it heads.
-		return fromUp(up) * glm::angleAxis(angle, kUp)
-			* glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1.f, 0.f, 0.f));
+		// Laid down as a flat sprite lies (particle.vert): the model's +X on
+		// +Z, its +Y on +X and its +Z up, before the turn about the up axis.
+		return fromUp(up) * glm::angleAxis(angle, kUp) * glm::quat(0.5f, -0.5f, -0.5f, -0.5f);
 	case ParticleOrient::Vertical: break;
 	}
 	return fromUp(up) * glm::angleAxis(angle, kUp);
