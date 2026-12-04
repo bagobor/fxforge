@@ -239,4 +239,34 @@ gamegui.
 Command line: `fxforge [effect] [--time t] [--play] [--select n] [--curve id] [--cmd name]...
 [--frames n] [--screenshot out.png] [--mute] [--validation] [--input "steps"]`. Timed runs
 (`--frames` / `--screenshot`) step at a fixed 1/60 s, don't take the keyboard focus and ignore
-real input. `--input` scripts mouse and keys for headless interaction checks.
+real input. `--input` scripts mouse and keys for interaction checks. `--headless` draws the
+whole editor offscreen and `--record` saves a video of the run.
+
+## Tools for scripts and agents
+
+The editor is one of three programs. The other two exist so that an effect can be worked on
+with no window, by a script or an AI agent, and still be seen.
+
+- **Offscreen drawing** (`vk::Context::initOffscreen`): no surface and no swapchain. Frames go
+  to one colour image whose render pass ends in `TRANSFER_SRC`, and `readPixels` copies it
+  back. The render pass keeps the window's formats, so the GUI and both viewport backends run
+  unchanged. Headless, the editor starts GLFW on its null platform (the window only carries
+  the size); the player does not start GLFW at all.
+- **`fxplay`** (`src/player`): the player, a camera and a viewport backend, with no GUI. Its
+  camera frames what the effect draws over its whole length (the middle 92% of the particles
+  on each axis, so stray sparks do not push it away), so a sheet's frames and a video share
+  one view. Stills seek and draw; a video plays at a fixed step with `advanceOnce`, which
+  leaves a looping stage after one lap.
+- **Video** (`src/core/video.*`): a small QuickTime writer, Motion-JPEG frames (stb) and
+  16-bit PCM sound, so recording needs no other program. Sound comes from the audio engine in
+  offline mode (`AudioEngine::initOffline`): no device, the mix is pulled a frame's worth at a
+  time, in step with the picture. Other formats are that `.mov` handed to `ffmpeg`.
+- **Contact sheets**: frames tiled into one picture with their times drawn in a built-in 5x7
+  font. A model cannot watch a video; a sheet shows build-up, peak and fade at a glance.
+- **`fxtool`** (`src/tool`): each tool is a function from JSON arguments to a JSON result
+  (`tools.cpp`). The command line and the MCP server (`mcp.cpp`, JSON-RPC over stdio) run the
+  same list. Tools work on files and keep no state: load, change, validate, save. They are
+  built on `src/core/inspect.*`, which turns the property lists the inspector uses into JSON
+  and back, so a new property shows up in the tools with no further work. Drawing tools run
+  `fxplay --headless --json` as a child process, started without a shell, which keeps the GPU
+  out of the server.

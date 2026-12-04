@@ -61,6 +61,14 @@ public:
 	virtual size_t drawCalls() const = 0;
 };
 
+/// Grows the box mn..mx to hold everything in a render list; false when the
+/// list draws nothing. Start with mn = +big and mx = -big.
+bool growBounds(const RenderList& list, glm::vec3& mn, glm::vec3& mx);
+
+/// Points the camera at everything in a render list (or at a default box when
+/// it is empty), keeping its angles.
+void frameCamera(OrbitCamera& camera, const RenderList& list);
+
 /// The backends this build has, the default first.
 std::vector<std::string> viewportRendererNames();
 

@@ -3,6 +3,10 @@
 // The window's Vulkan setup: instance, device, swapchain, one render pass
 // with colour and depth, frames in flight, and a read-back of the last
 // presented image for screenshots.
+//
+// Offscreen, there is no window, surface or swapchain: frames go to one
+// image of a given size, which only readPixels() ever shows. That is what
+// headless runs draw to, on machines with no display at all.
 
 #include "render/vk_utils.h"
 
@@ -21,6 +25,9 @@ public:
 
 	/// Call glfwInitVulkanLoader before glfwInit (see main.cpp).
 	bool init(GLFWwindow* window, bool vsync, bool validation, std::string& error);
+	/// No window: frames are drawn to an image of this size in pixels.
+	bool initOffscreen(uint32_t width, uint32_t height, bool validation, std::string& error);
+	bool offscreen() const { return m_offscreen; }
 	void shutdown();
 
 	/// Waits for the frame slot, acquires an image and begins the frame's
@@ -53,7 +60,9 @@ public:
 	void waitIdle() const;
 
 private:
+	bool start(bool validation, std::string& error);
 	bool createDevice(std::string& error);
+	bool createTargets();
 	bool createSwapchain(std::string& error);
 	void destroySwapchain();
 	bool recreateSwapchain();
@@ -65,6 +74,8 @@ private:
 	};
 
 	GLFWwindow* m_window = nullptr;
+	bool m_offscreen = false;
+	VkDeviceMemory m_offscreenMemory = VK_NULL_HANDLE;	///< of the one offscreen image
 	bool m_vsync = true;
 	VkInstance m_instance = VK_NULL_HANDLE;
 	VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;

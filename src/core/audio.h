@@ -3,6 +3,7 @@
 // Sound playback through miniaudio. Without an output device (headless runs,
 // --mute) the engine still accepts calls and plays nothing.
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -20,7 +21,15 @@ public:
 
 	/// Opens the default output device; false (and silent) when there is none.
 	bool init(bool mute = false);
+	/// Opens no device: the mix is pulled with render() instead, as fast as
+	/// the caller likes. For recording a video's sound and for tests.
+	bool initOffline(uint32_t sampleRate = 48000);
 	bool active() const;
+	bool offline() const;
+	uint32_t sampleRate() const;
+	/// Offline only: the next `frames` of the mix as interleaved stereo
+	/// floats. Returns the frames written (0 when not offline).
+	size_t render(float* stereo, size_t frames);
 
 	/// Starts a sound `offset` seconds in. Returns 0 if the file cannot play.
 	SoundId play(const std::string& path, float volume, float pitch, bool loop, float offset = 0.f);

@@ -182,6 +182,17 @@ void EffectPlayer::seekStage(int index)
 	seek(m_effect->stages[size_t(index)].start);
 }
 
+void EffectPlayer::advanceOnce(float dt)
+{
+	if (m_playing && m_effect && dt > 0.f) {
+		const int s = stage();
+		if (s >= 0 && m_effect->stages[size_t(s)].loop && s + 1 < int(m_effect->stages.size())
+			&& m_time + dt >= m_effect->stageEnd(s))
+			nextStage();
+	}
+	advance(dt);
+}
+
 void EffectPlayer::advance(float dt)
 {
 	if (!m_playing || !m_effect || dt <= 0.f) return;

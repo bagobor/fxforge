@@ -35,19 +35,41 @@ bool Context::init(GLFWwindow* window, bool vsync, bool validation, std::string&
 {
 	m_window = window;
 	m_vsync = vsync;
+	m_offscreen = false;
+	return start(validation, error);
+}
 
+bool Context::initOffscreen(uint32_t width, uint32_t height, bool validation, std::string& error)
+{
+	if (width == 0 || height == 0) {
+		error = "an offscreen target needs a size";
+		return false;
+	}
+	m_window = nullptr;
+	m_vsync = false;
+	m_offscreen = true;
+	m_extent = { width, height };
+	return start(validation, error);
+}
+
+bool Context::start(bool validation, std::string& error)
+{
 	uint32_t count = 0;
 	vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
 	std::vector<VkExtensionProperties> available(count);
 	vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
 
-	uint32_t glfwCount = 0;
-	const char** glfwExts = glfwGetRequiredInstanceExtensions(&glfwCount);
-	if (!glfwExts) {
-		error = "GLFW found no Vulkan surface support";
-		return false;
+	// a window needs the surface extensions; an offscreen target needs none
+	std::vector<const char*> exts;
+	if (!m_offscreen) {
+		uint32_t glfwCount = 0;
+		const char** glfwExts = glfwGetRequiredInstanceExtensions(&glfwCount);
+		if (!glfwExts) {
+			error = "GLFW found no Vulkan surface support";
+			return false;
+		}
+		exts.assign(glfwExts, glfwExts + glfwCount);
 	}
-	std::vector<const char*> exts(glfwExts, glfwExts + glfwCount);
 
 	VkInstanceCreateInfo ici{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 	// MoltenVK is a portability implementation: the loader lists it only
@@ -103,7 +125,7 @@ bool Context::init(GLFWwindow* window, bool vsync, bool validation, std::string&
 		}
 	}
 
-	if (glfwCreateWindowSurface(m_instance, window, nullptr, &m_surface) != VK_SUCCESS) {
+	if (!m_offscreen && glfwCreateWindowSurface(m_instance, m_window, nullptr, &m_surface) != VK_SUCCESS) {
 		error = "glfwCreateWindowSurface failed";
 		return false;
 	}
@@ -140,11 +162,14 @@ bool Context::init(GLFWwindow* window, bool vsync, bool validation, std::string&
 		}
 	}
 
-	// The surface format decides the render pass, so pick it first.
+	// The surface format decides the render pass, so pick it first. Offscreen
+	// keeps the format windows usually have, so both draw alike.
 	uint32_t fc = 0;
-	vkGetPhysicalDeviceSurfaceFormatsKHR(m_dev.physical, m_surface, &fc, nullptr);
+	if (!m_offscreen)
+		vkGetPhysicalDeviceSurfaceFormatsKHR(m_dev.physical, m_surface, &fc, nullptr);
 	std::vector<VkSurfaceFormatKHR> formats(fc);
-	vkGetPhysicalDeviceSurfaceFormatsKHR(m_dev.physical, m_surface, &fc, formats.data());
+	if (!m_offscreen)
+		vkGetPhysicalDeviceSurfaceFormatsKHR(m_dev.physical, m_surface, &fc, formats.data());
 	m_format = formats.empty() ? VK_FORMAT_B8G8R8A8_UNORM : formats[0].format;
 	for (const auto& f : formats)
 		if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -160,7 +185,8 @@ bool Context::init(GLFWwindow* window, bool vsync, bool validation, std::string&
 	att[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	att[0].finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	// offscreen, a frame ends ready to be copied back
+	att[0].finalLayout = m_offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 	att[1].format = m_depthFormat;
 	att[1].samples = VK_SAMPLE_COUNT_1_BIT;
 	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -214,8 +240,9 @@ bool Context::createDevice(std::string& error)
 		std::vector<VkQueueFamilyProperties> qf(qc);
 		vkGetPhysicalDeviceQueueFamilyProperties(pd, &qc, qf.data());
 		for (uint32_t i = 0; i < qc; ++i) {
-			VkBool32 present = VK_FALSE;
-			vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, m_surface, &present);
+			VkBool32 present = m_offscreen ? VK_TRUE : VK_FALSE;
+			if (!m_offscreen)
+				vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, m_surface, &present);
 			if (!(qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !present)
 				continue;
 			VkPhysicalDeviceProperties props;
@@ -231,7 +258,7 @@ bool Context::createDevice(std::string& error)
 		}
 	}
 	if (!m_dev.physical) {
-		error = "no Vulkan device can draw to this window";
+		error = m_offscreen ? "no Vulkan device found" : "no Vulkan device can draw to this window";
 		return false;
 	}
 
@@ -239,7 +266,9 @@ bool Context::createDevice(std::string& error)
 	vkEnumerateDeviceExtensionProperties(m_dev.physical, nullptr, &ec, nullptr);
 	std::vector<VkExtensionProperties> available(ec);
 	vkEnumerateDeviceExtensionProperties(m_dev.physical, nullptr, &ec, available.data());
-	std::vector<const char*> exts = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+	std::vector<const char*> exts;
+	if (!m_offscreen)
+		exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 
 	const float priority = 1.f;
 	VkDeviceQueueCreateInfo qci{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
@@ -313,6 +342,36 @@ bool Context::createDevice(std::string& error)
 
 bool Context::createSwapchain(std::string& error)
 {
+	if (m_offscreen) {
+		VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+		ici.imageType = VK_IMAGE_TYPE_2D;
+		ici.format = m_format;
+		ici.extent = { m_extent.width, m_extent.height, 1 };
+		ici.mipLevels = 1;
+		ici.arrayLayers = 1;
+		ici.samples = VK_SAMPLE_COUNT_1_BIT;
+		ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+		ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+		VkImage image = VK_NULL_HANDLE;
+		if (vkCreateImage(m_dev.device, &ici, nullptr, &image) != VK_SUCCESS) {
+			error = "could not create the offscreen image";
+			return false;
+		}
+		VkMemoryRequirements req;
+		vkGetImageMemoryRequirements(m_dev.device, image, &req);
+		VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+		mai.allocationSize = req.size;
+		mai.memoryTypeIndex = findMemoryType(m_dev, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		if (vkAllocateMemory(m_dev.device, &mai, nullptr, &m_offscreenMemory) != VK_SUCCESS) {
+			vkDestroyImage(m_dev.device, image, nullptr);
+			error = "could not allocate the offscreen image";
+			return false;
+		}
+		vkBindImageMemory(m_dev.device, image, m_offscreenMemory, 0);
+		m_images = { image };
+		return createTargets();
+	}
+
 	VkSurfaceCapabilitiesKHR caps;
 	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_dev.physical, m_surface, &caps);
 	int fbw = 0, fbh = 0;
@@ -374,6 +433,13 @@ bool Context::createSwapchain(std::string& error)
 	vkGetSwapchainImagesKHR(m_dev.device, m_swapchain, &n, nullptr);
 	m_images.resize(n);
 	vkGetSwapchainImagesKHR(m_dev.device, m_swapchain, &n, m_images.data());
+	return createTargets();
+}
+
+/// The depth image and a framebuffer for each colour image.
+bool Context::createTargets()
+{
+	const uint32_t n = uint32_t(m_images.size());
 
 	// depth
 	VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -433,6 +499,11 @@ void Context::destroySwapchain()
 	m_framebuffers.clear();
 	m_views.clear();
 	m_renderFinished.clear();
+	if (m_offscreen) {
+		for (VkImage image : m_images) vkDestroyImage(m_dev.device, image, nullptr);
+		if (m_offscreenMemory) vkFreeMemory(m_dev.device, m_offscreenMemory, nullptr);
+		m_offscreenMemory = VK_NULL_HANDLE;
+	}
 	m_images.clear();
 	if (m_depthView) vkDestroyImageView(m_dev.device, m_depthView, nullptr);
 	if (m_depth) vkDestroyImage(m_dev.device, m_depth, nullptr);
@@ -456,24 +527,31 @@ bool Context::recreateSwapchain()
 
 bool Context::beginFrame()
 {
-	int fbw = 0, fbh = 0;
-	glfwGetFramebufferSize(m_window, &fbw, &fbh);
-	if (fbw == 0 || fbh == 0)
-		return false;
-	if (m_images.empty() || uint32_t(fbw) != m_extent.width || uint32_t(fbh) != m_extent.height) {
-		if (!recreateSwapchain() || m_images.empty())
+	Frame& f = m_frames[m_frame];
+	if (m_offscreen) {
+		if (m_images.empty())
+			return false;
+		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
+		m_image = 0;
+	} else {
+		int fbw = 0, fbh = 0;
+		glfwGetFramebufferSize(m_window, &fbw, &fbh);
+		if (fbw == 0 || fbh == 0)
+			return false;
+		if (m_images.empty() || uint32_t(fbw) != m_extent.width || uint32_t(fbh) != m_extent.height) {
+			if (!recreateSwapchain() || m_images.empty())
+				return false;
+		}
+
+		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
+		VkResult r = vkAcquireNextImageKHR(m_dev.device, m_swapchain, UINT64_MAX, f.imageAvailable, VK_NULL_HANDLE, &m_image);
+		if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+			recreateSwapchain();
+			return false;
+		}
+		if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
 			return false;
 	}
-
-	Frame& f = m_frames[m_frame];
-	vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
-	VkResult r = vkAcquireNextImageKHR(m_dev.device, m_swapchain, UINT64_MAX, f.imageAvailable, VK_NULL_HANDLE, &m_image);
-	if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-		recreateSwapchain();
-		return false;
-	}
-	if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
-		return false;
 	vkResetFences(m_dev.device, 1, &f.fence);
 
 	vkResetCommandBuffer(f.cmd, 0);
@@ -521,7 +599,10 @@ void Context::endFrame(bool capture)
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		b.image = m_images[m_image];
 		b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-		b.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		// the offscreen image leaves its pass as a transfer source already;
+		// there the barrier only orders the copy after the drawing
+		const VkImageLayout shown = m_offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		b.oldLayout = shown;
 		b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 		b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -532,7 +613,7 @@ void Context::endFrame(bool capture)
 		region.imageExtent = { m_extent.width, m_extent.height, 1 };
 		vkCmdCopyImageToBuffer(f.cmd, m_images[m_image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_readback.buffer, 1, &region);
 		b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-		b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		b.newLayout = shown;
 		b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 		b.dstAccessMask = 0;
 		vkCmdPipelineBarrier(f.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
@@ -544,22 +625,29 @@ void Context::endFrame(bool capture)
 
 	VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	VkSubmitInfo si{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-	si.waitSemaphoreCount = 1;
-	si.pWaitSemaphores = &f.imageAvailable;
-	si.pWaitDstStageMask = &wait;
 	si.commandBufferCount = 1;
 	si.pCommandBuffers = &f.cmd;
-	si.signalSemaphoreCount = 1;
-	si.pSignalSemaphores = &m_renderFinished[m_image];
-	vkQueueSubmit(m_dev.queue, 1, &si, f.fence);
+	VkResult r = VK_SUCCESS;
+	if (m_offscreen) {
+		// nothing to wait for and nothing to present: the queue keeps the
+		// frames, which share the one image, in order
+		vkQueueSubmit(m_dev.queue, 1, &si, f.fence);
+	} else {
+		si.waitSemaphoreCount = 1;
+		si.pWaitSemaphores = &f.imageAvailable;
+		si.pWaitDstStageMask = &wait;
+		si.signalSemaphoreCount = 1;
+		si.pSignalSemaphores = &m_renderFinished[m_image];
+		vkQueueSubmit(m_dev.queue, 1, &si, f.fence);
 
-	VkPresentInfoKHR pi{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-	pi.waitSemaphoreCount = 1;
-	pi.pWaitSemaphores = &m_renderFinished[m_image];
-	pi.swapchainCount = 1;
-	pi.pSwapchains = &m_swapchain;
-	pi.pImageIndices = &m_image;
-	const VkResult r = vkQueuePresentKHR(m_dev.queue, &pi);
+		VkPresentInfoKHR pi{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+		pi.waitSemaphoreCount = 1;
+		pi.pWaitSemaphores = &m_renderFinished[m_image];
+		pi.swapchainCount = 1;
+		pi.pSwapchains = &m_swapchain;
+		pi.pImageIndices = &m_image;
+		r = vkQueuePresentKHR(m_dev.queue, &pi);
+	}
 
 	if (capture) {
 		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);

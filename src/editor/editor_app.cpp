@@ -4,7 +4,7 @@
 #include "editor/editor_app.h"
 
 #include "core/serialize.h"
-#include "editor/image_write.h"
+#include "core/video.h"
 
 #include <guilib/guilib.h>
 
@@ -73,6 +73,10 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 {
 	m_samplesDir = FXFORGE_SAMPLES_DIR;
 	glfwInitVulkanLoader(vkGetInstanceProcAddr);
+	// Headless, GLFW's null platform stands in for the display: its window
+	// only carries the size, and frames go to an offscreen image.
+	if (o.headless)
+		glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
 	if (!glfwInit()) {
 		error = "GLFW could not start";
 		return false;
@@ -112,8 +116,14 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	});
 
 	// vsync off for timed runs so frames are not throttled
-	if (!m_ctx.init(m_window, o.frames == 0, o.validation, error))
+	const float scale = std::clamp(o.scale, 0.25f, 4.f);
+	if (o.headless) {
+		if (!m_ctx.initOffscreen(uint32_t(std::lround(float(o.width) * scale)), uint32_t(std::lround(float(o.height) * scale)),
+				o.validation, error))
+			return false;
+	} else if (!m_ctx.init(m_window, o.frames == 0, o.validation, error)) {
 		return false;
+	}
 	m_renderer = createViewportRenderer(o.renderer, error);
 	if (!m_renderer)
 		return false;
@@ -134,6 +144,8 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	int fbw = 0, fbh = 0;
 	glfwGetFramebufferSize(m_window, &fbw, &fbh);
 	m_pixelScale = m_width > 0 ? float(fbw) / float(m_width) : 1.f;
+	if (o.headless)
+		m_pixelScale = m_width > 0 ? float(m_ctx.extent().width) / float(m_width) : 1.f;
 
 	if (!m_gui.init(m_ctx, { FXFORGE_DATA_DIR, GAMEGUI_DATA_DIR }, m_width, m_height, m_pixelScale, error))
 		return false;
@@ -151,7 +163,12 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	}
 	layout();
 
-	m_audio.init(o.mute || !o.screenshot.empty());
+	// A video's sound is mixed offline, in step with its frames.
+	const std::string videoKind = VideoWriter::kindOf(o.record);
+	if (!o.mute && (videoKind == "mov" || videoKind == "ffmpeg"))
+		m_audio.initOffline(48000);
+	else
+		m_audio.init(o.mute || o.headless || !o.screenshot.empty() || !o.record.empty());
 	m_assets.addSearchPath(m_samplesDir);
 	m_player.bind(&m_doc.effect, &m_assets, &m_audio);
 	m_player.setEventHandler([this](const FiredEvent& e) {
@@ -263,12 +280,24 @@ int EditorApp::run(const EditorOptions& o)
 	}
 	size_t inputPos = 0;
 	int inputWait = 0;
+
+	// a video of the run: every frame, at its own fixed rate
+	VideoWriter video;
+	VideoOptions videoOptions;
+	videoOptions.fps = std::clamp(o.fps, 1, 240);
+	videoOptions.audioRate = m_audio.offline() ? m_audio.sampleRate() : 0;
+	const bool recording = !o.record.empty();
+	const float fixedDt = recording ? 1.f / float(videoOptions.fps) : 1.f / 60.f;
+	std::vector<uint8_t> videoFrame;
+	std::vector<float> mix;
+	uint64_t mixed = 0;
+
 	while (!glfwWindowShouldClose(m_window)) {
 		glfwPollEvents();
 		const double now = glfwGetTime();
 		float dt = float(now - last);
 		last = now;
-		if (o.frames > 0) dt = 1.f / 60.f;	// deterministic
+		if (o.frames > 0) dt = fixedDt;	// deterministic
 		dt = std::min(dt, 0.1f);
 		++fpsFrames;
 		if (now - fpsTime >= 0.5) {
@@ -292,8 +321,29 @@ int EditorApp::run(const EditorOptions& o)
 		const bool inputDone = inputPos >= input.size() && inputWait == 0;
 
 		const bool last_ = o.frames > 0 && frameNo + 1 >= o.frames && inputDone;
-		frame(dt, (last_ && !o.screenshot.empty()) || !stepShot.empty());
+		frame(dt, (last_ && !o.screenshot.empty()) || !stepShot.empty() || recording);
 		++frameNo;
+		if (recording) {
+			uint32_t w = 0, h = 0;
+			std::string videoError;
+			bool ok = m_ctx.readPixels(videoFrame, w, h);
+			if (ok && !video.isOpen())
+				ok = video.open(o.record, w, h, videoOptions, videoError);
+			ok = ok && video.addFrame(videoFrame);
+			if (!ok) {
+				std::cerr << "fxforge: could not record " << o.record << (videoError.empty() ? "" : ": " + videoError) << "\n";
+				exitCode = 1;
+				break;
+			}
+			if (video.takesAudio()) {
+				const uint64_t upTo = uint64_t(frameNo) * videoOptions.audioRate / uint64_t(videoOptions.fps);
+				const size_t want = size_t(upTo - mixed);
+				mix.assign(want * 2, 0.f);
+				m_audio.render(mix.data(), want);
+				video.addAudio(mix.data(), want);
+				mixed = upTo;
+			}
+		}
 		if (!stepShot.empty()) {
 			std::vector<uint8_t> rgba;
 			uint32_t w = 0, h = 0;
@@ -312,6 +362,16 @@ int EditorApp::run(const EditorOptions& o)
 				}
 			}
 			break;
+		}
+	}
+	if (video.isOpen()) {
+		const size_t count = video.frames();
+		std::string videoError;
+		if (video.close(videoError)) {
+			std::printf("video %s (%zu frames at %d fps)\n", o.record.c_str(), count, videoOptions.fps);
+		} else {
+			std::cerr << "fxforge: could not record " << o.record << ": " << videoError << "\n";
+			exitCode = 1;
 		}
 	}
 	shutdown();
@@ -518,6 +578,40 @@ bool EditorApp::confirmDiscard(const std::string& action)
 	m_pendingDiscard = action;
 	status("Unsaved changes: do it again to discard them (or Save first)", true);
 	return false;
+}
+
+const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
+{
+	static const std::vector<std::pair<std::string, std::string>> list = {
+		{ "new", "start a new effect" },
+		{ "open", "show the menu of effect files" },
+		{ "save", "save the effect (next to where it was opened, or in the working folder)" },
+		{ "undo", "undo the last edit" },
+		{ "redo", "redo the edit undone last" },
+		{ "play", "play or pause" },
+		{ "stop", "pause and go back to 0" },
+		{ "next-stage", "move on to the next stage" },
+		{ "add-stage", "add a stage at the current time" },
+		{ "stage-loop", "make the selected stage loop or play once" },
+		{ "delete-stage", "delete the selected stage" },
+		{ "add", "show the menu of track types to add" },
+		{ "duplicate", "copy the selected track" },
+		{ "delete", "delete the selected track" },
+		{ "moveup", "move the selected track up" },
+		{ "movedown", "move the selected track down" },
+		{ "bake", "bake the selected particle track into a cache file" },
+		{ "unbake", "turn the selected baked track back into an emitter" },
+		{ "addevent", "add an event at the current time to the selected event track" },
+		{ "frame", "point the camera at the effect" },
+		{ "grid", "show or hide the ground grid" },
+		{ "gizmo-move", "viewport gizmo: move" },
+		{ "gizmo-rotate", "viewport gizmo: rotate" },
+		{ "gizmo-scale", "viewport gizmo: scale" },
+		{ "gizmo-space", "viewport gizmo: world or local axes" },
+		{ "gizmo-snap", "viewport gizmo: snapping on or off" },
+		{ "view-front", "look from the front (also back, left, right, top, bottom)" },
+	};
+	return list;
 }
 
 void EditorApp::command(const std::string& name, const std::vector<std::string>& args)
