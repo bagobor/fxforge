@@ -75,6 +75,7 @@ private:
 
 	std::string m_menuProp;
 	std::vector<std::string> m_menuChoices;
+	bool m_menuBrowse = false;	///< the menu's last line opens the system's file dialog
 };
 
 } // namespace fx

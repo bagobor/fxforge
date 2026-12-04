@@ -169,7 +169,21 @@ if(FXFORGE_BUILD_EDITOR)
 		GIT_REPOSITORY https://github.com/glfw/glfw.git
 		GIT_TAG        3.4
 		GIT_SHALLOW    TRUE)
-	FetchContent_MakeAvailable(gamegui glfw)
+
+	# nativefiledialog-extended: the system's own file dialogs, for Open,
+	# Save as, the Godot export and the inspector's file fields. On Linux it
+	# asks the desktop's portal over D-Bus (it needs the dbus-1 headers), so
+	# GNOME and KDE each show their own dialog and GTK is not linked in.
+	set(NFD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	set(NFD_INSTALL OFF CACHE BOOL "" FORCE)
+	if(UNIX AND NOT APPLE)
+		set(NFD_PORTAL ON CACHE BOOL "" FORCE)
+	endif()
+	FetchContent_Declare(nfd
+		GIT_REPOSITORY https://github.com/btzy/nativefiledialog-extended.git
+		GIT_TAG        v1.4.1
+		GIT_SHALLOW    TRUE)
+	FetchContent_MakeAvailable(gamegui glfw nfd)
 
 	# slang-effects (bagobor/slang-effects): sfxc cooks src/render/shaders/*.slang
 	# into packages of SPIR-V, bindings, vertex inputs and render state, and
@@ -263,13 +277,14 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/view.h
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp
+		src/editor/file_dialog.h src/editor/file_dialog.cpp
 		src/editor/timeline_view.h src/editor/timeline_view.cpp
 		src/editor/toolbar_view.h src/editor/toolbar_view.cpp
 		src/editor/curve_view.h src/editor/curve_view.cpp
 		src/editor/inspector.h src/editor/inspector.cpp
 		src/editor/viewport_view.h src/editor/viewport_view.cpp)
 	target_include_directories(fxforge PRIVATE src)
-	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw)
+	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw nfd)
 	target_compile_definitions(fxforge PRIVATE
 		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples"

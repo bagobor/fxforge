@@ -75,6 +75,16 @@ std::vector<std::string> fileExtensions(const Property& p)
 	return { ".png", ".jpg", ".jpeg", ".tga" };
 }
 
+/// What a file property holds, for its dialog's title.
+const char* fileKind(const Property& p)
+{
+	if (p.id == "mesh.model" || isParticleModel(p)) return "model";
+	return p.id == "sound.file" ? "sound" : "texture";
+}
+
+/// The last line of a file menu: any file on the disk, in the system's dialog.
+const char* const kBrowse = "Browse...";
+
 } // namespace
 
 const Property* Inspector::find(const std::string& id) const { return findProperty(m_app.doc().props, id); }
@@ -366,6 +376,7 @@ void Inspector::mouseDown(const MouseEvent& e)
 	case What::Dropdown: {
 		m_menuProp = prop->id;
 		m_menuChoices.clear();
+		m_menuBrowse = false;
 		if (prop->kind == PropKind::Enum) {
 			m_menuChoices = prop->options;
 		} else {
@@ -375,6 +386,11 @@ void Inspector::mouseDown(const MouseEvent& e)
 					m_menuChoices.push_back(f);
 			if (prop->id == "mesh.clipA" || prop->id == "mesh.clipB" || optionalFile(*prop))
 				m_menuChoices.insert(m_menuChoices.begin(), "-");
+			// the menu lists the files next to the effect; the rest of the
+			// disk is one line away
+			m_menuBrowse = prop->isFile && m_app.fileDialogs();
+			if (m_menuBrowse)
+				m_menuChoices.push_back(kBrowse);
 		}
 		if (m_menuChoices.empty()) {
 			m_app.status("No choices found for " + prop->label, true);
@@ -460,6 +476,14 @@ void Inspector::menu(const std::string& id, int index)
 		if (prop->kind == PropKind::Enum) {
 			setEnum(*prop, index);
 			doc.refresh();	// the rows shown depend on some choices (an emitter's shape)
+			return;
+		}
+		if (m_menuBrowse && index + 1 == int(m_menuChoices.size())) {
+			// the property is found again by its id: the dialog opens after
+			// this call, and the rows may have been rebuilt by then
+			m_app.browseFile(fileKind(*prop), fileExtensions(*prop), [this, id = prop->id](const std::string& file) {
+				if (const Property* p = find(id)) setText(*p, file);
+			});
 			return;
 		}
 		const bool none = m_menuChoices[size_t(index)] == "-" && (prop->id == "mesh.clipB" || optionalFile(*prop));

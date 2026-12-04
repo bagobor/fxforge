@@ -208,8 +208,18 @@ frame's render pass before the GUI, so the overlay draws over it. The app routes
 itself: presses over a custom view go to that view until release, and everything else goes to
 gamegui.
 
-- **Toolbar**: new, open (menu of `.fxeffect` files), save, undo / redo, play / pause, stop,
-  add track (menu), duplicate, delete, bake, unbake. Status messages appear in the toolbar.
+- **Toolbar**: new, open, save, undo / redo, play / pause, stop, add track (menu), duplicate,
+  delete, bake, unbake, Godot export. Status messages appear in the toolbar.
+- **File dialogs**: open, save as, the Godot export's folder and the inspector's `Browse...`
+  use the system's dialogs through nativefiledialog-extended (`src/editor/file_dialog.*`).
+  - A dialog blocks until it is closed. A command only asks for one; the frame loop opens it
+    after `glfwPollEvents`, outside the input callback. While it is up the window takes no new
+    presses, so input queued behind the click cannot ask for a second dialog.
+  - Timed, headless and `--no-dialogs` runs show no dialog: open and the export fall back to a
+    menu in the window, and every file command takes its path as an argument. A dialog that
+    fails to open (a Linux desktop with no portal) switches the run to the menus.
+  - Saving into another folder rewrites the relative names of the effect's files so they lead
+    to the same files from there.
 - **Timeline**: a row per track (type chip, name, enable, solo), clip bars you drag to move or
   trim (snapped to 1/60 s; shift disables), fade ramps, key ticks, event markers you drag
   (double-click adds one), a ruler you click or drag to scrub. Alt or middle drag pans, the

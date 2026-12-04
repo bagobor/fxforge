@@ -64,6 +64,10 @@ struct GodotBundle {
 	std::vector<std::string> warnings;
 };
 
+/// A bundle's name from an effect's file or display name: no folders, no
+/// extension, only letters, digits, dash and underscore.
+std::string godotBundleName(const std::string& from);
+
 /// Bakes the effect. `assets` finds its models, caches and textures; `name`
 /// starts the names of the files made for this effect alone.
 bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& name, const GodotExportOptions& options,

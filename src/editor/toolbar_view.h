@@ -24,7 +24,7 @@ public:
 	/// Right edge of the last button, after the last draw.
 	float contentRight() const { return m_right; }
 
-	enum class Icon { New, Open, Save, Undo, Redo, Play, Pause, Stop, Next, Add, Duplicate, Delete, Bake, Unbake };
+	enum class Icon { New, Open, Save, Undo, Redo, Play, Pause, Stop, Next, Add, Duplicate, Delete, Bake, Unbake, Export };
 
 private:
 	struct Button {

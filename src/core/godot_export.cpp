@@ -599,6 +599,16 @@ bool isSoundFile(const std::string& path)
 
 } // namespace
 
+std::string godotBundleName(const std::string& from)
+{
+	std::string out;
+	for (char c : fs::path(from).filename().string()) {
+		if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') out += c;
+		else if (c == '.' || c == ' ') out += '_';
+	}
+	return out.empty() ? "effect" : out;
+}
+
 bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& name, const GodotExportOptions& options,
 	GodotBundle& out, std::string& error)
 {

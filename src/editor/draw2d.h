@@ -40,7 +40,7 @@ enum class Align { Left, Center, Right };
 /// The icons in data/imageset/shapes_field.png, in its order (see
 /// tools/draw_shape_masks.py). The first ones are ToolbarView::Icon's.
 enum class ShapeIcon {
-	New, Open, Save, Undo, Redo, Play, Pause, Stop, Next, Add, Duplicate, Delete, Bake, Unbake,
+	New, Open, Save, Undo, Redo, Play, Pause, Stop, Next, Add, Duplicate, Delete, Bake, Unbake, Export,
 	Move, Rotate, Scale, World, Local, Snap, Zoom, Pan,
 	Count
 };

@@ -3,6 +3,8 @@
 
 #include "editor/editor_app.h"
 
+#include "core/godot_export.h"
+#include "core/properties.h"
 #include "core/serialize.h"
 #include "core/video.h"
 
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <exception>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,6 +46,44 @@ const std::map<std::string, gizmo::ViewAxis> kViewNames = {
 };
 
 EditorApp* appOf(GLFWwindow* w) { return static_cast<EditorApp*>(glfwGetWindowUserPointer(w)); }
+
+const std::vector<FileFilter> kEffectFiles = { { "FX Forge effects", "fxeffect" } };
+
+/// The user's home folder, or an empty path where the system names none.
+fs::path homeDir()
+{
+	const char* home = std::getenv("HOME");
+	if (!home) home = std::getenv("USERPROFILE");
+	std::error_code ec;
+	return home ? fs::weakly_canonical(fs::path(home), ec) : fs::path();
+}
+
+/// An effect names its files from its own folder. Before it is saved to
+/// another one, every such name that leads to a file is rewritten to lead
+/// there from `toDir`. Names of builtin textures, absolute paths and names
+/// that lead nowhere stay as they are.
+void rebaseFiles(Effect& effect, const AssetCache& assets, const std::string& toDir)
+{
+	std::error_code ec;
+	const fs::path to = fs::weakly_canonical(fs::path(toDir.empty() ? "." : toDir), ec);
+	auto rebased = [&](const std::string& file) {
+		if (file.empty() || fs::path(file).is_absolute()) return file;
+		const std::string at = assets.resolve(file);
+		if (!fileExists(at)) return file;
+		const fs::path there = fs::proximate(fs::weakly_canonical(fs::path(at), ec), to, ec);
+		return ec || there.empty() ? file : there.generic_string();
+	};
+	for (Track& track : effect.tracks) {
+		for (const Property& p : trackProperties(track)) {
+			if (p.kind != PropKind::Text || !p.isFile || p.readOnly) continue;
+			const std::string file = getText(p);
+			if (std::find(p.options.begin(), p.options.end(), file) != p.options.end()) continue;
+			if (const std::string moved = rebased(file); moved != file) setText(p, moved);
+		}
+		if (auto* baked = track.as<BakedParticleTrackData>())
+			baked->cacheFile = rebased(baked->cacheFile);
+	}
+}
 
 std::string slug(const std::string& s)
 {
@@ -104,20 +145,24 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		return false;
 	}
 	glfwSetWindowUserPointer(m_window, this);
+	// the system's file dialogs only where somebody can answer one
+	m_dialogsOn = m_liveInput && !o.headless && !o.noDialogs;
+	if (m_dialogsOn) m_dialogs.attach(m_window);
 	glfwSetCursorPosCallback(m_window, [](GLFWwindow* w, double x, double y) {
-		if (appOf(w)->m_liveInput) appOf(w)->onCursor(x, y);
+		if (appOf(w)->m_liveInput && !appOf(w)->m_inDialog) appOf(w)->onCursor(x, y);
 	});
 	glfwSetMouseButtonCallback(m_window, [](GLFWwindow* w, int b, int a, int m) {
-		if (appOf(w)->m_liveInput) appOf(w)->onButton(b, a, m);
+		// a release still gets through, to end a gesture the dialog cut short
+		if (appOf(w)->m_liveInput && !(appOf(w)->m_inDialog && a == GLFW_PRESS)) appOf(w)->onButton(b, a, m);
 	});
 	glfwSetScrollCallback(m_window, [](GLFWwindow* w, double, double dy) {
-		if (appOf(w)->m_liveInput) appOf(w)->onScroll(dy);
+		if (appOf(w)->m_liveInput && !appOf(w)->m_inDialog) appOf(w)->onScroll(dy);
 	});
 	glfwSetKeyCallback(m_window, [](GLFWwindow* w, int k, int, int a, int m) {
-		if (appOf(w)->m_liveInput) appOf(w)->onKey(k, a, m);
+		if (appOf(w)->m_liveInput && !(appOf(w)->m_inDialog && a != GLFW_RELEASE)) appOf(w)->onKey(k, a, m);
 	});
 	glfwSetCharCallback(m_window, [](GLFWwindow* w, unsigned cp) {
-		if (appOf(w)->m_liveInput) appOf(w)->onChar(cp);
+		if (appOf(w)->m_liveInput && !appOf(w)->m_inDialog) appOf(w)->onChar(cp);
 	});
 	glfwSetWindowFocusCallback(m_window, [](GLFWwindow* w, int focused) {
 		if (!focused && appOf(w)->m_liveInput) appOf(w)->onKey(-1, GLFW_RELEASE, 0);
@@ -360,8 +405,12 @@ int EditorApp::run(const EditorOptions& o)
 		m_doc.refresh();
 		m_doc.sel.prop = o.curve;
 	}
-	for (const std::string& c : o.commands)
-		command(c);
+	for (const std::string& c : o.commands) {
+		// "NAME ARGUMENT": what follows the name is one argument, spaces and all
+		const size_t space = c.find(' ');
+		if (space == std::string::npos) command(c);
+		else command(c.substr(0, space), { c.substr(space + 1) });
+	}
 	if (o.time >= 0.f)
 		m_player.seek(o.time);
 	if (o.play)
@@ -424,6 +473,22 @@ int EditorApp::run(const EditorOptions& o)
 
 	while (!glfwWindowShouldClose(m_window)) {
 		glfwPollEvents();
+		// A dialog blocks until it is closed. It opens here, outside the
+		// input callback that asked for it, so that callback has returned
+		// before the window loses the keyboard to the dialog.
+		if (m_dialog) {
+			const std::function<void()> dialog = std::move(m_dialog);
+			m_dialog = nullptr;
+			// The system runs its own event loop while the dialog is up, and
+			// input still queued for this window arrives inside it: the
+			// second click of a double click on Open would ask for the
+			// dialog again. Presses wait until the dialog is gone.
+			m_inDialog = true;
+			dialog();
+			m_inDialog = false;
+			m_dialog = nullptr;
+			last = glfwGetTime();	// the wait is not effect time
+		}
 		const double now = glfwGetTime();
 		float dt = float(now - last);
 		last = now;
@@ -723,8 +788,9 @@ const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
 {
 	static const std::vector<std::pair<std::string, std::string>> list = {
 		{ "new", "start a new effect" },
-		{ "open", "show the menu of effect files" },
-		{ "save", "save the effect (next to where it was opened, or in the working folder)" },
+		{ "open", "open an effect: \"open FILE\" opens that one, alone it asks in the system's file dialog (a menu of effect files in timed runs and with --no-dialogs)" },
+		{ "save", "save the effect where it was opened; a new effect asks where (timed runs: the working folder)" },
+		{ "save-as", "save the effect under another name: \"save-as FILE\" writes there, alone it asks in the system's file dialog" },
 		{ "undo", "undo the last edit" },
 		{ "redo", "redo the edit undone last" },
 		{ "play", "play or pause" },
@@ -740,6 +806,7 @@ const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
 		{ "movedown", "move the selected track down" },
 		{ "bake", "bake the selected particle track into a cache file" },
 		{ "unbake", "turn the selected baked track back into an emitter" },
+		{ "export-godot", "bake the effect for Godot: \"export-godot FOLDER\" writes there, alone it asks for the folder in the system's dialog (a menu of folders in timed runs and with --no-dialogs)" },
 		{ "addevent", "add an event at the current time to the selected event track" },
 		{ "frame", "point the camera at the effect" },
 		{ "grid", "show or hide the ground grid" },
@@ -770,6 +837,10 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		m_doc.reset(std::move(e), "");
 		afterLoad();
 		status("New effect");
+	} else if (name == "open" && !args.empty() && !args[0].empty()) {
+		if (confirmDiscard(name)) openEffect(args[0]);
+	} else if (name == "open" && fileDialogs()) {
+		if (confirmDiscard(name)) later([this] { openDialog(); });
 	} else if (name == "open") {
 		m_openChoices.clear();
 		std::vector<std::string> labels;
@@ -789,17 +860,18 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		}
 		if (labels.empty()) status("No .fxeffect files found", true);
 		else showMenu("app.open", labels);
-	} else if (name == "save") {
-		std::string path = m_doc.path;
-		if (path.empty())
-			path = (fs::current_path() / (slug(m_doc.effect.name) + ".fxeffect")).string();
-		std::string error;
-		if (m_doc.save(path, error)) {
-			if (m_assets.baseDir() != directoryOf(path)) m_assets.setBaseDir(directoryOf(path));
-			status("Saved " + path);
-		} else {
-			status("Save failed: " + error, true);
-		}
+	} else if (name == "save" || name == "save-as") {
+		const bool as = name == "save-as";
+		if (as && !args.empty() && !args[0].empty())
+			saveTo(args[0]);
+		else if (!as && !m_doc.path.empty())
+			saveTo(m_doc.path);
+		else if (fileDialogs())
+			later([this] { saveDialog(); });
+		else if (as)
+			status("Save as needs the file in this run: \"save-as FILE.fxeffect\"", true);
+		else
+			saveTo((fs::current_path() / (slug(m_doc.effect.name) + ".fxeffect")).string());
 	} else if (name == "undo") {
 		status(m_doc.undo() ? "Undo" : "Nothing to undo");
 	} else if (name == "redo") {
@@ -867,6 +939,20 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		m_doc.refresh();
 	} else if (name == "bake") {
 		bake();
+	} else if (name == "export-godot") {
+		if (!args.empty() && !args[0].empty()) {
+			exportGodot(args[0]);
+		} else if (fileDialogs()) {
+			later([this] { exportDialog(); });
+		} else {
+			m_exportChoices.clear();
+			std::vector<std::string> labels;
+			for (const auto& [dir, label] : godotFolders()) {
+				m_exportChoices.push_back(dir);
+				labels.push_back(label);
+			}
+			showMenu("app.export-godot", labels);
+		}
 	} else if (name == "unbake") {
 		if (track && unbakeTrack(*track)) {
 			m_doc.refresh();
@@ -940,11 +1026,196 @@ void EditorApp::bake()
 	status("Baked " + track->name + " to " + cacheName + buf);
 }
 
+void EditorApp::saveTo(const std::string& path)
+{
+	std::error_code ec;
+	const std::string dir = directoryOf(path);
+	const fs::path from = fs::weakly_canonical(fs::path(m_assets.baseDir().empty() ? "." : m_assets.baseDir()), ec);
+	const bool moved = from != fs::weakly_canonical(fs::path(dir.empty() ? "." : dir), ec);
+	// the names as they were, in case the file cannot be written
+	const Effect before = m_doc.effect;
+	if (moved) rebaseFiles(m_doc.effect, m_assets, dir);
+	std::string error;
+	if (!m_doc.save(path, error)) {
+		if (moved) {
+			m_doc.effect = before;
+			m_doc.refresh();
+		}
+		status("Save failed: " + error, true);
+		return;
+	}
+	if (moved) {
+		m_assets.setBaseDir(dir);
+		m_doc.refresh();
+	}
+	status("Saved " + path);
+}
+
+std::string EditorApp::effectsDir() const
+{
+	if (!m_doc.path.empty()) {
+		std::error_code ec;
+		return fs::weakly_canonical(fs::path(m_doc.path), ec).parent_path().string();
+	}
+	return m_fileDir.empty() ? (fs::path(m_samplesDir) / "effects").string() : m_fileDir;
+}
+
+void EditorApp::dialogFailed()
+{
+	m_dialogsOn = false;
+	status("The system's file dialog did not open (" + m_dialogs.error() + "): the editor's menus take over", true);
+}
+
+void EditorApp::openDialog()
+{
+	std::string path;
+	const Picked got = m_dialogs.open("Open effect", "Open", kEffectFiles, effectsDir(), path);
+	if (got == Picked::Failed) {
+		dialogFailed();
+		command("open");
+	} else if (got == Picked::Yes) {
+		m_fileDir = fs::path(path).parent_path().string();
+		openEffect(path);
+	}
+}
+
+void EditorApp::saveDialog()
+{
+	const std::string name = m_doc.path.empty() ? slug(m_doc.effect.name) + ".fxeffect" : fs::path(m_doc.path).filename().string();
+	// A new effect has no folder of its own yet: the last one used, or the
+	// working folder. Started from the desktop that is the disk's root,
+	// where nothing can be saved: the home folder then.
+	std::error_code ec;
+	fs::path working = fs::current_path(ec);
+	if (working == working.root_path() && !homeDir().empty()) working = homeDir();
+	const std::string dir = !m_doc.path.empty() || !m_fileDir.empty() ? effectsDir() : working.string();
+	std::string path;
+	const Picked got = m_dialogs.save("Save effect as", "Save", kEffectFiles, dir, name, path);
+	if (got == Picked::Failed) {
+		dialogFailed();
+	} else if (got == Picked::Yes) {
+		if (fs::path(path).extension() != ".fxeffect") path += ".fxeffect";
+		m_fileDir = fs::path(path).parent_path().string();
+		saveTo(path);
+	}
+}
+
+void EditorApp::exportDialog()
+{
+	// start where the last export went, else in the nearest Godot project
+	const auto folders = godotFolders();
+	std::string path;
+	const Picked got = m_dialogs.folder("Export for Godot: choose the folder", "Export", folders.empty() ? std::string() : folders.front().first, path);
+	if (got == Picked::Failed) {
+		dialogFailed();
+		command("export-godot");
+	} else if (got == Picked::Yes) {
+		// A project's own folder was chosen: the bundle and its files go to
+		// its effects folder and leave the project's top level alone.
+		std::error_code ec;
+		if (fs::exists(fs::path(path) / "project.godot", ec)) path = (fs::path(path) / "effects").string();
+		exportGodot(path);
+	}
+}
+
+void EditorApp::browseFile(const std::string& kind, const std::vector<std::string>& extensions,
+	std::function<void(const std::string&)> chosen)
+{
+	later([this, kind, extensions, chosen = std::move(chosen)] {
+		std::string list;
+		for (const std::string& e : extensions)
+			list += (list.empty() ? "" : ",") + (!e.empty() && e[0] == '.' ? e.substr(1) : e);
+		std::error_code ec;
+		const fs::path base = fs::weakly_canonical(m_assets.baseDir().empty() ? fs::current_path(ec) : fs::path(m_assets.baseDir()), ec);
+		std::string path;
+		const Picked got = m_dialogs.open("Choose a " + kind, "Choose", { { kind + " files", list } }, base.string(), path);
+		if (got == Picked::Failed) {
+			dialogFailed();
+		} else if (got == Picked::Yes) {
+			// named from the effect's folder, like the files of the menu
+			const fs::path there = fs::proximate(fs::weakly_canonical(fs::path(path), ec), base, ec);
+			chosen(ec || there.empty() ? path : there.generic_string());
+		}
+	});
+}
+
+std::vector<std::pair<std::string, std::string>> EditorApp::godotFolders() const
+{
+	std::vector<std::pair<std::string, std::string>> out;
+	std::set<std::string> seen;
+	std::error_code ec;
+	const fs::path home = homeDir();
+	auto add = [&](const fs::path& dir, const std::string& note) {
+		const std::string canon = fs::weakly_canonical(dir, ec).string();
+		if (canon.empty() || !seen.insert(canon).second) return;
+		// the menu's line: the home folder as ~, to keep it short
+		std::string shown = canon;
+		const std::string h = home.string();
+		if (h.size() > 1 && shown.rfind(h, 0) == 0) shown = "~" + shown.substr(h.size());
+		// the menu is 512 units wide at most: a long path keeps its end, cut at a folder
+		const size_t most = 48;
+		if (shown.size() > most) {
+			size_t cut = shown.find_first_of("/\\", shown.size() - most);
+			if (cut == std::string::npos) cut = shown.size() - most;
+			shown = "..." + shown.substr(cut);
+		}
+		out.push_back({ canon, note + ":   " + shown });
+	};
+	if (!m_exportDir.empty()) add(m_exportDir, "last used");
+	const fs::path working = fs::current_path(ec);
+	const fs::path effectDir = m_doc.path.empty() ? working : fs::path(m_doc.path).parent_path();
+	// Godot projects close by: in the effect's folder and the working folder,
+	// the two folders above each, and one level into those. The home folder
+	// and what is above it are not searched: too much, and not ours to list.
+	for (fs::path at : { fs::weakly_canonical(effectDir, ec), fs::weakly_canonical(working, ec) }) {
+		for (int up = 0; up < 3 && !at.empty() && at != at.root_path() && at != home; ++up, at = at.parent_path()) {
+			if (fs::exists(at / "project.godot", ec)) add(at / "effects", "Godot project");
+			int looked = 0;
+			for (fs::directory_iterator it(at, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+				it.increment(ec)) {
+				if (++looked > 256) break;
+				const std::string folder = it->path().filename().string();
+				if (folder.empty() || folder[0] == '.' || !it->is_directory(ec)) continue;
+				if (fs::exists(it->path() / "project.godot", ec)) add(it->path() / "effects", "Godot project " + folder);
+			}
+		}
+	}
+	add(effectDir / "godot_export", m_doc.path.empty() ? "in the working folder" : "next to the effect");
+	return out;
+}
+
+void EditorApp::exportGodot(const std::string& dir)
+{
+	const std::string name = godotBundleName(m_doc.path.empty() ? slug(m_doc.effect.name) : fs::path(m_doc.path).stem().string());
+	GodotBundle bundle;
+	std::vector<std::string> written;
+	std::string error;
+	const double t0 = glfwGetTime();
+	// the effect as it is on screen: unsaved edits are exported too
+	if (!bakeForGodot(m_doc.effect, m_assets, name, {}, bundle, error) || !writeGodotBundle(bundle, dir, name, written, error)) {
+		status("Export for Godot failed: " + error, true);
+		return;
+	}
+	m_exportDir = dir;
+	for (const std::string& warning : bundle.warnings)
+		std::cerr << "export: " << warning << std::endl;
+	char timing[64];
+	std::snprintf(timing, sizeof(timing), " (%.0f ms)", (glfwGetTime() - t0) * 1000.0);
+	std::string message = "Exported " + name + ".fxbaked for Godot with " + std::to_string(written.size() - 1) + " files to " + dir + timing;
+	if (!bundle.warnings.empty())
+		message += "; " + std::to_string(bundle.warnings.size()) + (bundle.warnings.size() == 1 ? " warning: " : " warnings, the first: ")
+			+ bundle.warnings.front();
+	status(message);
+}
+
 void EditorApp::menuChosen(const std::string& id, int index)
 {
 	if (id == "app.open") {
 		if (index >= 0 && index < int(m_openChoices.size()) && confirmDiscard("open"))
 			openEffect(m_openChoices[size_t(index)]);
+	} else if (id == "app.export-godot") {
+		if (index >= 0 && index < int(m_exportChoices.size()))
+			exportGodot(m_exportChoices[size_t(index)]);
 	} else if (id == "app.add") {
 		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events,
 			TrackType::Force, TrackType::Collider };
@@ -1177,7 +1448,7 @@ void EditorApp::onKey(int key, int action, int mods)
 		if (cmd) command("redo");
 		break;
 	case GLFW_KEY_S:
-		if (cmd) command("save");
+		if (cmd) command(m_mods.shift ? "save-as" : "save");
 		break;
 	case GLFW_KEY_O:
 		if (cmd) command("open");
@@ -1191,7 +1462,7 @@ void EditorApp::onKey(int key, int action, int mods)
 	case GLFW_KEY_F: command("frame"); break;
 	case GLFW_KEY_G: command("grid"); break;
 	case GLFW_KEY_W: if (!cmd) command("gizmo-move"); break;
-	case GLFW_KEY_E: if (!cmd) command("gizmo-rotate"); break;
+	case GLFW_KEY_E: command(cmd ? "export-godot" : "gizmo-rotate"); break;
 	case GLFW_KEY_R: if (!cmd) command("gizmo-scale"); break;
 	case GLFW_KEY_X: if (!cmd && action != GLFW_REPEAT) command("gizmo-space"); break;	// a toggle: no repeats
 	// numpad-style views, as in Blender; shift looks from the other side

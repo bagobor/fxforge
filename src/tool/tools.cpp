@@ -128,17 +128,6 @@ std::string slug(const std::string& s)
 	return out.empty() ? "effect" : out;
 }
 
-/// A file name without folders or an extension, from what a caller typed.
-std::string safeStem(const std::string& s)
-{
-	std::string out;
-	for (char c : fs::path(s).filename().string()) {
-		if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') out += c;
-		else if (c == '.' || c == ' ') out += '_';
-	}
-	return out.empty() ? "effect" : out;
-}
-
 json problemsOf(const Effect& effect, const std::string& path) { return inspect::validate(effect, path); }
 
 // ---- drawing, through fxplay -------------------------------------------------
@@ -668,7 +657,7 @@ std::vector<Tool> build()
 			std::string source;
 			const Effect e = load(args, &source);
 			const std::string dir = text(args, "out_dir");
-			const std::string name = safeStem(opt<std::string>(args, "name", fs::path(source).stem().string()));
+			const std::string name = godotBundleName(opt<std::string>(args, "name", fs::path(source).stem().string()));
 			GodotExportOptions options;
 			options.fps = finite(args, "fps", options.fps);
 			options.fullFloat = opt<bool>(args, "full_float", false);

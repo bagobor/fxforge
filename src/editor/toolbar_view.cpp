@@ -34,6 +34,7 @@ ToolbarView::ToolbarView(EditorServices& app) : View(app)
 	add("delete", "Delete", Icon::Delete);
 	add("bake", "Bake", Icon::Bake, true);
 	add("unbake", "Unbake", Icon::Unbake);
+	add("export-godot", "Godot", Icon::Export, true);
 }
 
 bool ToolbarView::enabled(const Button& b)
@@ -202,6 +203,11 @@ void drawIcon(Painter& p, ToolbarView::Icon icon, glm::vec2 at, const glm::vec4&
 		p.line(P(8.f, 5.f), P(8.f, 11.5f), c, w);
 		p.triangle(P(4.f, 5.5f), P(12.f, 5.5f), P(8.f, 1.f), c);
 		path({ P(2.f, 9.5f), P(2.f, 14.f), P(14.f, 14.f), P(14.f, 9.5f) });
+		break;
+	case I::Export:	// out of a box, to the right
+		path({ P(8.5f, 2.5f), P(2.5f, 2.5f), P(2.5f, 13.5f), P(8.5f, 13.5f) });
+		p.line(P(6.f, 8.f), P(11.f, 8.f), c, w);
+		p.triangle(P(10.5f, 4.5f), P(15.f, 8.f), P(10.5f, 11.5f), c);
 		break;
 	}
 }

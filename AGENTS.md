@@ -88,12 +88,20 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   `--curve ID`, `--cmd NAME` and `--input "click X Y;key z cmd;shot f.png"` to drive it.
   `build/fxforge --list-commands` lists the commands. Headless and timed runs ignore the real
   mouse and keyboard.
+- File commands in a timed or headless run never open the system's file dialog. Give the file:
+  `--cmd "open FILE"`, `--cmd "save-as FILE"`, `--cmd "export-godot FOLDER"`. Without one, Open
+  and the Godot export show a menu in the window that `--input` can click. `--no-dialogs` gives
+  an interactive run the same menus.
+- The system dialogs themselves (`src/editor/file_dialog.*`, nativefiledialog-extended) need a
+  person or a screen-driving tool: start the editor in a window and click Open, the Godot
+  button, or run it with `--cmd save-as`.
 - Compare the `vsd` and `classic` viewport backends with `--renderer`.
 
 ## Godot export
 
 `build/fxtool export-godot FILE DIR [FPS]` bakes an effect into `DIR/<name>.fxbaked` (plus
-textures, models and sounds); the addon in `godot/addons/fxforge` plays it. The bake is
+textures, models and sounds); the addon in `godot/addons/fxforge` plays it. The editor's
+`export-godot` command (the Godot button, Cmd+E) runs the same bake on the open effect. The bake is
 `src/core/godot_export.cpp`, its tests `tests/godot_export_test.cpp`.
 
 - After changing the bake or the addon, compare Godot with `fxplay` at the same times and

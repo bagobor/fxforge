@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,14 @@ public:
 	/// Files with one of the extensions, for file pickers (names relative
 	/// to the effect's folder where they can be).
 	virtual std::vector<std::string> listFiles(const std::vector<std::string>& extensions) = 0;
+	/// Whether this run shows the system's file dialogs. Timed and scripted
+	/// runs do not: nobody is there to answer one.
+	virtual bool fileDialogs() const = 0;
+	/// The system's dialog for a file of `kind` ("texture", "model") with
+	/// one of the extensions. `chosen` gets the file, named as listFiles()
+	/// names them, after the user picks one; it is not called otherwise.
+	virtual void browseFile(const std::string& kind, const std::vector<std::string>& extensions,
+		std::function<void(const std::string&)> chosen) = 0;
 };
 
 class View {

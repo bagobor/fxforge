@@ -80,7 +80,7 @@ Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
-You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
+You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, nativefiledialog-extended, glm, nlohmann/json, cgltf, stb, miniaudio and doctest. On Linux the file dialogs also need the D-Bus headers (`libdbus-1-dev` on Debian and Ubuntu).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -104,7 +104,8 @@ ctest --test-dir build --output-on-failure
 
 ### Panels
 
-- **Toolbar**: icon buttons for New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake. Buttons that can't run now are dimmed.
+- **Toolbar**: icon buttons for New, Open, Save, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake and Godot (export the effect for Godot). Buttons that can't run now are dimmed.
+- **Files**: Open, Save as, the Godot export and the `Browse...` line of the inspector's file menus use the system's own file dialog. Save asks where only for an effect that has no file yet. Saved into another folder, an effect keeps its textures, models and sounds: their names are rewritten to lead there from the new folder.
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.
@@ -148,10 +149,12 @@ ctest --test-dir build --output-on-failure
 | Cmd+Z | Undo |
 | Shift+Cmd+Z | Redo |
 | Cmd+S | Save |
+| Shift+Cmd+S | Save as |
 | Cmd+O | Open |
 | Cmd+N | New |
 | Cmd+D | Duplicate |
 | Cmd+B | Bake |
+| Cmd+E | Export for Godot |
 | Delete | Remove the selected key, else the selected event, else the selected stage, else the selected track |
 | W / E / R | Gizmo: move / rotate / scale |
 | X | Gizmo: world / local axes |
@@ -182,10 +185,11 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--play` | Start playing |
 | `--select N` | Select track N |
 | `--curve ID` | Show property ID in the curve editor |
-| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). Repeatable. |
+| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`. Repeatable. |
 | `--frames N` | Quit after N frames |
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
+| `--no-dialogs` | The editor's own menus in place of the system's file dialogs. Timed and headless runs never show a dialog: Open and the Godot export show a menu there, and `save-as` needs its file. |
 | `--width W --height H` | Window size |
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
@@ -301,7 +305,7 @@ For other clients the server is the command `/path/to/fxforge/build/fxtool` with
 ./build/fxtool export-godot samples/effects/fireball.fxeffect /path/to/project/effects
 ```
 
-That writes `fireball.fxbaked` plus the textures, models and sounds it uses into the folder. Copy [`godot/addons/fxforge`](godot/addons/fxforge) into the project's `addons`, enable the plugin "FX Forge" in Project Settings, and Godot imports the `.fxbaked` file as a resource. Then:
+That writes `fireball.fxbaked` plus the textures, models and sounds it uses into the folder. The editor does the same from its Godot button (Cmd+E), with the effect as it stands on screen, unsaved edits included: it asks for the folder in the system's dialog, starting where the last export went or in the `effects` folder of a Godot project near the effect. Choose a Godot project's own folder and the files go to its `effects` folder. Copy [`godot/addons/fxforge`](godot/addons/fxforge) into the project's `addons`, enable the plugin "FX Forge" in Project Settings, and Godot imports the `.fxbaked` file as a resource. Then:
 
 ```gdscript
 var fx := FxEffect.new()
