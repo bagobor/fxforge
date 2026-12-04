@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cassert>
 #include <exception>
 #include <iostream>
 #include <map>
@@ -79,6 +80,8 @@ const glm::mat4 kHidden = [] {
 
 class VsdViewportRenderer final : public ViewportRenderer {
 public:
+	// shutdown() releases the GPU objects while the device is still there.
+	~VsdViewportRenderer() override { assert(!m_blitEffect && "VsdViewportRenderer::shutdown() was not called"); }
 	const char* name() const override { return "vsd"; }
 	bool init(vk::Context& ctx, std::string& error) override;
 	void shutdown() override;

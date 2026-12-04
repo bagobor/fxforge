@@ -3,6 +3,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #include <numeric>
 #include <optional>
@@ -173,8 +174,12 @@ constexpr uint32_t kMaxTextureSets = 512;
 
 Renderer3D::Renderer3D() = default;
 
-// shutdown() releases the GPU objects, while the device is still there.
-Renderer3D::~Renderer3D() = default;
+// shutdown() releases the GPU objects, while the device is still there: the
+// Effects would otherwise destroy theirs here, on a device that may be gone.
+Renderer3D::~Renderer3D()
+{
+	assert(!m_fx && !m_fxMain && !m_fxShadow && "Renderer3D::shutdown() was not called");
+}
 
 bool Renderer3D::init(vk::Context& ctx, std::string& error)
 {

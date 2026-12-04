@@ -146,6 +146,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(SFX_BUILD_MTL OFF)
 	set(SFX_BUILD_VK ON)
 	set(SFX_BUILD_COOKER ON)
+	set(SFX_BUILD_RELOAD OFF)	# until the editor reloads shaders
 	FetchContent_Declare(slang_effects
 		GIT_REPOSITORY https://github.com/bagobor/slang-effects.git
 		GIT_TAG        fff1433379434c62619e59813cb8b081e3fea030)  # main: sfx_reload
@@ -187,6 +188,15 @@ if(FXFORGE_BUILD_EDITOR)
 		${FX_SHADER_HEADERS})
 	target_include_directories(fxrender PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw PRIVATE sfx::vk)
+
+	# The embedded packages hold the techniques the renderers ask for. No GPU.
+	if(FXFORGE_BUILD_TESTS)
+		add_executable(fxrender_package_tests tests/main.cpp tests/shader_package_test.cpp ${FX_SHADER_HEADERS})
+		target_include_directories(fxrender_package_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
+		target_include_directories(fxrender_package_tests PRIVATE ${FX_SHADER_OUT})
+		target_link_libraries(fxrender_package_tests PRIVATE sfx::sfx)
+		add_test(NAME fxrender_package_tests COMMAND fxrender_package_tests)
+	endif()
 
 	# vsd-render (bagobor/vsd-render): the default viewport backend. It draws
 	# the lit, shadowed scene; Renderer3D draws the rest over it.
