@@ -200,7 +200,9 @@ float particleRandom(uint32_t id, uint32_t channel = 0);
 
 /// How a mesh particle is turned. Camera: tumbles by `rotationDeg` about an
 /// axis of its own. Velocity: its +Y along the velocity, rolled by the
-/// rotation. Horizontal and vertical: upright along `up`, turned about it.
+/// rotation. Vertical: upright, its +Y along `up`, turned about it.
+/// Horizontal: lying flat, its +Z along `up` and its +Y on the ground plane,
+/// turned about `up`.
 glm::quat meshParticleRotation(ParticleOrient orient, const glm::vec3& vel, float rotationDeg, uint32_t id,
 	const glm::vec3& up);
 
