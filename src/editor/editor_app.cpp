@@ -11,13 +11,20 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#if FXFORGE_HOT_RELOAD
+#include <sfx/reload.h>
+#endif
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -175,7 +182,103 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		m_viewport.eventFired(e, glfwGetTime());
 		std::printf("event %-12s t=%.3f %s\n", e.name.c_str(), double(e.time), e.payload.c_str());
 	});
+	startShaderReload(o);
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// shader hot reload
+// ---------------------------------------------------------------------------
+
+#if FXFORGE_HOT_RELOAD
+namespace {
+std::vector<std::string> formatted(const std::vector<sfx::Diagnostic>& diagnostics)
+{
+	std::vector<std::string> out;
+	for (const sfx::Diagnostic& d : diagnostics)
+		out.push_back(sfx::format(d));
+	if (out.empty())
+		out.push_back("the cook failed without a message");
+	return out;
+}
+} // namespace
+#endif
+
+void EditorApp::startShaderReload(const EditorOptions& o)
+{
+#if FXFORGE_HOT_RELOAD
+	// Timed runs (tests, captures) draw with the shaders built in, unless
+	// told where to reload them from.
+	if (o.shaderDir.empty() && o.frames > 0)
+		return;
+	const fs::path dir = o.shaderDir.empty() ? fs::path(FXFORGE_SHADER_DIR) : fs::path(o.shaderDir);
+	std::error_code ec;
+	if (!fs::is_regular_file(dir / "fx.slang", ec)) {
+		if (!o.shaderDir.empty())
+			status("No fx.slang in " + dir.string() + ": shader reload is off", true);
+		return;
+	}
+	// As CMakeLists.txt has sfxc cook it.
+	sfx::CookOptions co;
+	co.path = (dir / "fx.slang").string();
+	co.includeDirs.push_back(dir.string());
+	co.targets = sfx::targetBit(sfx::Target::SpirV);
+	co.optimization = 2;
+	co.columnMajor = true;
+	if (!m_ctx.multiviewEnabled())
+		co.defines.emplace_back("FX_NO_MULTIVIEW", "1");
+	auto make = [co] { return std::make_unique<sfx::Reloader>(co); };
+	if (o.frames > 0) {
+		// a timed run: the first cook now, so every frame sees the same shaders
+		m_shaders = make();
+		applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
+	} else {
+		m_shaderStart = std::async(std::launch::async, make);
+	}
+#else
+	if (!o.shaderDir.empty())
+		std::cerr << "fxforge: --shader-dir needs a build with FXFORGE_HOT_RELOAD\n";
+#endif
+}
+
+void EditorApp::pollShaders()
+{
+#if FXFORGE_HOT_RELOAD
+	if (m_shaderStart.valid() && m_shaderStart.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+		m_shaders = m_shaderStart.get();
+		applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
+	}
+	if (!m_shaders)
+		return;
+	if (std::optional<sfx::Reloader::Change> c = m_shaders->poll())
+		applyShaders(c->ok, formatted(c->errors), true);
+#endif
+}
+
+void EditorApp::applyShaders(bool ok, const std::vector<std::string>& errors, bool announce)
+{
+#if FXFORGE_HOT_RELOAD
+	if (!ok) {
+		m_shaderErrors = errors;
+		for (const std::string& e : errors)
+			std::cerr << e << "\n";
+		status("fx.slang did not compile; drawing with the shaders before it", true);
+		return;
+	}
+	std::string error;
+	if (!m_renderer->reloadShaders(*m_shaders->package(), error)) {
+		m_shaderErrors = { error };
+		status("Shader reload: " + error, true);
+		return;
+	}
+	m_shaderErrors.clear();
+	if (announce)
+		status("Shaders reloaded");
+#else
+	(void)ok;
+	(void)errors;
+	(void)announce;
+#endif
 }
 
 void EditorApp::shutdown()
@@ -185,6 +288,10 @@ void EditorApp::shutdown()
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
+	if (m_shaderStart.valid())
+		m_shaderStart.wait();	// its first cook; the reloader goes below
+	m_shaderStart = {};
+	m_shaders.reset();
 	if (m_renderer) m_renderer->shutdown();
 	m_renderer.reset();
 	m_ctx.shutdown();
@@ -405,6 +512,9 @@ void EditorApp::frame(float dt, bool capture)
 	m_viewport.stats.particles = m_player.particleCount();
 	m_viewport.stats.drawCalls = m_renderer->drawCalls();
 	m_viewport.stats.problems.clear();
+	// a broken shader edit: each error's first line, under the effect's own problems
+	for (size_t i = 0; i < m_shaderErrors.size() && i < 4; ++i)
+		m_viewport.stats.problems.push_back(m_shaderErrors[i].substr(0, m_shaderErrors[i].find('\n')));
 	for (const auto& [id, msg] : m_player.problems()) {
 		const Track* t = m_doc.effect.find(id);
 		m_viewport.stats.problems.push_back((t ? t->name : std::string("track")) + ": " + msg);
@@ -426,6 +536,7 @@ void EditorApp::frame(float dt, bool capture)
 	vf.grid = m_viewport.showGrid;
 	vf.background = m_doc.effect.previewBackground;
 	vf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);
+	pollShaders();	// before anything is recorded: a reload waits for the GPU
 	m_renderer->prepare(vf);	// may render offscreen: before the window's pass
 	m_ctx.beginPass(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f));
 	m_gui.update(dt);
@@ -510,7 +621,8 @@ void EditorApp::status(const std::string& message, bool error)
 	m_status = message;
 	m_statusError = error;
 	m_statusTime = glfwGetTime();
-	(error ? std::cerr : std::cout) << (error ? "error: " : "") << message << "\n";
+	// flushed: scripts follow the editor's log while it runs
+	(error ? std::cerr : std::cout) << (error ? "error: " : "") << message << std::endl;
 }
 
 std::vector<std::string> EditorApp::listFiles(const std::vector<std::string>& extensions)
@@ -885,6 +997,41 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		if (!(in >> wait)) return false;
 	} else if (op == "shot") {
 		if (!(in >> shot)) return false;
+	} else if (op == "copy") {
+		// copy FROM TO: rewrites TO with FROM's bytes (a new modification
+		// time, unlike a file system copy), e.g. to edit a reloaded shader
+		std::string from, to;
+		if (!(in >> from >> to)) return false;
+		std::ifstream src(from, std::ios::binary);
+		std::ofstream dst(to, std::ios::binary | std::ios::trunc);
+		if (!src || !dst || !(dst << src.rdbuf())) {
+			std::cerr << "fxforge: could not copy " << from << " to " << to << "\n";
+			return false;
+		}
+	} else if (op == "reload") {
+		// reload [SECONDS]: waits for the shader reloader's next cook and
+		// takes it (default 60 s); fails if none comes
+#if FXFORGE_HOT_RELOAD
+		int seconds = 60;
+		in >> seconds;
+		if (m_shaderStart.valid()) {
+			m_shaders = m_shaderStart.get();	// its first cook, if still going
+			applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
+		}
+		if (!m_shaders) {
+			std::cerr << "fxforge: no shader reload in this run (needs --shader-dir)\n";
+			return false;
+		}
+		std::optional<sfx::Reloader::Change> c = m_shaders->wait(std::chrono::seconds(seconds));
+		if (!c) {
+			std::cerr << "fxforge: no shader cook within " << seconds << " s\n";
+			return false;
+		}
+		applyShaders(c->ok, formatted(c->errors), true);
+#else
+		std::cerr << "fxforge: reload needs a build with FXFORGE_HOT_RELOAD\n";
+		return false;
+#endif
 	} else {
 		return false;
 	}

@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <tuple>
 
 #include "fx_sfxpkg.h"
 #include "fx_single_sfxpkg.h"
@@ -170,6 +173,60 @@ sfx::BlendTarget blendTarget(int blend)
 
 constexpr uint32_t kMaxTextureSets = 512;
 
+/// What the descriptor set layouts and push range of a package are made of,
+/// as sfx::vk::Effect merges them over every pass: (set, binding) -> kind,
+/// count and stages, and the push block's size and stages. The renderer's
+/// descriptor sets were made for one of these, so a reloaded package must
+/// have the same.
+struct LayoutSignature {
+	std::map<std::pair<uint32_t, uint32_t>, std::tuple<sfx::BindingKind, uint32_t, uint32_t>> bindings;
+	uint32_t pushSize = 0, pushStages = 0;
+};
+
+LayoutSignature layoutSignature(const sfx::Package& pkg)
+{
+	LayoutSignature sig;
+	for (const sfx::PassRec& p : pkg.passes()) {
+		for (const sfx::BindingRec& b : pkg.bindings(p)) {
+			auto [it, fresh] = sig.bindings.try_emplace({ b.set, b.binding }, b.kind, b.count, 0u);
+			std::get<2>(it->second) |= b.stageMask;
+		}
+		if (p.pushConstantBlock != sfx::kNone) {
+			uint32_t stages = p.pushConstantStages;
+			if (!stages)
+				for (const sfx::StageRec& st : pkg.stages(p)) stages |= sfx::stageBit(st.stage);
+			sig.pushStages |= stages;
+			sig.pushSize = pkg.blocks()[p.pushConstantBlock].size[sfx::targetIndex(sfx::Target::SpirV)];
+		}
+	}
+	return sig;
+}
+
+/// Empty when `next` can use the descriptor sets and push constants made for
+/// `current`; else what differs, for an error message.
+std::string layoutDifference(const sfx::Package& current, const sfx::Package& next)
+{
+	const LayoutSignature a = layoutSignature(current), b = layoutSignature(next);
+	if (a.pushSize != b.pushSize)
+		return "have a push block of " + std::to_string(b.pushSize) + " bytes, not " + std::to_string(a.pushSize);
+	if (a.pushStages != b.pushStages)
+		return "read the push block in other stages";
+	for (const auto& [key, value] : a.bindings) {
+		auto it = b.bindings.find(key);
+		const std::string where = "set " + std::to_string(key.first) + " binding " + std::to_string(key.second);
+		if (it == b.bindings.end())
+			return "drop " + where;
+		if (std::get<0>(it->second) != std::get<0>(value) || std::get<1>(it->second) != std::get<1>(value))
+			return "change the type of " + where;
+		if (std::get<2>(it->second) != std::get<2>(value))
+			return "read " + where + " in other stages";
+	}
+	for (const auto& [key, value] : b.bindings)
+		if (!a.bindings.count(key))
+			return "add set " + std::to_string(key.first) + " binding " + std::to_string(key.second);
+	return {};
+}
+
 } // namespace
 
 Renderer3D::Renderer3D() = default;
@@ -216,6 +273,7 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 			error = "shader package: " + packageError;
 			return false;
 		}
+		m_package = std::make_unique<sfx::Package>(*package);
 		m_fx = std::make_unique<sfx::vk::Effect>(m_dev.device, std::move(*package));
 		m_frameLayout = m_fx->setLayout(0);
 		m_texLayout = m_fx->setLayout(1);
@@ -333,7 +391,7 @@ VkPipeline Renderer3D::makePipeline(const char* technique, int blend, bool depth
 
 bool Renderer3D::createPipelines(std::string& error)
 {
-	m_fxMain = std::make_unique<sfx::vk::Effect>(m_dev.device, m_fx->package());
+	m_fxMain = std::make_unique<sfx::vk::Effect>(m_dev.device, *m_package);
 	auto layout = [&](const char* technique) {
 		const sfx::PassRec* pass = m_fxMain->pass(technique);
 		const sfx::vk::PassLayout* l = pass ? m_fxMain->layout(*pass) : nullptr;
@@ -387,6 +445,41 @@ void Renderer3D::destroyPipelines()
 	m_fxMain.reset();	// owns the pipelines and their layouts
 }
 
+bool Renderer3D::reloadShaders(const sfx::Package& package, std::string& error)
+{
+	if (!m_fx) {
+		error = "the renderer is not running";
+		return false;
+	}
+	const auto same = [](std::span<const std::byte> a, std::span<const std::byte> b) {
+		return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+	};
+	if (m_package && same(m_package->bytes(), package.bytes()))
+		return true;	// what is drawn already, as at start-up with fx.slang unedited
+	if (const std::string why = layoutDifference(m_fx->package(), package); !why.empty()) {
+		error = "the new shaders " + why + ": restart the editor to use them";
+		return false;
+	}
+	m_ctx->waitIdle();
+	std::unique_ptr<sfx::Package> old = std::move(m_package);
+	m_package = std::make_unique<sfx::Package>(package);
+	auto rebuild = [&](std::string& err) {
+		destroyPipelines();
+		destroyShadowPipelines();
+		// createPipelines first: it sets m_pipelinesOk, the shadows need nothing of it
+		return createPipelines(err) & createShadowPipelines(err);
+	};
+	if (rebuild(error))
+		return true;
+	// Back to the package that worked. Its pipelines were made before, so
+	// this fails only if the device does.
+	m_package = std::move(old);
+	std::string again;
+	if (!rebuild(again))
+		error += "; restoring the old shaders failed too: " + again;
+	return false;
+}
+
 bool Renderer3D::setTarget(const Renderer3DTarget& target, std::string& error)
 {
 	if (target == m_target && m_pipelinesOk)
@@ -415,11 +508,11 @@ bool Renderer3D::createShadowPipelines(std::string& error)
 	if (!m_shadowTarget.renderPass)
 		return true;
 	const bool mv = m_shadowTarget.multiview;
-	if (mv && !m_fx->pass("meshShadowMV")) {
+	if (mv && !m_package->findPass("meshShadowMV")) {
 		error = "multiview shadow casters in a package cooked without them";
 		return false;
 	}
-	m_fxShadow = std::make_unique<sfx::vk::Effect>(m_dev.device, m_fx->package());
+	m_fxShadow = std::make_unique<sfx::vk::Effect>(m_dev.device, *m_package);
 	// What vsd-render's own shadow casters use, as fx.slang declares it: no
 	// culling, depth LESS, no blending, R alone into the distance and nothing
 	// into the rest.
@@ -1018,7 +1111,8 @@ void Renderer3D::shutdown()
 	m_shadowTarget = {};
 	if (m_sampler) vkDestroySampler(m_dev.device, m_sampler, nullptr);
 	if (m_pool) vkDestroyDescriptorPool(m_dev.device, m_pool, nullptr);
-	m_fx.reset();	// the set layouts, after the sets
+	m_fx.reset();
+	m_package.reset();	// the set layouts, after the sets
 	m_frameLayout = m_texLayout = VK_NULL_HANDLE;
 	m_sampler = VK_NULL_HANDLE;
 	m_pool = VK_NULL_HANDLE;

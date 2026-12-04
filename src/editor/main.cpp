@@ -40,7 +40,8 @@ void usage()
 		"  --input \"STEPS\"      scripted input, ';'-separated, one step a frame:\n"
 		"                       move X Y | down B | up B | click X Y [B] [mods] |\n"
 		"                       dbl X Y | scroll D | key NAME [shift|cmd|ctrl|alt] |\n"
-		"                       type TEXT | wait N | shot FILE.png\n"
+		"                       type TEXT | wait N | shot FILE.png |\n"
+		"                       copy FROM TO | reload [SECONDS] (next shader cook)\n"
 		"                       (window units; B 0 left, 1 right, 2 middle)\n"
 		"  --screenshot F.png   save the last frame (implies --frames 5 and --mute)\n"
 		"  --record OUT         a video of the run: OUT.mov (built in, with sound),\n"
@@ -55,6 +56,9 @@ void usage()
 		"  --renderer NAME      viewport backend: vsd (the default) or classic\n"
 		"  --mute               no audio\n"
 		"  --validation         enable the Vulkan validation layers\n"
+		"  --shader-dir DIR     reload the shaders from DIR/fx.slang when it changes\n"
+		"                       (default: the source tree's, in interactive runs;\n"
+		"                       hot-reload builds only)\n"
 		"  --list-commands      print the editor commands and quit\n"
 		"  --version\n"
 		"  -h, --help\n"
@@ -104,6 +108,7 @@ int main(int argc, char** argv)
 			return 0;
 		}
 		else if (a == "--renderer") o.renderer = next();
+		else if (a == "--shader-dir") o.shaderDir = next();
 		else if (a == "--camera") {
 			const char* v = next();
 			if (std::sscanf(v, "%f %f %f %f %f %f", &o.cameraTarget.x, &o.cameraTarget.y, &o.cameraTarget.z,

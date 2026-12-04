@@ -18,6 +18,7 @@ public:
 
 	bool init(vk::Context& ctx, std::string& error) override { return m_r3d.init(ctx, error); }
 	void shutdown() override { m_r3d.shutdown(); }
+	bool reloadShaders(const sfx::Package& package, std::string& error) override { return m_r3d.reloadShaders(package, error); }
 
 	void prepare(const ViewportFrame& frame) override
 	{

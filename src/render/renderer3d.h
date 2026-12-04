@@ -15,6 +15,9 @@
 #include <string>
 #include <vector>
 
+namespace sfx {
+class Package;
+}
 namespace sfx::vk {
 class Effect;
 }
@@ -81,6 +84,12 @@ public:
 	/// Draws in the window's render pass until setTarget() says otherwise.
 	bool init(vk::Context& ctx, std::string& error);
 	void shutdown();
+	/// Rebuilds every pipeline from a new cook of fx.slang (hot reload), after
+	/// waiting for the GPU. False, with the old pipelines kept and `error`
+	/// set, when the package does not fit: its descriptor sets or push block
+	/// differ from the running ones (those need a restart), or a pipeline
+	/// cannot be made.
+	bool reloadShaders(const sfx::Package& package, std::string& error);
 
 	/// Rebuilds the pipelines for another render pass, when it differs from
 	/// the current one.
@@ -186,6 +195,9 @@ private:
 	/// m_fxShadow own the pipelines for the current target and shadow target,
 	/// and go with them.
 	std::unique_ptr<sfx::vk::Effect> m_fx, m_fxMain, m_fxShadow;
+	/// The package m_fxMain and m_fxShadow are made from: m_fx's, or the last
+	/// one reloadShaders() took.
+	std::unique_ptr<sfx::Package> m_package;
 	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;	///< m_fx's
 	/// m_fxMain's, one per technique; every one has both sets and the push range.
 	VkPipelineLayout m_meshLayout = VK_NULL_HANDLE, m_particleLayout = VK_NULL_HANDLE, m_lineLayout = VK_NULL_HANDLE;

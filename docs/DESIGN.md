@@ -187,6 +187,16 @@ makes the pipelines from it; the blend mode, depth write and topology of each pi
 (`MeshPush`) and particles (`ParticlePush`) share its 128 bytes and the shaders read either
 layout from it.
 
+With `FXFORGE_HOT_RELOAD` the editor also cooks `fx.slang` in process through slang-effects'
+`sfx::Reloader` (the first cook on a worker thread in interactive runs). It polls the reloader
+once a frame, before anything is recorded; a new package goes to
+`ViewportRenderer::reloadShaders`, which waits for the GPU and remakes the main and shadow
+pipelines from it (`Renderer3D` keeps the package `m_fxMain` and `m_fxShadow` are made from). The
+descriptor set layouts stay those of the package the renderer started with (`m_fx`), since every
+descriptor set was allocated with them; a package whose merged bindings or push range differ is
+refused, as is one that cannot make a pipeline, and the old pipelines draw on. A failed cook's
+diagnostics are listed in the viewport until a cook succeeds.
+
 ## Editor
 
 The UI is a gamegui XML layout (`data/editor/layout.xml`) with Luau glue (`layout.lua`). Editor
