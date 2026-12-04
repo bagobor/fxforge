@@ -39,6 +39,14 @@ struct EditorOptions {
 	glm::vec3 cameraTarget{ 0.f };
 	float cameraDistance = 7.f, cameraYaw = 35.f, cameraPitch = 22.f;
 	int width = 1440, height = 900;
+	/// No window: the editor draws to an offscreen image `scale` times the
+	/// size above, and needs no display. Always a timed run.
+	bool headless = false;
+	float scale = 1.f;
+	/// A video of the timed run, every frame of it (see core/video.h for the
+	/// formats), played at `fps` frames a second.
+	std::string record;
+	int fps = 30;
 	bool validation = false;
 	std::string renderer;		///< viewport backend; empty = the default
 	/// Scripted input, one step per frame, before the frame's update:
@@ -55,6 +63,10 @@ public:
 	~EditorApp() override;
 
 	int run(const EditorOptions& options);
+
+	/// The names command() takes, each with a line on what it does: for
+	/// --cmd, --list-commands and anything that drives the editor.
+	static const std::vector<std::pair<std::string, std::string>>& commandList();
 
 	// EditorServices
 	Document& doc() override { return m_doc; }

@@ -1,23 +1,18 @@
-// fxforge [effect.fxeffect] [options]
+// fxforge [effect.fxeffect] [options]: the editor.
 //
-//   --time T            seek to T seconds after loading
-//   --play              start playing
-//   --select N          select track N (from 0)
-//   --curve ID          show property ID in the curve editor
-//   --cmd NAME          run an editor command after loading (repeatable),
-//                       e.g. bake, save, duplicate
-//   --frames N          quit after N frames (fixed 1/60 s steps)
-//   --screenshot F.png  save the last frame (implies --frames 5 and --mute)
-//   --mute              no audio
-//   --width W --height H
-//   --validation        enable the Vulkan validation layers
-//   --renderer NAME     viewport backend: vsd (the default) or classic
-//   --input "STEPS"     scripted input, ';'-separated (see EditorOptions::input)
-//   --camera "X Y Z D YAW PITCH"  look at X Y Z from D units away, yaw and
-//                       pitch in degrees, instead of framing the effect
+// Run with --help for the options. Besides opening a window it can be
+// scripted: --cmd runs editor commands, --input plays mouse and keyboard
+// steps, --screenshot and --record save what the window shows, and
+// --headless does all of it offscreen, with no display.
+//
+// To see an effect without the editor around it use fxplay; to read and
+// change effect files without a GPU use fxtool (also an MCP server).
 
+#include "core/version.h"
+#include "core/video.h"
 #include "editor/editor_app.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,11 +22,46 @@ namespace {
 
 void usage()
 {
-	std::cout << "usage: fxforge [effect.fxeffect] [--time T] [--play] [--select N] [--curve ID]\n"
-				 "               [--cmd NAME]... [--frames N] [--screenshot out.png] [--mute]\n"
-				 "               [--width W] [--height H] [--validation] [--input \"steps\"]\n"
-				 "               [--renderer vsd|classic]\n"
-				 "               [--camera \"X Y Z DIST YAW PITCH\"]\n";
+	std::cout <<
+		"usage: fxforge [effect.fxeffect] [options]\n"
+		"\n"
+		"after loading:\n"
+		"  --time T             seek to T seconds\n"
+		"  --play               start playing\n"
+		"  --select N           select track N (from 0)\n"
+		"  --curve ID           show property ID in the curve editor\n"
+		"  --cmd NAME           run an editor command (repeatable); see --list-commands\n"
+		"  --camera \"X Y Z D YAW PITCH\"  look at X Y Z from D units away, angles in\n"
+		"                       degrees, instead of framing the effect\n"
+		"\n"
+		"timed runs (fixed time steps, real mouse and keyboard ignored):\n"
+		"  --frames N           quit after N frames\n"
+		"  --seconds S          quit after S seconds of frames\n"
+		"  --input \"STEPS\"      scripted input, ';'-separated, one step a frame:\n"
+		"                       move X Y | down B | up B | click X Y [B] [mods] |\n"
+		"                       dbl X Y | scroll D | key NAME [shift|cmd|ctrl|alt] |\n"
+		"                       type TEXT | wait N | shot FILE.png\n"
+		"                       (window units; B 0 left, 1 right, 2 middle)\n"
+		"  --screenshot F.png   save the last frame (implies --frames 5 and --mute)\n"
+		"  --record OUT         a video of the run: OUT.mov (built in, with sound),\n"
+		"                       .mp4/.webm/.gif (through ffmpeg), a folder or\n"
+		"                       f_%04d.png; needs --frames, --seconds or --input\n"
+		"  --fps N              frame rate of the video (default 30)\n"
+		"  --headless           no window: draw offscreen; needs no display\n"
+		"  --scale F            headless: pixels per window unit (default 1)\n"
+		"\n"
+		"other:\n"
+		"  --width W --height H window size (default 1440x900)\n"
+		"  --renderer NAME      viewport backend: vsd (the default) or classic\n"
+		"  --mute               no audio\n"
+		"  --validation         enable the Vulkan validation layers\n"
+		"  --list-commands      print the editor commands and quit\n"
+		"  --version\n"
+		"  -h, --help\n"
+		"\n"
+		"exit codes: 0 done, 1 something failed, 2 bad arguments\n"
+		"see also: fxplay (the effect alone: stills, contact sheets, video),\n"
+		"          fxtool (inspect and edit effect files; MCP server)\n";
 }
 
 } // namespace
@@ -39,6 +69,7 @@ void usage()
 int main(int argc, char** argv)
 {
 	fx::EditorOptions o;
+	float seconds = 0.f;
 	for (int i = 1; i < argc; ++i) {
 		const std::string a = argv[i];
 		auto next = [&]() -> const char* {
@@ -59,6 +90,19 @@ int main(int argc, char** argv)
 		else if (a == "--width") o.width = std::atoi(next());
 		else if (a == "--height") o.height = std::atoi(next());
 		else if (a == "--validation") o.validation = true;
+		else if (a == "--headless") o.headless = true;
+		else if (a == "--scale") o.scale = float(std::atof(next()));
+		else if (a == "--record") o.record = next();
+		else if (a == "--fps") o.fps = std::atoi(next());
+		else if (a == "--seconds") seconds = float(std::atof(next()));
+		else if (a == "--list-commands") {
+			for (const auto& [name, what] : fx::EditorApp::commandList())
+				std::printf("%-14s %s\n", name.c_str(), what.c_str());
+			return 0;
+		} else if (a == "--version") {
+			std::cout << "fxforge " FXFORGE_VERSION "\n";
+			return 0;
+		}
 		else if (a == "--renderer") o.renderer = next();
 		else if (a == "--camera") {
 			const char* v = next();
@@ -89,8 +133,30 @@ int main(int argc, char** argv)
 			o.effect = a;
 		}
 	}
+	if (!o.record.empty()) {
+		if (fx::VideoWriter::kindOf(o.record).empty()) {
+			std::cerr << "fxforge: --record takes .mov, .mp4, .webm, .mkv, .gif, a folder/ or frame_%04d.png\n";
+			return 2;
+		}
+		if (o.fps < 1 || o.fps > 240) {
+			std::cerr << "fxforge: --fps takes 1 to 240\n";
+			return 2;
+		}
+	}
+	if (seconds > 0.f)
+		o.frames = std::max(o.frames, int(seconds * float(o.record.empty() ? 60 : o.fps) + 0.5f));
+	if (!o.record.empty() && o.frames <= 0) {
+		if (o.input.empty()) {
+			std::cerr << "fxforge: --record needs --frames N, --seconds S or --input to say how long\n";
+			return 2;
+		}
+		o.frames = 1;	// as long as the scripted input
+	}
 	if (!o.screenshot.empty() && o.frames <= 0)
 		o.frames = 5;
+	// offscreen there is nobody to close the window: the run is timed
+	if (o.headless && o.frames <= 0)
+		o.frames = o.input.empty() ? 5 : 1;
 
 	fx::EditorApp app;
 	return app.run(o);

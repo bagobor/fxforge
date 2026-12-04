@@ -22,6 +22,14 @@ Every track has a weight curve, fade in and fade out, and an animated transform.
 
 It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device. The 3D viewport goes through a small renderer interface with two backends: [vsd-render](https://github.com/bagobor/vsd-render) (the default: lit, shadowed, tonemapped HDR) and fxforge's own forward renderer (`classic`).
 
+Three programs are built:
+
+- **`fxforge`**, the editor.
+- **`fxplay`**, a [standalone player](#player-fxplay): the effect alone, in a window or offscreen, with stills, contact sheets and video.
+- **`fxtool`**, a [command-line tool](#effect-files-from-the-command-line-fxtool) that reads, checks and changes effect files with no GPU, and serves the same tools to AI agents as an [MCP server](#mcp-server).
+
+All three can run with no window and report in JSON, so scripts and AI agents can work on effects and see the result: see [For scripts and AI agents](#for-scripts-and-ai-agents).
+
 ![Fire fountain: a dynamic emitter next to its baked twin, colour-over-life curve](docs/fire_fountain.png)
 
 ![Tentacle summon: skinned glTF tentacles blending two clips, the clip blend curve](docs/tentacle_summon.png)
@@ -83,10 +91,10 @@ ninja -C build
 ```
 
 ```bash
-./build/fxcore_tests
+ctest --test-dir build --output-on-failure
 ```
 
-`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore` and its tests, with no GPU or UI. `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
+`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore`, `fxtool` and the tests, with no GPU or UI. `-DFXFORGE_RENDER_TESTS=ON` adds a test that draws offscreen with `fxplay`, `fxforge` and `fxtool`; it needs a Vulkan device (a software one such as lavapipe will do). `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
 
 ## Run
 
@@ -180,23 +188,134 @@ Command-line runs can be repeated exactly, for captures and checks:
 The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
-Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't take the keyboard focus and they ignore real input.
+| `--seconds S` | Quit after S seconds of frames |
+| `--headless` | No window: the editor draws to an offscreen image and needs no display. Always a timed run. |
+| `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |
+| `--record OUT` | A video of the timed run, every frame of it: `OUT.mov` (written by fxforge itself, with sound), `.mp4` / `.webm` / `.gif` (through `ffmpeg`, if installed), a folder or `f_%04d.png` (PNG frames). Needs `--frames`, `--seconds` or `--input` to say how long. |
+| `--fps N` | Frame rate of the video (default 30) |
+| `--list-commands` | Print the editor commands `--cmd` takes |
+| `--version`, `--help` | |
+
+Timed runs (`--frames`, `--seconds`, `--screenshot`, `--record`, `--headless`) step at a fixed rate: 1/60 s, or the video's frame time when recording. They don't take the keyboard focus and they ignore real input.
+
+```bash
+./build/fxforge samples/effects/fireball.fxeffect --headless --play --seconds 5 --record editor.mov
+```
+
+## Player: fxplay
+
+`fxplay` shows an effect with no editor around it. With no output option it opens a window and plays: drag to orbit, right-drag to pan, wheel to zoom, Space to pause, R to restart, N for the next stage, Left/Right to step, F to frame the effect, G for the grid. `--watch` reloads the effect whenever its file changes, so it can sit next to whatever is editing the file.
+
+```bash
+./build/fxplay samples/effects/fireball.fxeffect --watch
+```
+
+With an output option it draws what was asked and quits. `--headless` draws offscreen instead of in a window; it needs a Vulkan device but no display.
+
+```bash
+./build/fxplay samples/effects/fireball.fxeffect --headless --sheet sheet.png --count 8 --columns 4
+```
+
+![A contact sheet of the fireball: eight frames with their times](docs/fireball_sheet.png)
+
+| Option | What it does |
+|---|---|
+| `--screenshot F.png` | A still at `--time T` (default: the middle of the effect) |
+| `--sheet F.png` | A contact sheet: several frames in one picture, each with its time. `--times "0,0.5,1"` picks them, or `--count N` spreads N evenly (default 8) over `--from T --duration S`; `--columns N` sets the row length. |
+| `--record OUT` | A video at a fixed frame rate (`--fps N`, default 30) over `--from T --duration S` (default: the whole effect). `OUT.mov` is Motion-JPEG with PCM sound, written with no other program; `.mp4`, `.webm`, `.mkv` and `.gif` are converted by `ffmpeg` when it is on the PATH; a folder or `f_%04d.png` gives PNG frames. Looping stages play one lap each unless `--hold-stages` is given; `--stage N` starts at a stage. |
+| `--frames N` | Just draw N frames (a smoke test) |
+| `--headless` | Draw offscreen, with no window |
+| `--width W --height H` | Size in pixels (default 1280x720; a sheet's frames default to 480x270) |
+| `--camera "X Y Z D YAW PITCH"` | A fixed view. Without it the camera frames the whole effect over its length; `--yaw A`, `--pitch A` and `--zoom F` adjust that framing. |
+| `--no-grid`, `--renderer NAME`, `--loop`, `--once`, `--mute`, `--validation` | As they read |
+| `--json` | Print one JSON object describing the run: the files written, the camera used, particle counts, events fired and problems |
+
+## Effect files from the command line: fxtool
+
+`fxtool` works on `.fxeffect` files directly. It needs no GPU and no display, and is built even with `-DFXFORGE_BUILD_EDITOR=OFF`.
+
+```bash
+./build/fxtool info samples/effects/fireball.fxeffect
+```
+
+```bash
+./build/fxtool props samples/effects/fireball.fxeffect "orb fire" color
+```
+
+```bash
+./build/fxtool set my.fxeffect "orb fire" emitter.rate 80 emitter.texture flames
+```
+
+| Command | What it does |
+|---|---|
+| `info FILE` | The effect at a glance: stages, tracks, problems |
+| `props FILE [TRACK] [MATCH]` | The properties of a track (or of the effect) with their values, ranges and options |
+| `get FILE TRACK ID` | One property's value |
+| `set FILE TRACK ID VALUE [ID VALUE]...` | Set properties and save. All of them apply or none. |
+| `add FILE TYPE [NAME]`, `remove FILE TRACK`, `duplicate FILE TRACK [NAME]` | Add, delete or copy a track |
+| `new FILE [NAME]` | A new, empty effect |
+| `bake FILE TRACK` | Bake a particle track into a cache |
+| `validate FILE...` | Missing files, tracks that never play, events that cannot fire... Exit code 1 when there are errors. |
+| `simulate FILE` | Play it once with no renderer: particle counts over time, the peak, events fired |
+| `schema` | Every track type and property there is, as JSON |
+| `frame FILE OUT.png [TIME]`, `sheet FILE OUT.png [COUNT]`, `video FILE OUT.mov` | Draw through `fxplay --headless` |
+| `tools`, `call TOOL 'JSON'` | List the tools; run any of them with JSON arguments |
+| `mcp` | Serve the tools over MCP |
+
+A TRACK is its index (from 0), `#id` or its name; `effect` (or `-`) means the effect's own properties. A VALUE is JSON, or plain text for strings:
+
+| Kind | Value |
+|---|---|
+| float, int, uint | `12.5` |
+| bool | `true` |
+| text, enum | `flames`, `additive` |
+| vec3 | `[1,0.5,0]` |
+| curve | a constant (`40`, `[0,-2,0]`, `[1,0.6,0.2,1]`) or `{"keys":[[0,1],[0.5,0.2,"smooth"],[1,0]]}`: time, value and optionally `step`, `linear` or `smooth` |
+
+Values are clamped to the property's range. `-o OUT` writes a copy instead of changing the file; `--json` makes every command print JSON.
+
+### MCP server
+
+`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `get_schema`, `render_frame`, `render_sheet` and `render_video`. `render_frame` and `render_sheet` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
+
+The repository's `.mcp.json` registers it for Claude Code started in this folder (after a build). Anywhere else:
+
+```bash
+claude mcp add fxforge -- /path/to/fxforge/build/fxtool mcp
+```
+
+For other clients the server is the command `/path/to/fxforge/build/fxtool` with the argument `mcp`.
+
+## For scripts and AI agents
+
+- **No display needed.** `fxtool` needs nothing; `fxplay --headless` and `fxforge --headless` draw offscreen and need only a Vulkan device (lavapipe will do).
+- **Seeing an effect.** `fxplay --sheet` puts the effect's whole life in one picture; `--screenshot` is one moment; `--record` is for people.
+- **Reading and changing an effect.** `fxtool`, or the same tools over MCP. Property ids are stable, values are checked and clamped, and errors say what would have worked.
+- **Checking.** `fxtool validate` and `fxtool simulate` need no GPU. Runs are deterministic: fixed time steps and seeded particles.
+- **Machine-readable.** `--json` on `fxplay` and `fxtool`; exit codes are 0 done, 1 failed, 2 bad arguments.
+- **Driving the editor itself.** `--cmd`, `--input`, `--screenshot` and `--record`, with `--list-commands` for the command names.
+
+[AGENTS.md](AGENTS.md) has the short version for agents working in this repository.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection |
+| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), PNG, contact sheet and video writing (`video.h`) |
 | `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
+| `src/player` | `fxplay`, the standalone player |
+| `src/tool` | `fxtool`: the tools (`tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
-| `tests` | doctest unit tests for `fxcore` |
+| `tests` | doctest unit tests for `fxcore`, an MCP session test and an offscreen drawing test |
 | `docs/DESIGN.md` | Design notes |
 
 ## Known limits
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
+- Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
+- The MCP server works on files: it does not talk to a running editor. `fxplay --watch` shows a file as it changes.
 - Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.

@@ -66,6 +66,10 @@ add_library(fxcore STATIC
 	src/core/properties.h src/core/properties.cpp
 	src/core/gizmo.h src/core/gizmo.cpp
 	src/core/view_gizmo.h src/core/view_gizmo.cpp
+	src/core/inspect.h src/core/inspect.cpp
+	src/core/process.h src/core/process.cpp
+	src/core/version.h
+	src/core/video.h src/core/video.cpp
 	src/core/third_party.cpp)
 target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
@@ -82,6 +86,20 @@ if(MSVC)
 	target_compile_options(fxcore PRIVATE /W4)
 else()
 	target_compile_options(fxcore PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
+# fxtool: effect files from the command line and over MCP. No GPU or UI.
+# ---------------------------------------------------------------------------
+add_executable(fxtool
+	src/tool/main.cpp
+	src/tool/tools.h src/tool/tools.cpp
+	src/tool/mcp.cpp)
+target_link_libraries(fxtool PRIVATE fxcore)
+if(MSVC)
+	target_compile_options(fxtool PRIVATE /W4)
+else()
+	target_compile_options(fxtool PRIVATE -Wall -Wextra)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -103,12 +121,26 @@ if(FXFORGE_BUILD_TESTS)
 		tests/model_test.cpp
 		tests/player_test.cpp
 		tests/gizmo_test.cpp
-		tests/view_gizmo_test.cpp)
+		tests/view_gizmo_test.cpp
+		tests/tools_test.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
 	add_test(NAME fxcore_tests COMMAND fxcore_tests)
+
+	# fxtool, as a command and as an MCP server, on the samples.
+	add_test(NAME fxtool_validate
+		COMMAND fxtool validate
+			samples/effects/arcane_burst.fxeffect samples/effects/fire_fountain.fxeffect
+			samples/effects/fireball.fxeffect samples/effects/gravity_well.fxeffect
+			samples/effects/tentacle_summon.fxeffect
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+	add_test(NAME fxtool_mcp
+		COMMAND ${CMAKE_COMMAND} -DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+			-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/mcp_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_test.cmake)
 endif()
+
+option(FXFORGE_RENDER_TESTS "Also test drawing: needs a Vulkan device (a software one will do)" OFF)
 
 # ---------------------------------------------------------------------------
 # Renderer and editor
@@ -232,9 +264,8 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/toolbar_view.h src/editor/toolbar_view.cpp
 		src/editor/curve_view.h src/editor/curve_view.cpp
 		src/editor/inspector.h src/editor/inspector.cpp
-		src/editor/viewport_view.h src/editor/viewport_view.cpp
-		src/editor/image_write.h src/editor/image_write.cpp)
-	target_include_directories(fxforge PRIVATE src ${stb_SOURCE_DIR})
+		src/editor/viewport_view.h src/editor/viewport_view.cpp)
+	target_include_directories(fxforge PRIVATE src)
 	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw)
 	target_compile_definitions(fxforge PRIVATE
 		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
@@ -242,5 +273,22 @@ if(FXFORGE_BUILD_EDITOR)
 		GAMEGUI_DATA_DIR="${gamegui_SOURCE_DIR}/bin/data")
 	if(FXFORGE_VSD)
 		vsd_copy_shaders(fxforge)
+	endif()
+
+	# fxplay: the effect alone, in a window or offscreen, with stills, contact
+	# sheets and video. No GUI library.
+	add_executable(fxplay src/player/main.cpp)
+	target_link_libraries(fxplay PRIVATE fxrender glfw)
+	target_compile_definitions(fxplay PRIVATE
+		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
+
+	# Headless drawing, end to end: a still and a contact sheet from the
+	# player, a short video with sound, the editor offscreen, and a picture
+	# through fxtool.
+	if(FXFORGE_BUILD_TESTS AND FXFORGE_RENDER_TESTS)
+		add_test(NAME render_headless
+			COMMAND ${CMAKE_COMMAND} -DFXPLAY=$<TARGET_FILE:fxplay> -DFXFORGE=$<TARGET_FILE:fxforge>
+				-DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_test.cmake)
 	endif()
 endif()

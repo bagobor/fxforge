@@ -106,6 +106,10 @@ public:
 	/// play together: emitters, meshes and sounds of the ending lap fade out
 	/// as the new lap's fade in.
 	void advance(float dt);
+	/// advance(), but a looping stage that has a next stage plays one lap
+	/// and moves on: how a recording or a dry run gets through the whole
+	/// timeline.
+	void advanceOnce(float dt);
 	/// Jumps without firing events; sounds stop.
 	void seek(float t);
 	float time() const { return m_time; }

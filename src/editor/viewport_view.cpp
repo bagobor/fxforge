@@ -1,5 +1,7 @@
 #include "editor/viewport_view.h"
 
+#include "render/viewport_renderer.h"
+
 #include "core/properties.h"
 
 #include <glm/gtc/constants.hpp>
@@ -638,32 +640,7 @@ void ViewportView::drawViewGizmo(Painter& p)
 
 void ViewportView::frame(const RenderList& list)
 {
-	glm::vec3 mn(1e30f), mx(-1e30f);
-	bool any = false;
-	for (const ParticleVisual& p : list.particles) {
-		mn = glm::min(mn, p.pos - glm::vec3(p.size));
-		mx = glm::max(mx, p.pos + glm::vec3(p.size));
-		any = true;
-	}
-	for (const MeshDraw& d : list.meshes) {
-		if (!d.model) continue;
-		for (const MeshNodeDraw& n : d.nodes) {
-			for (int i = 0; i < 8; ++i) {
-				const glm::vec3 c{ (i & 1) ? d.model->boundsMax.x : d.model->boundsMin.x,
-					(i & 2) ? d.model->boundsMax.y : d.model->boundsMin.y,
-					(i & 4) ? d.model->boundsMax.z : d.model->boundsMin.z };
-				const glm::vec3 w = glm::vec3(n.world * glm::vec4(c, 1.f));
-				mn = glm::min(mn, w);
-				mx = glm::max(mx, w);
-			}
-			any = true;
-		}
-	}
-	if (!any) {
-		mn = glm::vec3(-1.f, 0.f, -1.f);
-		mx = glm::vec3(1.f, 2.f, 1.f);
-	}
-	camera.frame(mn, mx);
+	frameCamera(camera, list);
 }
 
 void ViewportView::eventFired(const FiredEvent& e, double wallTime)

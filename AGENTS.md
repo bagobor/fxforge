@@ -1,0 +1,99 @@
+# AGENTS.md
+
+Notes for AI agents (and scripts) working in this repository. People should start with
+[README.md](README.md).
+
+## What is here
+
+FX Forge is a game effects editor in C++20. An effect is a `.fxeffect` JSON file: tracks
+(particles, meshes, sounds, events, forces, colliders) on one timeline, optionally split into
+stages. Three programs are built:
+
+| Program | What it is for | Needs |
+|---|---|---|
+| `build/fxtool` | Read, check and change effect files; MCP server (`fxtool mcp`) | nothing: no GPU, no display |
+| `build/fxplay` | Draw an effect alone: window, or `--headless` stills, contact sheets, video | a Vulkan device |
+| `build/fxforge` | The editor; scriptable with `--cmd` and `--input`, `--headless` too | a Vulkan device |
+
+## Build and test
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+```
+
+```bash
+ninja -C build
+```
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+- `-DFXFORGE_BUILD_EDITOR=OFF` builds only `fxcore`, `fxtool` and the tests (no Vulkan needed).
+- `-DFXFORGE_RENDER_TESTS=ON` adds a test that draws offscreen; it needs a Vulkan device.
+- The unit tests must stay fast (the whole suite runs in a few seconds).
+
+## Working on an effect
+
+Prefer the tools to editing the JSON by hand: they know the property ids, clamp values to
+their ranges and refuse what does not fit.
+
+```bash
+build/fxtool info samples/effects/fireball.fxeffect
+```
+
+```bash
+build/fxtool props samples/effects/fireball.fxeffect "orb fire" color
+```
+
+```bash
+build/fxtool set my.fxeffect "orb fire" emitter.rate 80 emitter.colorOverLife '{"keys":[[0,[4,2,0.5,1]],[1,[0,0,0,0],"smooth"]]}'
+```
+
+```bash
+build/fxtool validate my.fxeffect
+```
+
+```bash
+build/fxtool simulate my.fxeffect
+```
+
+Then look at the result. A contact sheet shows the whole effect over time in one picture,
+which is the quickest way to judge a change:
+
+```bash
+build/fxplay my.fxeffect --headless --sheet /tmp/sheet.png --count 8
+```
+
+```bash
+build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --json
+```
+
+- `fxtool schema` lists every track type and property; `fxtool tools` lists every tool.
+- `fxtool call TOOL 'JSON'` runs any tool with JSON arguments and prints JSON.
+- With the MCP server connected (`.mcp.json` points at `./build/fxtool mcp`), the same tools
+  are `describe_effect`, `get_properties`, `set_properties`, `render_sheet` and so on;
+  `render_frame` and `render_sheet` return the picture itself.
+- A video for a person to watch: `build/fxplay my.fxeffect --headless --record out.mov`.
+- Exit codes everywhere: 0 done, 1 failed, 2 bad arguments.
+
+## Checking a change to the code
+
+- Core, tools: `ctest --test-dir build`.
+- Renderer or player: `build/fxplay samples/effects/<name>.fxeffect --headless --sheet out.png`
+  for each sample you touched, and look at the picture. Add `--validation` to run the Vulkan
+  validation layers (with Homebrew on macOS also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`);
+  any `[vulkan]` line on stderr is a failure.
+- Editor UI: `build/fxforge <effect> --headless --screenshot out.png`, with `--select N`,
+  `--curve ID`, `--cmd NAME` and `--input "click X Y;key z cmd;shot f.png"` to drive it.
+  `build/fxforge --list-commands` lists the commands. Headless and timed runs ignore the real
+  mouse and keyboard.
+- Compare the `vsd` and `classic` viewport backends with `--renderer`.
+
+## Conventions
+
+- Tabs for indentation; comments say why, not what.
+- `src/core` must not depend on Vulkan, GLFW or gamegui.
+- `fxtool mcp` writes only protocol messages to stdout; anything else goes to stderr.
+- Samples are generated: change `tools/gen_samples.py`, not the files in `samples/`.
+- Do not modify fetched dependencies under `build/_deps`.

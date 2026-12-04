@@ -9,6 +9,7 @@ namespace fx {
 struct AudioEngine::Impl {
 	ma_engine engine{};
 	bool ready = false;
+	bool offline = false;
 	SoundId nextId = 1;
 	std::map<SoundId, std::unique_ptr<ma_sound>> sounds;
 
@@ -42,7 +43,30 @@ bool AudioEngine::init(bool mute)
 	return m->ready;
 }
 
+bool AudioEngine::initOffline(uint32_t sampleRate)
+{
+	if (m->ready) return m->offline;
+	ma_engine_config cfg = ma_engine_config_init();
+	cfg.noDevice = MA_TRUE;
+	cfg.channels = 2;
+	cfg.sampleRate = sampleRate;
+	m->ready = ma_engine_init(&cfg, &m->engine) == MA_SUCCESS;
+	m->offline = m->ready;
+	return m->ready;
+}
+
 bool AudioEngine::active() const { return m->ready; }
+bool AudioEngine::offline() const { return m->offline; }
+uint32_t AudioEngine::sampleRate() const { return m->ready ? ma_engine_get_sample_rate(&m->engine) : 0; }
+
+size_t AudioEngine::render(float* stereo, size_t frames)
+{
+	if (!m->offline || !stereo) return 0;
+	// miniaudio fills the whole buffer, with silence where nothing plays
+	// (and counts only the frames that had sound in them)
+	if (ma_engine_read_pcm_frames(&m->engine, stereo, frames, nullptr) != MA_SUCCESS) return 0;
+	return frames;
+}
 
 SoundId AudioEngine::play(const std::string& path, float volume, float pitch, bool loop, float offset)
 {
