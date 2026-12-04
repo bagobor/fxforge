@@ -317,6 +317,8 @@ add_child(fx)        # plays at once; fx.autoplay = false to wait for play()
 fx.next_stage()      # leave a looping stage, as FX Forge's own player does
 ```
 
+A game that gets its bundles without Godot's editor (a project never opened there, a download) reads one with `FxBakedEffect.load_file(path)`: see the [addon's README](godot/addons/fxforge/README.md#loading-without-the-editors-import).
+
 | In the effect | In the bundle | In Godot |
 |---|---|---|
 | Particle tracks, baked caches | A float texture per track: one column per particle, four texels per frame (position and size, colour, velocity and rotation, tile and erosion) | One `MultiMesh` and one shader per track; the shader blends two frames |

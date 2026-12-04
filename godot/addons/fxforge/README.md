@@ -25,6 +25,31 @@ Godot 4 (tested with 4.7.1, Forward+).
 
 Move, turn and scale the node like any `Node3D`. Many nodes can share one `FxBakedEffect`.
 
+## Loading without the editor's import
+
+The importer runs only inside Godot's editor. A project the editor never opens, or a file that
+arrives after the game shipped (a download, a mod folder), has nothing to import it. Read the
+bundle yourself then:
+
+```gdscript
+var fx := FxEffect.new()
+fx.effect = FxBakedEffect.load_file("user://mods/fireball.fxbaked")
+add_child(fx)
+```
+
+`load_file` returns null and prints an error when the file is not a bundle this addon reads.
+It takes the textures, models and sounds beside the bundle from Godot's import when they have
+one, and from the files themselves when not: PNG, JPEG and WebP, WAV, MP3 and Ogg, glTF. To load
+them your own way, pass a `Callable` that gets a file's path and returns its `Resource`:
+
+```gdscript
+fx.effect = FxBakedEffect.load_file(path, func(file: String) -> Resource: return my_loader.load(file))
+```
+
+`FxBakedEffect.from_bytes(bytes, base_dir)` does the same for a bundle already in memory. From
+C#, call these on the script: `GD.Load<GDScript>("res://addons/fxforge/fx_baked_effect.gd").Call("load_file", path)`.
+The editor's importer calls the same function, so there is one reader of the format.
+
 ## FxEffect
 
 | Property | |

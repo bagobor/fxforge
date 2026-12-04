@@ -17,6 +17,9 @@ signal stage_changed(index: int, name: String)
 signal finished
 
 const _SPRITE_SHADER := preload("fx_sprite.gdshader")
+# By file and not by its global name: a project the editor never opened has
+# no list of global names yet.
+const _BAKED := preload("fx_baked_effect.gd")
 const _MESH_PARTICLE_SHADER := preload("fx_mesh_particle.gdshader")
 const _MESH_SHADER := preload("fx_mesh.gdshader")
 const _BLENDS: Array[String] = ["alpha", "additive", "premultiplied", "multiply", "screen", "subtract", "cutout"]
@@ -26,7 +29,7 @@ const _BLEND_MODES: Array[String] = ["blend_mix", "blend_add", "blend_premul_alp
 		"blend_premul_alpha", "blend_sub", "blend_mix"]
 
 ## The baked effect: a .fxbaked file.
-@export var effect: FxBakedEffect:
+@export var effect: _BAKED:
 	set(value):
 		effect = value
 		if is_inside_tree():
