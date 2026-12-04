@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace fx::vk {
@@ -287,7 +288,11 @@ bool Context::createDevice(std::string& error)
 		auto getFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2)vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceFeatures2");
 		// vsd-render itself skips multiview on CPU devices (lavapipe crashes
 		// on its multiview shadow pass), so it is enabled wherever it exists.
-		if (getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1) {
+		// FXFORGE_NO_MULTIVIEW=1 leaves it off, to test the path for devices
+		// without it.
+		const char* noMultiview = std::getenv("FXFORGE_NO_MULTIVIEW");
+		const bool allowMultiview = !noMultiview || !*noMultiview || *noMultiview == '0';
+		if (allowMultiview && getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1) {
 			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 			features.pNext = &multiview;
 			getFeatures2(m_dev.physical, &features);

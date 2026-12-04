@@ -39,12 +39,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build libgl-dev libegl-dev xorg-dev libwayland-dev libxkbcommon-dev \
             wayland-protocols libgl1-mesa-dri xvfb xauth \
-            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
 
       # MoltenVK runs Vulkan on the runner's Metal device.
       - name: Install Vulkan (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja vulkan-headers vulkan-loader molten-vk glslang vulkan-validationlayers
+        run: brew install ninja vulkan-headers vulkan-loader molten-vk vulkan-validationlayers
 
       - name: Install the Vulkan SDK (Windows)
         if: runner.os == 'Windows'

@@ -9,11 +9,16 @@
 #include <exception>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
 #include <tuple>
 #include <utility>
 
-#include "blit_frag.h"
-#include "blit_vert.h"
+#include "blit_sfxpkg.h"
+
+#include <sfx/vk.h>
 
 namespace fx {
 
@@ -174,6 +179,7 @@ private:
 	VkExtent2D m_extent{ 0, 0 };
 	VkExtent2D m_badExtent{ 0, 0 };	///< targets of this size could not be made: not retried every frame
 	VkFormat m_depthFormat = VK_FORMAT_D32_SFLOAT;	///< the effects pass's, as the window's
+	std::unique_ptr<sfx::vk::Effect> m_blitEffect;	///< blit.slang's package; owns the three below
 	VkDescriptorSetLayout m_blitSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE;
 	VkPipeline m_blit = VK_NULL_HANDLE;
@@ -240,26 +246,22 @@ bool VsdViewportRenderer::init(vk::Context& ctx, std::string& error)
 bool VsdViewportRenderer::createBlit(std::string& error)
 {
 	const VkDevice dev = m_ctx->device().device;
-	VkDescriptorSetLayoutBinding b{};
-	b.binding = 0;
-	b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	b.descriptorCount = 1;
-	b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-	VkDescriptorSetLayoutCreateInfo dslci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-	dslci.bindingCount = 1;
-	dslci.pBindings = &b;
-	if (vkCreateDescriptorSetLayout(dev, &dslci, nullptr, &m_blitSetLayout) != VK_SUCCESS) {
-		error = "blit descriptor set layout";
+	std::string packageError;
+	std::optional<sfx::Package> package = sfx::Package::fromMemory(
+		std::span(reinterpret_cast<const std::byte*>(blit_sfxpkg), blit_sfxpkg_size), &packageError);
+	if (!package) {
+		error = "blit shader package: " + packageError;
 		return false;
 	}
-
-	VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-	plci.setLayoutCount = 1;
-	plci.pSetLayouts = &m_blitSetLayout;
-	if (vkCreatePipelineLayout(dev, &plci, nullptr, &m_blitLayout) != VK_SUCCESS) {
-		error = "blit pipeline layout";
+	m_blitEffect = std::make_unique<sfx::vk::Effect>(dev, std::move(*package));
+	const sfx::PassRec* pass = m_blitEffect->pass("blit");
+	const sfx::vk::PassLayout* layout = pass ? m_blitEffect->layout(*pass) : nullptr;
+	m_blitSetLayout = m_blitEffect->setLayout(0);
+	if (!layout || !m_blitSetLayout) {
+		error = "blit layouts: " + m_blitEffect->error();
 		return false;
 	}
+	m_blitLayout = layout->pipelineLayout;
 
 	VkDescriptorPoolSize size{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames };
 	VkDescriptorPoolCreateInfo dpci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
@@ -289,56 +291,13 @@ bool VsdViewportRenderer::createBlit(std::string& error)
 		return false;
 	}
 
-	VkShaderModule vs = vk::createShader(dev, blit_vert_spv, sizeof(blit_vert_spv));
-	VkShaderModule fs = vk::createShader(dev, blit_frag_spv, sizeof(blit_frag_spv));
-	VkPipelineShaderStageCreateInfo stages[2]{};
-	stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = vs;
-	stages[0].pName = "main";
-	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-	stages[1].module = fs;
-	stages[1].pName = "main";
-	VkPipelineVertexInputStateCreateInfo in{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-	VkPipelineInputAssemblyStateCreateInfo ia{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-	ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-	VkPipelineViewportStateCreateInfo vp{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-	vp.viewportCount = 1;
-	vp.scissorCount = 1;
-	VkPipelineRasterizationStateCreateInfo rs{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-	rs.polygonMode = VK_POLYGON_MODE_FILL;
-	rs.cullMode = VK_CULL_MODE_NONE;
-	rs.lineWidth = 1.f;
-	VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-	ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-	VkPipelineDepthStencilStateCreateInfo ds{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-	VkPipelineColorBlendAttachmentState cb{};
-	cb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-	VkPipelineColorBlendStateCreateInfo cbs{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-	cbs.attachmentCount = 1;
-	cbs.pAttachments = &cb;
-	const VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
-	VkPipelineDynamicStateCreateInfo dy{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-	dy.dynamicStateCount = 2;
-	dy.pDynamicStates = dyn;
-	VkGraphicsPipelineCreateInfo pci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-	pci.stageCount = 2;
-	pci.pStages = stages;
-	pci.pVertexInputState = &in;
-	pci.pInputAssemblyState = &ia;
-	pci.pViewportState = &vp;
-	pci.pRasterizationState = &rs;
-	pci.pMultisampleState = &ms;
-	pci.pDepthStencilState = &ds;
-	pci.pColorBlendState = &cbs;
-	pci.pDynamicState = &dy;
-	pci.layout = m_blitLayout;
-	pci.renderPass = m_ctx->renderPass();
-	vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_blit);
-	vkDestroyShaderModule(dev, vs, nullptr);
-	vkDestroyShaderModule(dev, fs, nullptr);
+	const VkFormat color[1] = { VK_FORMAT_UNDEFINED };	// the window's render pass says
+	sfx::vk::PipelineDesc desc;
+	desc.colorFormats = color;
+	desc.renderPass = m_ctx->renderPass();
+	m_blit = m_blitEffect->graphicsPipeline(*pass, desc);
 	if (!m_blit) {
-		error = "blit pipeline";
+		error = "blit pipeline: " + m_blitEffect->error();
 		return false;
 	}
 	return true;
@@ -1043,12 +1002,10 @@ void VsdViewportRenderer::shutdown()
 	m_r3d.shutdown();
 	const VkDevice dev = m_ctx->device().device;
 	destroyTargets();
-	if (m_blit) vkDestroyPipeline(dev, m_blit, nullptr);
 	if (m_effectsPass) vkDestroyRenderPass(dev, m_effectsPass, nullptr);
 	m_effectsPass = VK_NULL_HANDLE;
-	if (m_blitLayout) vkDestroyPipelineLayout(dev, m_blitLayout, nullptr);
-	if (m_blitSetLayout) vkDestroyDescriptorSetLayout(dev, m_blitSetLayout, nullptr);
 	if (m_blitPool) vkDestroyDescriptorPool(dev, m_blitPool, nullptr);
+	m_blitEffect.reset();	// the pipeline and the layouts, after the sets
 	if (m_sampler) vkDestroySampler(dev, m_sampler, nullptr);
 	m_blit = VK_NULL_HANDLE;
 	m_blitLayout = VK_NULL_HANDLE;
