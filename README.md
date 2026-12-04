@@ -45,7 +45,7 @@ An emitter is set up in the inspector, section by section.
 - **Forces and collisions**: how strongly force tracks push these particles, whether they collide, and their collision radius.
 - **Look**: size, colour and erosion over life, and a texture, which is a builtin one or an image file.
   - Mesh: a glTF model drawn for every particle instead of a sprite.
-  - Orientation: facing the camera, along the velocity (with stretch), horizontal, or vertical. Mesh particles tumble, point along their velocity, or stay upright.
+  - Orientation: facing the camera, along the velocity (with stretch), horizontal, or vertical. Mesh particles tumble, point along their velocity (+Y forward), lie flat (the model's +Z side up, its +Y along the ground, heading as a flat sprite does), or stand upright (+Y up). Spin turns flat and upright ones about the emitter's up axis.
 - **Material**:
   - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
   - Emissive adds glow to lit and rim particles.
