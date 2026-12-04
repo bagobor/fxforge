@@ -51,6 +51,4 @@ void submitNow(const Device& d, const std::function<void(VkCommandBuffer)>& reco
 /// A buffer filled from host data through a staging copy.
 bool uploadBuffer(const Device& d, Buffer& out, const void* data, VkDeviceSize size, VkBufferUsageFlags usage);
 
-VkShaderModule createShader(VkDevice device, const uint32_t* code, size_t bytes);
-
 } // namespace fx::vk

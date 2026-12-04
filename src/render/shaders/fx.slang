@@ -1,0 +1,597 @@
+// Every pass Renderer3D draws, cooked by sfxc into fx.sfxpkg (and, with
+// -DFX_NO_MULTIVIEW, fx_single.sfxpkg for devices without multiview: naming
+// SV_ViewID makes the module declare the MultiView capability).
+//
+//   line                 gizmo and grid lines; with an override, the
+//                        depth-only ground square
+//   mesh                 glTF meshes, skinned on the GPU, in every blend mode,
+//                        opaque or depth only (the blend comes from the
+//                        renderer, as an override)
+//   particle             sprites: two triangles per instance
+//   particleMesh         a model drawn once per particle
+//   meshShadow           meshes into another renderer's cube shadow maps, one
+//   particleMeshShadow   face per draw (the view pushed); *MV: every face in
+//   meshShadowMV         one multiview draw
+//   particleMeshShadowMV
+//
+// Matrices are column-major (sfxc -matrix-layout-column-major), as glm
+// writes them. The descriptor sets are the renderer's: set 0 per frame, set 1
+// a texture per draw.
+
+import sfx;
+
+// ---------------------------------------------------------------- resources
+
+struct CameraData
+{
+    float4x4 viewProj;
+    float4 camPos;      // xyz
+    float4 camRight;    // xyz
+    float4 camUp;       // xyz
+    float4 lightDir;    // xyz: towards the light
+};
+[[vk::binding(0, 0)]] ConstantBuffer<CameraData> cam;
+[[vk::binding(1, 0)]] StructuredBuffer<float4x4> joints;
+
+// Shadow casters for another renderer's cube shadow maps (the vsd-render
+// backend): each draw writes, for its view (light v / 6, cube face v % 6), the
+// distance from the light over the light's far plane.
+static const int kShadowLights = 8;
+struct ShadowData
+{
+    float4x4 faceViewProj[kShadowLights * 6];
+    float4 lightPos[kShadowLights];  // xyz: position, w: the far plane
+};
+[[vk::binding(2, 0)]] ConstantBuffer<ShadowData> shadow;
+
+[[vk::binding(0, 1)]] Sampler2D baseTex;
+
+// One push block for every pass (a package has one): 128 bytes, the push
+// constant space every Vulkan device has. Meshes push MeshPush, particles
+// ParticlePush (renderer3d.cpp); the accessors below read it as either.
+struct Push
+{
+    float4 v[8];
+};
+[[vk::push_constant]] ConstantBuffer<Push> pc;
+
+// MeshPush: model (columns), color, emissive, info.
+float4x4 meshModel() { return transpose(float4x4(pc.v[0], pc.v[1], pc.v[2], pc.v[3])); }
+float4 meshColor() { return pc.v[4]; }      // material base colour times track tint
+float4 meshEmissive() { return pc.v[5]; }   // rgb: material emissive + base * track emissive; w: unlit
+int4 meshInfo() { return asint(pc.v[6]); }  // x: joint offset or -1, y: blend mode, z: joint count, w: shadow view
+
+// ParticlePush.
+float4 batchTint() { return pc.v[0]; }
+float4 batchParams() { return pc.v[1]; }    // x: stretch, y: blend mode, z: orientation, w: shading
+float4 batchUp() { return pc.v[2]; }        // xyz: the emitter's up axis, w: emissive
+float4 batchAtlas() { return pc.v[3]; }     // x, y: tiles, z: erosion edge width, w: shadow view
+float4 batchBase() { return pc.v[4]; }      // mesh particles: material base colour
+float4 batchNode(int i) { return pc.v[5 + i]; }  // mesh particles: rows of the node's matrix
+
+// ---------------------------------------------------------------- shared
+
+// Blend modes, as fx::BlendMode.
+static const int BLEND_ALPHA = 0;
+static const int BLEND_ADDITIVE = 1;
+static const int BLEND_PREMULTIPLIED = 2;
+static const int BLEND_MULTIPLY = 3;
+static const int BLEND_SCREEN = 4;
+static const int BLEND_SUBTRACT = 5;
+static const int BLEND_CUTOUT = 6;  // no blending: fragment shaders discard below kCutoutAlpha
+static const float kCutoutAlpha = 0.5;
+
+// Particle looks, as fx::ParticleOrient and fx::ParticleShading.
+static const int ORIENT_CAMERA = 0;
+static const int ORIENT_VELOCITY = 1;
+static const int ORIENT_HORIZONTAL = 2;
+static const int ORIENT_VERTICAL = 3;
+static const int SHADING_UNLIT = 0;
+static const int SHADING_LIT = 1;
+static const int SHADING_RIM = 2;
+
+// The lighting meshes and lit particles share: a key light, a sky fill and,
+// for meshes, a small highlight.
+float3 shade(float3 base, float3 n, float3 v, float specular)
+{
+    float3 l = normalize(cam.lightDir.xyz);
+    float diffuse = max(dot(n, l), 0.0);
+    float sky = 0.5 + 0.5 * n.y;
+    float3 h = normalize(l + v);
+    float spec = pow(max(dot(n, h), 0.0), 32.0) * specular;
+    return base * (0.25 + 0.2 * sky + 0.85 * diffuse) + float3(spec);
+}
+
+// Over-bright colours keep their hue (scaled back by the largest channel)
+// and only partly wash out to white, instead of clipping.
+float3 rolloff(float3 rgb)
+{
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > 1.0)
+        rgb = lerp(rgb / peak, float3(1.0), 0.3 * clamp((peak - 1.0) / 2.0, 0.0, 1.0));
+    return rgb;
+}
+
+// How much of a texel is left at an erosion of 0 (all) .. 1 (none): the
+// faintest parts of `value` go first, over a soft edge.
+float eroded(float value, float erosion, float edge)
+{
+    edge = max(edge, 1e-4);
+    float from = erosion * (1.0 + edge) - edge;
+    return smoothstep(from, from + edge, value);
+}
+
+// The colour a fragment writes for its blend mode's fixed-function setup.
+float4 blendOutput(float4 c, int mode)
+{
+    if (mode == BLEND_PREMULTIPLIED || mode == BLEND_SCREEN)
+        return float4(c.rgb * c.a, c.a);
+    if (mode == BLEND_CUTOUT)
+        return float4(c.rgb, 1.0);
+    if (mode == BLEND_MULTIPLY)
+        return float4(lerp(float3(1.0), c.rgb, c.a), 1.0);
+    return c;
+}
+
+// A repeatable number per small cell of the model, so erosion eats it away
+// in flecks.
+float cellNoise(float3 p)
+{
+    float3 c = floor(p * 14.0);
+    return frac(sin(dot(c, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+float3 rotate(float4 q, float3 v)
+{
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// The skinning matrix for a vertex, identity when the mesh has no skin.
+float4x4 skinMatrix(uint4 jointIndices, float4 weights)
+{
+    float4x4 skin = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+    int4 info = meshInfo();
+    if (info.x >= 0) {
+        // Clamp the indices: a glTF file may name joints its skin doesn't have.
+        int o = info.x;
+        int4 j = min(int4(jointIndices), int4(info.z - 1)) + o;
+        skin = weights.x * joints[j.x]
+             + weights.y * joints[j.y]
+             + weights.z * joints[j.z]
+             + weights.w * joints[j.w];
+    }
+    return skin;
+}
+
+// Where a mesh particle's vertex lands: the node's rest transform, then the
+// particle's size, rotation and position.
+struct ParticleMeshPlace
+{
+    float3 local;
+    float3 world;
+    float3x3 nodeRot;
+};
+ParticleMeshPlace placeParticleMesh(float3 pos, float4 posSize, float4 rotation)
+{
+    ParticleMeshPlace p;
+    p.nodeRot = float3x3(batchNode(0).xyz, batchNode(1).xyz, batchNode(2).xyz);
+    float3 offset = float3(batchNode(0).w, batchNode(1).w, batchNode(2).w);
+    p.local = mul(p.nodeRot, pos) + offset;
+    p.world = posSize.xyz + rotate(rotation, p.local * posSize.w);
+    return p;
+}
+
+// ---------------------------------------------------------------- lines
+
+struct LineIn
+{
+    float3 pos : POSITION;
+    float4 color : COLOR;
+};
+struct LineOut
+{
+    float4 pos : SV_Position;
+    float4 color : COLOR;
+};
+
+[shader("vertex")]
+[Pass("line")]
+LineOut lineVS(LineIn i)
+{
+    LineOut o;
+    o.color = i.color;
+    o.pos = mul(cam.viewProj, float4(i.pos, 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("line")]
+[Topology(PrimitiveTopology.LineList)]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 lineFS(LineOut i) : SV_Target
+{
+    return i.color;
+}
+
+// ---------------------------------------------------------------- meshes
+
+struct MeshIn
+{
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+    uint4 joints : BLENDINDICES;
+    float4 weights : BLENDWEIGHT;
+};
+struct MeshOut
+{
+    float4 pos : SV_Position;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+    float3 world : WORLD;
+};
+
+[shader("vertex")]
+[Pass("mesh")]
+MeshOut meshVS(MeshIn i)
+{
+    float4x4 m = mul(meshModel(), skinMatrix(i.joints, i.weights));
+    float4 world = mul(m, float4(i.pos, 1.0));
+    MeshOut o;
+    o.normal = mul((float3x3)m, i.normal);
+    o.uv = i.uv;
+    o.world = world.xyz;
+    o.pos = mul(cam.viewProj, world);
+    return o;
+}
+
+[shader("fragment")]
+[Pass("mesh")]
+[Blend(BlendPreset.Opaque)]
+[Depth(DepthTest.LessEqual, true)]
+[Cull(CullMode.None)]
+float4 meshFS(MeshOut i) : SV_Target
+{
+    int4 info = meshInfo();
+    float4 emissive = meshEmissive();
+    float4 base = baseTex.Sample(i.uv) * meshColor();
+    if (info.y == BLEND_CUTOUT && base.a < kCutoutAlpha) discard;
+    float3 rgb;
+    if (emissive.w > 0.5) {
+        rgb = base.rgb;
+    } else {
+        float3 n = normalize(i.normal);
+        float3 v = normalize(cam.camPos.xyz - i.world);
+        if (dot(n, v) < 0.0) n = -n;  // double-sided
+        rgb = shade(base.rgb, n, v, 0.25);
+    }
+    rgb = rolloff(rgb + emissive.rgb);
+    return blendOutput(float4(rgb, base.a), info.y);
+}
+
+// ---------------------------------------------------------------- sprites
+
+struct ParticleIn
+{
+    float4 posSize : PARTICLE0;  // xyz, size
+    float4 color : PARTICLE1;
+    float4 velRot : PARTICLE2;   // velocity, rotation in degrees
+    float4 extra : PARTICLE3;    // x: atlas tile, y: erosion, z: a random number
+};
+struct ParticleOut
+{
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;       // within the tile, v down
+    float4 color : COLOR;
+    float4 tile : TILE;          // xy: the tile's corner, zw: its size, in texture space
+    float erosion : EROSION;
+    float3 right : RIGHT;        // the quad's axes and where it is, for lit sprites
+    float3 up : UP;
+    float3 world : WORLD;
+};
+
+[shader("vertex")]
+[Pass("particle")]
+ParticleOut particleVS(ParticleIn i, uint vertex : SV_VulkanVertexID)
+{
+    // two triangles from the vertex index
+    const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+    float2 c = corners[vertex];
+    float4 atlas = batchAtlas(), up4 = batchUp(), params = batchParams();
+    ParticleOut o;
+    o.uv = float2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);  // the texture's top is the quad's up
+    o.color = i.color * batchTint();
+    o.erosion = i.extra.y;
+    float2 tiles = max(atlas.xy, float2(1.0));
+    float tile = floor(i.extra.x + 0.5);
+    o.tile = float4(float2(tile - tiles.x * floor(tile / tiles.x), floor(tile / tiles.x)) / tiles, 1.0 / tiles);
+
+    float3 pos = i.posSize.xyz;
+    float size = i.posSize.w * 0.5;
+    float3 vel = i.velRot.xyz;
+    int orient = int(params.z + 0.5);
+    float3 viewDir = normalize(pos - cam.camPos.xyz);
+
+    // The quad's two axes, with their lengths.
+    float3 right = cam.camRight.xyz * size;
+    float3 up = cam.camUp.xyz * size;
+    float spin = 0.0;  // degrees the quad turns in its own plane
+    if (orient == ORIENT_VELOCITY) {
+        // the quad's long side follows the motion on screen
+        float3 along = vel - dot(vel, viewDir) * viewDir;
+        float speed = length(along);
+        if (speed > 1e-4) {
+            float3 axis = along / speed;
+            right = normalize(cross(axis, viewDir)) * size;
+            up = axis * size * (1.0 + params.x * length(vel));
+        } else {
+            spin = i.velRot.w;
+        }
+    } else if (orient == ORIENT_HORIZONTAL) {
+        // flat on the emitter's ground plane
+        float3 n = up4.xyz;
+        float3 ref = abs(n.y) > 0.99 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+        float3 side = normalize(cross(ref, n));
+        right = side * size;
+        up = cross(n, side) * size;
+        spin = i.velRot.w;
+    } else if (orient == ORIENT_VERTICAL) {
+        // upright, turning about the up axis to face the camera
+        float3 axis = up4.xyz;
+        float3 side = cross(axis, viewDir);
+        float len = length(side);
+        right = (len > 1e-4 ? side / len : cam.camRight.xyz) * size;
+        up = axis * size;
+    } else {
+        spin = i.velRot.w;
+    }
+    // Turn the axes themselves, so lit sprites get normals that turn with
+    // the quad and the light stays put.
+    if (spin != 0.0) {
+        float a = radians(spin);
+        float s = sin(a), co = cos(a);
+        float3 r0 = right;
+        right = r0 * co + up * s;
+        up = up * co - r0 * s;
+    }
+    pos += right * c.x + up * c.y;
+    o.right = right;
+    o.up = up;
+    o.world = pos;
+    o.pos = mul(cam.viewProj, float4(pos, 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("particle")]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 particleFS(ParticleOut i) : SV_Target
+{
+    float4 atlas = batchAtlas(), params = batchParams();
+    int mode = int(params.y + 0.5);
+    int shading = int(params.w + 0.5);
+    // Half a texel in from the tile's edge, so tiles do not bleed.
+    float w, h;
+    baseTex.GetDimensions(w, h);
+    float2 inset = 0.5 / (float2(w, h) * i.tile.zw);
+    float2 uv = atlas.x * atlas.y > 1.5 ? clamp(i.uv, inset, 1.0 - inset) : i.uv;
+    float4 t = baseTex.Sample(i.tile.xy + uv * i.tile.zw);
+    float textureAlpha = t.a;
+    float erosion = eroded(t.a, i.erosion, atlas.z);
+    t.a *= erosion;
+    float4 c = t * i.color;
+
+    if (shading != SHADING_UNLIT) {
+        // Light the sprite as the half of a ball that faces the camera.
+        float2 p = float2(i.uv.x, 1.0 - i.uv.y) * 2.0 - 1.0;
+        float z = sqrt(max(1.0 - dot(p, p), 0.0));
+        float3 v = normalize(cam.camPos.xyz - i.world);
+        float3 right = normalize(i.right), up = normalize(i.up);
+        float3 face = normalize(cross(right, up));
+        if (dot(face, v) < 0.0) face = -face;
+        float3 n = normalize(right * p.x + up * p.y + face * z);
+        if (shading == SHADING_LIT) {
+            c.rgb = shade(c.rgb, n, v, 0.0) + c.rgb * batchUp().w;
+        } else {
+            // A glassy ball: bright at the silhouette, nearly clear in the
+            // middle. The outline is the ball's, so a soft texture still
+            // gives a crisp rim; the texture tints it and fills the middle.
+            float rim = pow(1.0 - max(dot(n, v), 0.0), 1.2);
+            float ball = 1.0 - smoothstep(0.94, 1.0, length(p));
+            c.rgb *= 1.0 + batchUp().w;
+            c.a = i.color.a * erosion * ball * lerp(0.12 * textureAlpha, 1.0, rim);
+        }
+    }
+    if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
+    return blendOutput(c, mode);
+}
+
+// ---------------------------------------------------------------- mesh particles
+
+struct ParticleMeshIn
+{
+    // per vertex
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+    // per instance
+    float4 posSize : PARTICLE0;   // xyz, size (a scale on the model)
+    float4 color : PARTICLE1;
+    float4 rotation : PARTICLE2;  // quaternion xyzw
+    float4 extra : PARTICLE3;     // y: erosion, z: a random number
+};
+struct ParticleMeshOut
+{
+    float4 pos : SV_Position;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+    float3 world : WORLD;
+    float4 color : COLOR;
+    float4 local : LOCAL;         // xyz: position in the model, w: erosion
+};
+
+[shader("vertex")]
+[Pass("particleMesh")]
+ParticleMeshOut particleMeshVS(ParticleMeshIn i)
+{
+    ParticleMeshPlace p = placeParticleMesh(i.pos, i.posSize, i.rotation);
+    ParticleMeshOut o;
+    o.normal = rotate(i.rotation, mul(p.nodeRot, i.normal));
+    o.uv = i.uv;
+    o.world = p.world;
+    o.color = i.color * batchTint() * batchBase();
+    o.local = float4(p.local + i.extra.z * 7.0, i.extra.y);
+    o.pos = mul(cam.viewProj, float4(p.world, 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("particleMesh")]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 particleMeshFS(ParticleMeshOut i) : SV_Target
+{
+    float4 params = batchParams();
+    int mode = int(params.y + 0.5);
+    int shading = int(params.w + 0.5);
+    float4 c = baseTex.Sample(i.uv) * i.color;
+    if (i.local.w > 0.0) {
+        if (eroded(cellNoise(i.local.xyz), i.local.w, batchAtlas().z) < 0.5) discard;
+    }
+    if (shading != SHADING_UNLIT) {
+        float3 n = normalize(i.normal);
+        float3 v = normalize(cam.camPos.xyz - i.world);
+        if (dot(n, v) < 0.0) n = -n;  // double-sided
+        if (shading == SHADING_LIT) {
+            c.rgb = shade(c.rgb, n, v, 0.25) + c.rgb * batchUp().w;
+        } else {
+            float rim = pow(1.0 - max(dot(n, v), 0.0), 1.5);
+            c.rgb *= 1.0 + batchUp().w;
+            c.a *= 0.12 + 0.88 * rim;
+        }
+    }
+    c.rgb = rolloff(c.rgb);
+    if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
+    return blendOutput(c, mode);
+}
+
+// ---------------------------------------------------------------- shadow casters
+
+// The light-space distance vsd-render's own casters write: from the view's
+// light, over its far plane, into R (the pipeline masks the rest). The texels
+// the colour pass would discard, or barely show, cast nothing: below half
+// opacity after the base texture, and what erosion has eaten.
+// The colour passes' inputs without the normal, which a caster never reads
+// (Slang drops an unread input from the SPIR-V, and the pipeline would then
+// feed an attribute nothing consumes).
+struct MeshShadowIn
+{
+    float3 pos : POSITION;
+    float2 uv : TEXCOORD0;
+    uint4 joints : BLENDINDICES;
+    float4 weights : BLENDWEIGHT;
+};
+struct ParticleMeshShadowIn
+{
+    float3 pos : POSITION;
+    float2 uv : TEXCOORD0;
+    float4 posSize : PARTICLE0;
+    float4 color : PARTICLE1;
+    float4 rotation : PARTICLE2;
+    float4 extra : PARTICLE3;
+};
+
+struct ShadowOut
+{
+    float4 pos : SV_Position;
+    float3 world : WORLD;
+    nointerpolation int view : VIEW;
+    float alpha : ALPHA;
+    float2 uv : TEXCOORD0;
+    float4 local : LOCAL;             // mesh particles: xyz the erosion cell, w the erosion (0: none)
+    nointerpolation float edge : EDGE;  // the erosion edge width
+};
+
+ShadowOut meshShadow(MeshShadowIn i, int view)
+{
+    float4 world = mul(meshModel(), mul(skinMatrix(i.joints, i.weights), float4(i.pos, 1.0)));
+    ShadowOut o;
+    o.world = world.xyz;
+    o.view = view;
+    o.alpha = meshColor().a;
+    o.uv = i.uv;
+    o.local = float4(0.0);
+    o.edge = 0.0;
+    o.pos = mul(shadow.faceViewProj[view], world);
+    return o;
+}
+
+ShadowOut particleMeshShadow(ParticleMeshShadowIn i, int view)
+{
+    ParticleMeshPlace p = placeParticleMesh(i.pos, i.posSize, i.rotation);
+    ShadowOut o;
+    o.world = p.world;
+    o.view = view;
+    o.alpha = i.color.a * batchTint().a * batchBase().a;
+    o.uv = i.uv;
+    o.local = float4(p.local + i.extra.z * 7.0, i.extra.y);  // as particleMeshVS
+    o.edge = batchAtlas().z;
+    o.pos = mul(shadow.faceViewProj[view], float4(p.world, 1.0));
+    return o;
+}
+
+[shader("vertex")]
+[Pass("meshShadow")]
+ShadowOut meshShadowVS(MeshShadowIn i)
+{
+    return meshShadow(i, meshInfo().w);
+}
+
+[shader("vertex")]
+[Pass("particleMeshShadow")]
+ShadowOut particleMeshShadowVS(ParticleMeshShadowIn i)
+{
+    return particleMeshShadow(i, int(batchAtlas().w));
+}
+
+#ifndef FX_NO_MULTIVIEW
+[shader("vertex")]
+[Pass("meshShadowMV")]
+ShadowOut meshShadowMVVS(MeshShadowIn i, uint view : SV_ViewID)
+{
+    return meshShadow(i, int(view));
+}
+
+[shader("vertex")]
+[Pass("particleMeshShadowMV")]
+ShadowOut particleMeshShadowMVVS(ParticleMeshShadowIn i, uint view : SV_ViewID)
+{
+    return particleMeshShadow(i, int(view));
+}
+#endif
+
+[shader("fragment")]
+[Pass("meshShadow")]
+[Pass("particleMeshShadow")]
+#ifndef FX_NO_MULTIVIEW
+[Pass("meshShadowMV")]
+[Pass("particleMeshShadowMV")]
+#endif
+[Blend(BlendPreset.Opaque)]
+[ColorWrite(ColorR)]
+[Depth(DepthTest.Less, true)]
+[Cull(CullMode.None)]
+float4 shadowFS(ShadowOut i) : SV_Target
+{
+    if (baseTex.Sample(i.uv).a * i.alpha < kCutoutAlpha)
+        discard;
+    if (i.local.w > 0.0 && eroded(cellNoise(i.local.xyz), i.local.w, i.edge) < 0.5)
+        discard;
+    float4 light = shadow.lightPos[i.view / 6];
+    return float4(clamp(length(i.world - light.xyz) / light.w, 0.0, 1.0), 0.0, 0.0, 0.0);
+}

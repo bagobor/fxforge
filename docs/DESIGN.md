@@ -176,8 +176,16 @@ drawn instanced, each instance turned by a quaternion), each with the seven blen
 is `ONE, ONE_MINUS_SRC_COLOR` on premultiplied output, subtract is a reverse-subtract, and cutout
 writes depth without blending and discards below half alpha. Sprite orientation, atlas tiles,
 erosion and the lit / rim shading are done in the particle shaders from one 128-byte push
-constant block per batch. Shaders are GLSL compiled to SPIR-V at build time with
-`glslangValidator`.
+constant block per batch. Shaders are Slang, in one module (`src/render/shaders/fx.slang`) with a
+technique per pipeline family (`line`, `mesh`, `particle`, `particleMesh` and the shadow casters
+`meshShadow`, `particleMeshShadow` and their multiview twins), cooked at build time by
+[slang-effects](https://github.com/bagobor/slang-effects)' `sfxc` into a package of SPIR-V,
+bindings, vertex inputs and render state, which is compiled into the binary. `sfx::vk::Effect`
+makes the pipelines from it; the blend mode, depth write and topology of each pipeline are a
+`sfx::StateOverride` on the technique's one pass. A second cook without the multiview casters
+(`fx_single`) is used on devices without multiview. The package has one push block, so meshes
+(`MeshPush`) and particles (`ParticlePush`) share its 128 bytes and the shaders read either
+layout from it.
 
 ## Editor
 

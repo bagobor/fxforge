@@ -185,14 +185,4 @@ void Texture::destroy(const Device& d)
 	width = height = 0;
 }
 
-VkShaderModule createShader(VkDevice device, const uint32_t* code, size_t bytes)
-{
-	VkShaderModuleCreateInfo ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-	ci.codeSize = bytes;
-	ci.pCode = code;
-	VkShaderModule m = VK_NULL_HANDLE;
-	vkCreateShaderModule(device, &ci, nullptr, &m);
-	return m;
-}
-
 } // namespace fx::vk

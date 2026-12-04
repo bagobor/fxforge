@@ -567,19 +567,45 @@ TEST_CASE("mesh particles turn by their orientation")
 	const glm::vec3 up = glm::normalize(glm::vec3(0.2f, 1.f, 0.1f));
 	const glm::vec3 vel(1.f, 2.f, -2.f);
 	const glm::vec3 y(0.f, 1.f, 0.f);
+	const glm::vec3 z(0.f, 0.f, 1.f);
 	for (uint32_t id = 1; id < 20; ++id) {
 		const float turn = float(id) * 37.f;
 		// along the velocity
 		const glm::quat along = meshParticleRotation(ParticleOrient::Velocity, vel, turn, id, up);
 		CHECK(glm::distance(along * y, glm::normalize(vel)) < 1e-4f);
 		// upright, whatever the velocity
-		for (ParticleOrient o : { ParticleOrient::Horizontal, ParticleOrient::Vertical })
-			CHECK(glm::distance(meshParticleRotation(o, vel, turn, id, up) * y, up) < 1e-4f);
+		const glm::quat upright = meshParticleRotation(ParticleOrient::Vertical, vel, turn, id, up);
+		CHECK(glm::distance(upright * y, up) < 1e-4f);
+		// lying flat: its front faces up and its length is on the ground plane
+		const glm::quat flat = meshParticleRotation(ParticleOrient::Horizontal, vel, turn, id, up);
+		CHECK(glm::distance(flat * z, up) < 1e-4f);
+		CHECK(std::abs(glm::dot(flat * y, up)) < 1e-4f);
+		CHECK(glm::length(flat) == doctest::Approx(1.f));
 		CHECK(glm::length(meshParticleRotation(ParticleOrient::Camera, vel, turn, id, up)) == doctest::Approx(1.f));
 	}
 	// straight down, and standing still: still a rotation
 	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Velocity, glm::vec3(0.f, -3.f, 0.f), 0.f, 1, up) * y, -y) < 1e-4f);
 	CHECK(glm::length(meshParticleRotation(ParticleOrient::Velocity, glm::vec3(0.f), 10.f, 1, up)) == doctest::Approx(1.f));
+	// The rotation turns both about the up axis: a quarter turn swings a
+	// flat particle's heading by a right angle and leaves its front up.
+	const glm::quat flat0 = meshParticleRotation(ParticleOrient::Horizontal, vel, 0.f, 1, up);
+	const glm::quat flat90 = meshParticleRotation(ParticleOrient::Horizontal, vel, 90.f, 1, up);
+	CHECK(std::abs(glm::dot(flat0 * y, flat90 * y)) < 1e-4f);
+	CHECK(glm::distance(flat90 * z, up) < 1e-4f);
+	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Vertical, vel, 90.f, 1, up) * y, up) < 1e-4f);
+	// With the world's up and no rotation a flat particle lies as a flat
+	// sprite does: its top on +X and its right on +Z.
+	const glm::quat rest = meshParticleRotation(ParticleOrient::Horizontal, vel, 0.f, 1, y);
+	CHECK(glm::distance(rest * y, glm::vec3(1.f, 0.f, 0.f)) < 1e-4f);
+	CHECK(glm::distance(rest * glm::vec3(1.f, 0.f, 0.f), z) < 1e-4f);
+	// A positive rotation turns it the way it turns the sprite: +X towards -Z.
+	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Horizontal, vel, 90.f, 1, y) * y, -z) < 1e-4f);
+	// Under an emitter turned upside down both still follow its up axis.
+	const glm::quat flatDown = meshParticleRotation(ParticleOrient::Horizontal, vel, 30.f, 1, -y);
+	CHECK(glm::distance(flatDown * z, -y) < 1e-4f);
+	CHECK(std::abs(glm::dot(flatDown * y, y)) < 1e-4f);
+	CHECK(glm::length(flatDown) == doctest::Approx(1.f));
+	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Vertical, vel, 30.f, 1, -y) * y, -y) < 1e-4f);
 	// Tumbling particles each get an axis of their own.
 	CHECK(glm::distance(meshParticleRotation(ParticleOrient::Camera, vel, 90.f, 1, up) * y,
 		meshParticleRotation(ParticleOrient::Camera, vel, 90.f, 2, up) * y) > 1e-3f);

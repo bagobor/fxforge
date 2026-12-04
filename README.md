@@ -53,7 +53,7 @@ An emitter is set up in the inspector, section by section.
 - **Forces and collisions**: how strongly force tracks push these particles, whether they collide, and their collision radius.
 - **Look**: size, colour and erosion over life, and a texture, which is a builtin one or an image file.
   - Mesh: a glTF model drawn for every particle instead of a sprite.
-  - Orientation: facing the camera, along the velocity (with stretch), horizontal, or vertical. Mesh particles tumble, point along their velocity, or stay upright.
+  - Orientation: facing the camera, along the velocity (with stretch), horizontal, or vertical. Mesh particles tumble, point along their velocity (+Y forward), lie flat (the model's +Z side up, its +Y along the ground, heading as a flat sprite does), or stand upright (+Y up). Spin turns flat and upright ones about the emitter's up axis.
 - **Material**:
   - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
   - Emissive adds glow to lit and rim particles.
@@ -80,7 +80,7 @@ Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
-You need CMake 3.24 or newer, Ninja, a C++20 compiler, the Vulkan SDK (on macOS, MoltenVK) and `glslangValidator`. All other dependencies are fetched by CMake: gamegui, vsd-render (which fetches the Slang compiler for its shaders), GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
+You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -184,6 +184,8 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
+
+The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
 | `--seconds S` | Quit after S seconds of frames |
@@ -300,7 +302,7 @@ For other clients the server is the command `/path/to/fxforge/build/fxtool` with
 | Path | Contents |
 |---|---|
 | `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), PNG, contact sheet and video writing (`video.h`) |
-| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines) and shaders |
+| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), the MCP server (`mcp.cpp`) and the command line |

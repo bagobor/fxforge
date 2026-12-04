@@ -147,7 +147,6 @@ option(FXFORGE_RENDER_TESTS "Also test drawing: needs a Vulkan device (a softwar
 # ---------------------------------------------------------------------------
 if(FXFORGE_BUILD_EDITOR)
 	find_package(Vulkan REQUIRED)
-	find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
 
 	# gamegui: the library and its Vulkan render device only.
 	set(GAMEGUI_BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
@@ -169,24 +168,48 @@ if(FXFORGE_BUILD_EDITOR)
 		GIT_SHALLOW    TRUE)
 	FetchContent_MakeAvailable(gamegui glfw)
 
-	# Shaders: GLSL -> SPIR-V -> C headers in the build tree.
-	set(FX_SHADERS line.vert line.frag mesh.vert mesh.frag particle.vert particle.frag
-		particle_mesh.vert particle_mesh.frag blit.vert blit.frag
-		mesh_shadow.vert mesh_shadow_mv.vert particle_mesh_shadow.vert particle_mesh_shadow_mv.vert
-		shadow.frag)
-	file(GLOB FX_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/*.glsl)
+	# slang-effects (bagobor/slang-effects): sfxc cooks src/render/shaders/*.slang
+	# into packages of SPIR-V, bindings, vertex inputs and render state, and
+	# sfx::vk makes the pipelines from them. Declared before vsd-render, which
+	# fetches it too, so both use this pin. It fetches the Slang SDK for the
+	# cooker, or uses -DSLANG_ROOT=<sdk>. For a local checkout:
+	# -DFETCHCONTENT_SOURCE_DIR_SLANG_EFFECTS=<path>.
+	set(SFX_BUILD_TESTS OFF)
+	set(SFX_BUILD_MTL OFF)
+	set(SFX_BUILD_VK ON)
+	set(SFX_BUILD_COOKER ON)
+	set(SFX_BUILD_RELOAD OFF)	# until the editor reloads shaders
+	FetchContent_Declare(slang_effects
+		GIT_REPOSITORY https://github.com/bagobor/slang-effects.git
+		GIT_TAG        fff1433379434c62619e59813cb8b081e3fea030)  # main: sfx_reload
+	FetchContent_MakeAvailable(slang_effects)
+
+	# Shaders: Slang -> packages -> C headers in the build tree. fx_single is
+	# fx without the multiview shadow casters, for devices without multiview.
+	set(FX_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders)
+	set(FX_SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+	file(MAKE_DIRECTORY ${FX_SHADER_OUT})
 	set(FX_SHADER_HEADERS)
-	foreach(shader ${FX_SHADERS})
-		string(REPLACE "." "_" var ${shader})
-		set(out ${CMAKE_CURRENT_BINARY_DIR}/shaders/${var}.h)
-		add_custom_command(OUTPUT ${out}
-			COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-			COMMAND ${GLSLANG_VALIDATOR} -V --quiet --vn ${var}_spv -o ${out}
-				${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}
-			DEPENDS src/render/shaders/${shader} ${FX_SHADER_INCLUDES}
-			COMMENT "Compiling ${shader}")
-		list(APPEND FX_SHADER_HEADERS ${out})
-	endforeach()
+	function(fx_cook name source)
+		set(pkg ${FX_SHADER_OUT}/${name}.sfxpkg)
+		set(header ${FX_SHADER_OUT}/${name}_sfxpkg.h)
+		add_custom_command(OUTPUT ${pkg}
+			COMMAND sfxc -O2 -matrix-layout-column-major --target spirv ${ARGN}
+				${FX_SHADER_DIR}/${source} -o ${pkg} --depfile ${pkg}.d
+			DEPENDS sfxc $<TARGET_FILE:sfxc> ${FX_SHADER_DIR}/${source}
+			DEPFILE ${pkg}.d
+			COMMENT "sfxc ${source} -> ${name}.sfxpkg"
+			VERBATIM)
+		add_custom_command(OUTPUT ${header}
+			COMMAND ${CMAKE_COMMAND} -DIN=${pkg} -DOUT=${header} -DNAME=${name}_sfxpkg
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFile.cmake
+			DEPENDS ${pkg} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFile.cmake
+			VERBATIM)
+		set(FX_SHADER_HEADERS ${FX_SHADER_HEADERS} ${header} PARENT_SCOPE)
+	endfunction()
+	fx_cook(fx fx.slang)
+	fx_cook(fx_single fx.slang -DFX_NO_MULTIVIEW)
+	fx_cook(blit blit.slang)
 
 	add_library(fxrender STATIC
 		src/render/vk_context.h src/render/vk_context.cpp
@@ -196,7 +219,16 @@ if(FXFORGE_BUILD_EDITOR)
 		src/render/camera.h
 		${FX_SHADER_HEADERS})
 	target_include_directories(fxrender PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw)
+	target_link_libraries(fxrender PUBLIC fxcore Vulkan::Vulkan glfw PRIVATE sfx::vk)
+
+	# The embedded packages hold the techniques the renderers ask for. No GPU.
+	if(FXFORGE_BUILD_TESTS)
+		add_executable(fxrender_package_tests tests/main.cpp tests/shader_package_test.cpp ${FX_SHADER_HEADERS})
+		target_include_directories(fxrender_package_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
+		target_include_directories(fxrender_package_tests PRIVATE ${FX_SHADER_OUT})
+		target_link_libraries(fxrender_package_tests PRIVATE sfx::sfx)
+		add_test(NAME fxrender_package_tests COMMAND fxrender_package_tests)
+	endif()
 
 	# vsd-render (bagobor/vsd-render): the default viewport backend. It draws
 	# the lit, shadowed scene; Renderer3D draws the rest over it.
@@ -213,7 +245,7 @@ if(FXFORGE_BUILD_EDITOR)
 		set(VSD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 		FetchContent_Declare(vsd_render
 			GIT_REPOSITORY https://github.com/bagobor/vsd-render.git
-			GIT_TAG        a4cc0b7702991a5f84494f00e5c6c8c435e1df42)  # bagobor/vsd-render main (PR 1 merged)
+			GIT_TAG        db342c46e3cfd3d3c4135410bccbe424b7f324ca)  # bagobor/vsd-render main (PR 3 merged)
 		FetchContent_MakeAvailable(vsd_render)
 		target_sources(fxrender PRIVATE
 			src/render/vsd_viewport_renderer.h src/render/vsd_viewport_renderer.cpp)

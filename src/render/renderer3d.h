@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+namespace sfx::vk {
+class Effect;
+}
+
 namespace fx {
 
 struct LineVertex {
@@ -69,6 +73,11 @@ struct Renderer3DFrame {
 
 class Renderer3D {
 public:
+	Renderer3D();
+	~Renderer3D();
+	Renderer3D(const Renderer3D&) = delete;
+	Renderer3D& operator=(const Renderer3D&) = delete;
+
 	/// Draws in the window's render pass until setTarget() says otherwise.
 	bool init(vk::Context& ctx, std::string& error);
 	void shutdown();
@@ -159,8 +168,9 @@ private:
 	void destroyPipelines();
 	bool createShadowPipelines(std::string& error);
 	void destroyShadowPipelines();
-	VkPipeline makePipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout,
-		const VkPipelineVertexInputStateCreateInfo& input, VkPrimitiveTopology topo, int blend, bool depthWrite);
+	/// A pipeline of `technique` (fx.slang) for m_target, in `blend` (-2 depth
+	/// only, no colour; -1 opaque; else a BlendMode).
+	VkPipeline makePipeline(const char* technique, int blend, bool depthWrite, bool lines = false);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
 	GpuTexture* particleTexture(const std::string& name, AssetCache& assets);
 	GpuModel* model(const std::shared_ptr<const Model>& m);
@@ -171,8 +181,16 @@ private:
 	Renderer3DTarget m_target;
 	vk::Device m_dev;
 	VkDescriptorPool m_pool = VK_NULL_HANDLE;
-	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;
+	/// fx.slang's package (fx_single without multiview). m_fx lives from
+	/// init() to shutdown() and owns the descriptor set layouts; m_fxMain and
+	/// m_fxShadow own the pipelines for the current target and shadow target,
+	/// and go with them.
+	std::unique_ptr<sfx::vk::Effect> m_fx, m_fxMain, m_fxShadow;
+	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;	///< m_fx's
+	/// m_fxMain's, one per technique; every one has both sets and the push range.
 	VkPipelineLayout m_meshLayout = VK_NULL_HANDLE, m_particleLayout = VK_NULL_HANDLE, m_lineLayout = VK_NULL_HANDLE;
+	VkPipelineLayout m_meshShadowLayout = VK_NULL_HANDLE, m_particleShadowLayout = VK_NULL_HANDLE;	///< m_fxShadow's
+	VkShaderStageFlags m_pushStages = 0;	///< the package's push range
 	VkPipeline m_linePipe = VK_NULL_HANDLE;
 	VkPipeline m_meshOpaque = VK_NULL_HANDLE;
 	VkPipeline m_meshPipe[kBlendModeCount]{};
