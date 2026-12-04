@@ -288,10 +288,15 @@ if(FXFORGE_BUILD_EDITOR)
 			# SDK there has a Slang of its own): slang-compiler.dll and the
 			# libraries and modules it loads from its own folder.
 			file(GLOB fx_slang_dlls "${SLANG_ROOT}/bin/*.dll")
-			file(GLOB fx_slang_modules LIST_DIRECTORIES true "${SLANG_ROOT}/bin/slang-standard-module-*")
-			add_custom_command(TARGET fxforge POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${fx_slang_dlls} $<TARGET_FILE_DIR:fxforge>
-				VERBATIM)
+			file(GLOB fx_slang_modules LIST_DIRECTORIES true
+				"${SLANG_ROOT}/bin/slang-standard-module-*" "${SLANG_ROOT}/lib/slang-standard-module-*")
+			if(fx_slang_dlls)
+				add_custom_command(TARGET fxforge POST_BUILD
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different ${fx_slang_dlls} $<TARGET_FILE_DIR:fxforge>
+					VERBATIM)
+			else()
+				message(WARNING "No DLLs in ${SLANG_ROOT}/bin: put Slang's next to fxforge.exe for shader hot reload")
+			endif()
 			foreach(module ${fx_slang_modules})
 				if(IS_DIRECTORY "${module}")
 					get_filename_component(name "${module}" NAME)

@@ -166,7 +166,7 @@ Select a particle track and press **Bake**. This writes `<effect>_<track>.fxbake
 
 The editor's shaders are in `src/render/shaders/fx.slang`. In a build with `FXFORGE_HOT_RELOAD` (on by default) the editor cooks that file itself when it starts, then again each time it or a module it imports is saved. A good cook swaps in new pipelines on the next frame. A failed one keeps the old pipelines drawing and lists the compiler's errors at the bottom of the viewport until a save compiles. Changes that would need new descriptor sets (a binding added, dropped or read in another stage, or a different push block) are refused with a message: restart the editor for those.
 
-`--shader-dir DIR` reloads from another folder's `fx.slang`, for example a copy to experiment on. Timed runs (`--frames`, `--screenshot`, `--headless`, ...) use the shaders built into the binary unless `--shader-dir` is given.
+`--shader-dir DIR` reloads from another folder's `fx.slang`, for example a copy to experiment on. Timed runs (`--frames`, `--screenshot`, `--headless`, ...) use the shaders built into the binary unless `--shader-dir` is given. With it they start from that `fx.slang` and then take changes only at `reload` steps of `--input`, so a capture is the same however fast the cooks are; the same goes for any run while its `--input` steps last.
 
 ### Command line
 

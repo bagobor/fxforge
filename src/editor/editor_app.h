@@ -147,6 +147,7 @@ private:
 
 	// input
 	bool m_liveInput = true;	///< false in timed runs: only scripted input
+	bool m_scriptRunning = false;	///< scripted input steps are left to run
 	glm::vec2 m_mouse{ 0.f };
 	Modifiers m_mods;
 	View* m_capture = nullptr;

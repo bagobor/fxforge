@@ -196,8 +196,12 @@ namespace {
 std::vector<std::string> formatted(const std::vector<sfx::Diagnostic>& diagnostics)
 {
 	std::vector<std::string> out;
-	for (const sfx::Diagnostic& d : diagnostics)
+	for (sfx::Diagnostic d : diagnostics) {
+		// the file name alone: the viewport's line is short, and Slang's own
+		// message repeats the full path for a terminal
+		d.file = fs::path(d.file).filename().string();
 		out.push_back(sfx::format(d));
+	}
 	if (out.empty())
 		out.push_back("the cook failed without a message");
 	return out;
@@ -246,9 +250,10 @@ void EditorApp::pollShaders()
 #if FXFORGE_HOT_RELOAD
 	if (m_shaderStart.valid() && m_shaderStart.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 		adoptShaders([this] { return m_shaderStart.get(); });
-	// Timed runs take changes only in `reload` steps: a cook this took
-	// between a script's `copy` and its `reload` would leave the step waiting.
-	if (!m_shaders || !m_liveInput)
+	// Scripts take changes only in `reload` steps: a cook this took between a
+	// script's `copy` and its `reload` would leave the step waiting. So do
+	// timed runs, which are scripts too.
+	if (!m_shaders || !m_liveInput || m_scriptRunning)
 		return;
 	if (std::optional<sfx::Reloader::Change> c = m_shaders->poll())
 		applyShaders(c->ok, formatted(c->errors), true);
@@ -446,6 +451,7 @@ int EditorApp::run(const EditorOptions& o)
 			++inputPos;
 		}
 		const bool inputDone = inputPos >= input.size() && inputWait == 0;
+		m_scriptRunning = !inputDone;
 
 		const bool last_ = o.frames > 0 && frameNo + 1 >= o.frames && inputDone;
 		frame(dt, (last_ && !o.screenshot.empty()) || !stepShot.empty() || recording);
