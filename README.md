@@ -177,7 +177,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 
-The environment variable `FXFORGE_NO_MULTIVIEW=1` leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
+The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
 Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't take the keyboard focus and they ignore real input.

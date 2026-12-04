@@ -220,8 +220,10 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 			error = "shader package layouts: " + m_fx->error();
 			return false;
 		}
-		if (layout->pushSize < sizeof(MeshPush) || layout->pushSize < sizeof(ParticlePush)) {
-			error = "shader package: push constants of " + std::to_string(layout->pushSize) + " bytes, not 128";
+		const size_t need = std::max(sizeof(MeshPush), sizeof(ParticlePush));
+		if (layout->pushSize < need) {
+			error = "shader package: push block of " + std::to_string(layout->pushSize)
+				+ " bytes, MeshPush and ParticlePush need " + std::to_string(need);
 			return false;
 		}
 		m_pushStages = layout->pushStages;
@@ -358,8 +360,13 @@ bool Renderer3D::createPipelines(std::string& error)
 		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
-	if (!ok)
-		error = "pipeline creation failed: " + m_fxMain->error();
+	if (!ok) {
+		error = "pipeline creation failed:";
+		for (const char* t : { "line", "mesh", "particle", "particleMesh" })
+			if (!m_fxMain->pass(t))
+				error += std::string(" no technique '") + t + "' in the package;";
+		error += " " + m_fxMain->error();
+	}
 	m_pipelinesOk = ok;
 	return ok;
 }
@@ -392,7 +399,10 @@ bool Renderer3D::setShadowTarget(const Renderer3DShadowTarget& target, std::stri
 	m_ctx->waitIdle();
 	destroyShadowPipelines();
 	m_shadowTarget = target;
-	return createShadowPipelines(error);
+	if (createShadowPipelines(error))
+		return true;
+	m_shadowTarget = {};	// so the next call tries again rather than taking the failure as built
+	return false;
 }
 
 bool Renderer3D::createShadowPipelines(std::string& error)
@@ -409,8 +419,11 @@ bool Renderer3D::createShadowPipelines(std::string& error)
 	// culling, depth LESS, no blending, R alone into the distance and nothing
 	// into the rest.
 	const VkFormat color[2] = { m_shadowTarget.colorFormat, VK_FORMAT_UNDEFINED };
+	std::string missing;
 	auto make = [&](const char* technique, VkPipelineLayout& layout) {
 		const sfx::PassRec* pass = m_fxShadow->pass(technique);
+		if (!pass)
+			missing += std::string(" no technique '") + technique + "' in the package;";
 		const sfx::vk::PassLayout* l = pass ? m_fxShadow->layout(*pass) : nullptr;
 		if (!l)
 			return VkPipeline(VK_NULL_HANDLE);
@@ -428,7 +441,7 @@ bool Renderer3D::createShadowPipelines(std::string& error)
 	m_meshShadow = make(mv ? "meshShadowMV" : "meshShadow", m_meshShadowLayout);
 	m_particleMeshShadow = make(mv ? "particleMeshShadowMV" : "particleMeshShadow", m_particleShadowLayout);
 	if (!m_meshShadow || !m_particleMeshShadow) {
-		error = "shadow pipeline creation failed: " + m_fxShadow->error();
+		error = "shadow pipeline creation failed:" + missing + " " + m_fxShadow->error();
 		destroyShadowPipelines();
 		return false;
 	}
