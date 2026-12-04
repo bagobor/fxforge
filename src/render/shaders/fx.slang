@@ -330,12 +330,14 @@ ParticleOut particleVS(ParticleIn i, uint vertex : SV_VulkanVertexID)
             spin = i.velRot.w;
         }
     } else if (orient == ORIENT_HORIZONTAL) {
-        // flat on the emitter's ground plane
+        // Flat on the emitter's ground plane: right on +Z and top on +X under
+        // the world's up, carried to the emitter's up by the shortest turn,
+        // so the heading does not jump as the emitter tilts. Mesh particles
+        // lie the same way (fx::meshParticleRotation).
         float3 n = up4.xyz;
-        float3 ref = abs(n.y) > 0.99 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-        float3 side = normalize(cross(ref, n));
-        right = side * size;
-        up = cross(n, side) * size;
+        float4 q = n.y < -0.9999 ? float4(1.0, 0.0, 0.0, 0.0) : normalize(float4(n.z, 0.0, -n.x, 1.0 + n.y));
+        right = rotate(q, float3(0.0, 0.0, 1.0)) * size;
+        up = rotate(q, float3(1.0, 0.0, 0.0)) * size;
         spin = i.velRot.w;
     } else if (orient == ORIENT_VERTICAL) {
         // upright, turning about the up axis to face the camera
