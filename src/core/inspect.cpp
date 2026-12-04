@@ -281,10 +281,15 @@ Track* findTrack(Effect& effect, const json& ref, std::string& error)
 	}
 	const std::string name = ref.get<std::string>();
 	const bool digits = !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c); });
-	if (digits)
+	// (more digits than an index or an id has: no such track, said below)
+	if (digits && name.size() <= 9)
 		return findTrack(effect, json(std::stoll(name)), error);
+	if (digits) {
+		error = "no track " + name + " (" + list() + ")";
+		return nullptr;
+	}
 	if (name.size() > 1 && name[0] == '#' && std::all_of(name.begin() + 1, name.end(), [](unsigned char c) { return std::isdigit(c); })) {
-		Track* t = effect.find(uint32_t(std::stoul(name.substr(1))));
+		Track* t = name.size() <= 10 ? effect.find(uint32_t(std::stoul(name.substr(1)))) : nullptr;
 		if (!t) error = "no track with id " + name.substr(1) + " (" + list() + ")";
 		return t;
 	}

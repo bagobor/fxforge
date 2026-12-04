@@ -297,8 +297,10 @@ int EditorApp::run(const EditorOptions& o)
 		const double now = glfwGetTime();
 		float dt = float(now - last);
 		last = now;
-		if (o.frames > 0) dt = fixedDt;	// deterministic
-		dt = std::min(dt, 0.1f);
+		// a timed run steps by its own clock, however long a frame is (a
+		// 5 fps video steps 0.2 s); only real time is kept from jumping
+		if (o.frames > 0) dt = fixedDt;
+		else dt = std::min(dt, 0.1f);
 		++fpsFrames;
 		if (now - fpsTime >= 0.5) {
 			m_fps = float(fpsFrames / (now - fpsTime));

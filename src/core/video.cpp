@@ -195,7 +195,9 @@ struct VideoWriter::Impl {
 	std::string kind;
 	std::string path;		///< what the caller asked for
 	std::string movPath;	///< the .mov being written (a temporary for ffmpeg outputs)
-	std::string pattern;	///< PNG frames: folder and name with one %d
+	std::string pattern;	///< PNG frames: as asked for, for messages
+	std::string framePrefix, frameSuffix;	///< PNG frames: around the number
+	int frameDigits = 0;
 	uint32_t width = 0, height = 0;
 	VideoOptions options;
 	FILE* file = nullptr;
@@ -220,16 +222,10 @@ struct VideoWriter::Impl {
 
 	std::string frameName(size_t index) const
 	{
-		// the pattern holds one %d, %Nd or %0Nd
-		const size_t at = pattern.find('%');
-		size_t end = at + 1;
-		int digits = 0;
-		while (end < pattern.size() && std::isdigit(static_cast<unsigned char>(pattern[end])))
-			digits = digits * 10 + (pattern[end++] - '0');
 		std::string number = std::to_string(index);
-		if (int(number.size()) < digits)
-			number.insert(0, size_t(digits) - number.size(), '0');
-		return pattern.substr(0, at) + number + pattern.substr(end + 1);
+		if (int(number.size()) < frameDigits)
+			number.insert(0, size_t(frameDigits) - number.size(), '0');
+		return framePrefix + number + frameSuffix;
 	}
 
 	bool finishMov(std::string& error);
@@ -284,21 +280,31 @@ bool VideoWriter::open(const std::string& path, uint32_t width, uint32_t height,
 	if (m->kind == "png") {
 		m->options.audioRate = 0;
 		if (lowerExtension(path) == ".png") {
-			// one %d, %Nd or %0Nd and no other conversion
-			const size_t at = path.find('%');
-			size_t end = at + 1;
-			while (end < path.size() && std::isdigit(static_cast<unsigned char>(path[end]))) ++end;
-			if (end >= path.size() || path[end] != 'd' || path.find('%', end) != std::string::npos) {
+			// The file name (a folder's name may hold any % it likes) has
+			// one %d, %Nd or %0Nd and no other conversion.
+			const size_t name = path.find_last_of("/\\") == std::string::npos ? 0 : path.find_last_of("/\\") + 1;
+			const size_t at = path.find('%', name);
+			size_t end = at == std::string::npos ? path.size() : at + 1;
+			int digits = 0;
+			while (end < path.size() && std::isdigit(static_cast<unsigned char>(path[end])) && digits < 100)
+				digits = digits * 10 + (path[end++] - '0');
+			if (end >= path.size() || path[end] != 'd' || digits > 20 || path.find('%', end) != std::string::npos) {
 				error = "frame names take one %d, as in frame_%04d.png";
 				m->kind.clear();
 				return false;
 			}
 			m->pattern = path;
+			m->framePrefix = path.substr(0, at);
+			m->frameDigits = digits;
+			m->frameSuffix = path.substr(end + 1);
 			if (fs::path(path).has_parent_path())
 				fs::create_directories(fs::path(path).parent_path(), ec);
 		} else {
 			fs::create_directories(path, ec);
 			m->pattern = (fs::path(path) / "frame_%05d.png").string();
+			m->framePrefix = (fs::path(path) / "frame_").string();
+			m->frameDigits = 5;
+			m->frameSuffix = ".png";
 		}
 		return true;
 	}
@@ -332,8 +338,16 @@ bool VideoWriter::open(const std::string& path, uint32_t width, uint32_t height,
 	head.tag("mdat");
 	m->mdatAt = head.d.size() - 8;
 	head.u64(0);
-	m->write(head.d.data(), head.d.size());
-	return !m->failed;
+	if (!m->write(head.d.data(), head.d.size())) {
+		// nothing was opened as far as the caller can tell
+		std::fclose(m->file);
+		m->file = nullptr;
+		fs::remove(m->movPath, ec);
+		error = "could not write " + m->movPath;
+		m->kind.clear();
+		return false;
+	}
+	return true;
 }
 
 bool VideoWriter::addFrame(const std::vector<uint8_t>& rgba)

@@ -81,7 +81,7 @@ json valueArg(const std::string& s)
 std::string show(const json& v)
 {
 	if (v.is_string()) return v.get<std::string>();
-	return v.dump();
+	return v.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 void printInfo(const json& r)
@@ -188,7 +188,7 @@ int main(int argc, char** argv)
 			json list = json::array();
 			for (const fx::tool::Tool& t : fx::tool::tools())
 				list.push_back({ { "name", t.name }, { "description", t.description }, { "inputSchema", t.inputSchema } });
-			std::cout << list.dump(2) << "\n";
+			std::cout << list.dump(2, ' ', false, json::error_handler_t::replace) << "\n";
 			return 0;
 		}
 		for (const fx::tool::Tool& t : fx::tool::tools()) {
@@ -314,12 +314,12 @@ int main(int argc, char** argv)
 				std::printf("%s: %s\n", file.c_str(), r["problems"].empty() ? "ok" : r.value("ok", false) ? "ok, with warnings" : "problems");
 				printProblems(r["problems"]);
 			}
-			if (asJson) std::cout << (all.size() == 1 ? all[0] : all).dump(2) << "\n";
+			if (asJson) std::cout << (all.size() == 1 ? all[0] : all).dump(2, ' ', false, json::error_handler_t::replace) << "\n";
 			return allOk ? 0 : 1;
 		}
 		const json result = t->run(input, ctx);
 		if (asJson) {
-			std::cout << result.dump(2) << "\n";
+			std::cout << result.dump(2, ' ', false, json::error_handler_t::replace) << "\n";
 		} else if (command == "info") {
 			printInfo(result);
 			if (!result["problems"].empty()) {
@@ -332,7 +332,7 @@ int main(int argc, char** argv)
 			std::cout << show(result["properties"][0].value("value", json())) << "\n";
 		}
 	} catch (const fx::tool::ToolError& e) {
-		if (asJson && command == "call") std::cout << json{ { "error", e.what() } }.dump(2) << "\n";
+		if (asJson && command == "call") std::cout << json{ { "error", e.what() } }.dump(2, ' ', false, json::error_handler_t::replace) << "\n";
 		std::cerr << "fxtool: " << e.what() << "\n";
 		return 1;
 	} catch (const std::exception& e) {

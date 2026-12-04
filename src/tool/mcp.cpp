@@ -70,7 +70,7 @@ json callTool(const json& params, const Context& ctx)
 			if (!args.is_object())
 				throw ToolError("arguments must be an object");
 			const json result = tool->run(args, ctx);
-			content.push_back({ { "type", "text" }, { "text", result.dump(1, '\t') } });
+			content.push_back({ { "type", "text" }, { "text", result.dump(1, '\t', false, json::error_handler_t::replace) } });
 			// a picture the tool drew goes along, for the model to look at
 			if (result.contains("image") && result["image"].is_string()) {
 				std::ifstream file(result["image"].get<std::string>(), std::ios::binary);

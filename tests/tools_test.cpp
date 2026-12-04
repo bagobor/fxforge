@@ -239,6 +239,10 @@ TEST_CASE("an effect describes itself")
 	CHECK(t == inspect::findTrack(e, "#" + std::to_string(t->id), error));
 	CHECK(t == inspect::findTrack(e, std::to_string(e.indexOf(t->id)), error));
 	CHECK_FALSE(inspect::findTrack(e, 999, error));
+	// too many digits for an index or an id: no such track, not an exception
+	CHECK_FALSE(inspect::findTrack(e, "99999999999999999999999", error));
+	CHECK(error.find("no track") != std::string::npos);
+	CHECK_FALSE(inspect::findTrack(e, "#99999999999999999999999", error));
 	CHECK_FALSE(inspect::findTrack(e, "no such track", error));
 	CHECK(error.find("no track called") != std::string::npos);
 }
@@ -399,4 +403,29 @@ TEST_CASE("a sheet too large to be a picture is refused")
 	CHECK_FALSE(fx::composeSheet(frames, 2, rgba, w, h));	// 18002 wide
 	CHECK(fx::composeSheet(frames, 1, rgba, w, h));
 	CHECK((w == 9000 && h == 4));
+}
+
+TEST_CASE("PNG frames keep a percent sign in their folder's name")
+{
+	const fs::path dir = scratch("frames%20run");
+	fs::remove_all(dir);
+	std::string error;
+	{
+		VideoWriter video;
+		REQUIRE(video.open(dir.string() + "/", 8, 8, {}, error));
+		CHECK(video.addFrame(solid(8, 8, 255, 0, 0)));
+		CHECK(video.close(error));
+		CHECK(fs::exists(dir / "frame_00001.png"));
+	}
+	{
+		VideoWriter video;
+		REQUIRE(video.open((dir / "f_%d.png").string(), 8, 8, {}, error));
+		CHECK(video.addFrame(solid(8, 8, 255, 0, 0)));
+		CHECK(video.close(error));
+		CHECK(fs::exists(dir / "f_1.png"));
+	}
+	VideoWriter video;
+	CHECK_FALSE(video.open((dir / "frame.png").string(), 8, 8, {}, error));	// the % is not in the name
+	CHECK_FALSE(video.isOpen());
+	fs::remove_all(dir);
 }

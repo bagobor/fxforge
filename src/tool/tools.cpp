@@ -587,13 +587,16 @@ std::vector<Tool> build()
 	list.push_back({ "bake_track",
 		"Bakes a particle track into a .fxbake cache next to the effect (playback then costs no simulation), turns "
 		"the track into a baked track and saves. Baking a baked track again re-simulates it from its source emitter.",
-		schemaOf(object({ kPathProperty, kTrackProperty }).c_str(), { "path", "track" }), false,
+		schemaOf(object({ kPathProperty, kSaveAsProperty, kTrackProperty }).c_str(), { "path", "track" }), false,
 		[](const json& args, const Context&) {
-			std::string path;
-			Effect e = load(args, &path);
+			std::string source;
+			Effect e = load(args, &source);
 			Track* t = trackOf(e, args);
 			if (t->type() != TrackType::Particles && t->type() != TrackType::BakedParticles)
 				throw ToolError("\"" + t->name + "\" is not a particle track");
+			// the cache goes next to the file that is saved, which names it
+			const std::string path = opt<std::string>(args, "save_as", source);
+			requireEffectName(path);
 			// a plain file name beside the effect, so a bake never writes elsewhere
 			std::string cacheName;
 			if (const auto* b = t->as<BakedParticleTrackData>(); b && !b->cacheFile.empty()) {
@@ -604,7 +607,7 @@ std::vector<Tool> build()
 			if (cacheName.empty())
 				cacheName = fs::path(path).stem().string() + "_" + slug(t->name) + ".fxbake";
 			AssetCache assets;
-			assets.setBaseDir(directoryOf(path));
+			assets.setBaseDir(directoryOf(source));
 			std::string error;
 			if (!bakeTrack(*t, directoryOf(path) + cacheName, cacheName, error, &e, &assets))
 				throw ToolError("bake failed: " + error);
@@ -631,7 +634,7 @@ std::vector<Tool> build()
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
-			const std::string out = opt<std::string>(args, "out", tempPicture(path, "frame"));
+			const std::string out = args.contains("out") && !args["out"].is_null() ? opt<std::string>(args, "out", "") : tempPicture(path, "frame");
 			if (lowerExtension(out) != ".png")
 				throw ToolError("\"out\" ends in .png");
 			std::vector<std::string> argv = { "--screenshot", out };
@@ -657,7 +660,7 @@ std::vector<Tool> build()
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
-			const std::string out = opt<std::string>(args, "out", tempPicture(path, "sheet"));
+			const std::string out = args.contains("out") && !args["out"].is_null() ? opt<std::string>(args, "out", "") : tempPicture(path, "sheet");
 			if (lowerExtension(out) != ".png")
 				throw ToolError("\"out\" ends in .png");
 			std::vector<std::string> argv = { "--sheet", out };

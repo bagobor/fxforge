@@ -131,6 +131,7 @@ private:
 	bool init(std::string& error);
 	void shutdown();
 	bool load(std::string& error);
+	void measureEffect();
 	void frameEffect();
 	bool draw(bool capture);
 	bool still(float t, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
@@ -163,6 +164,7 @@ private:
 	fx::Effect m_effect;
 	fx::RenderList m_list, m_preload;
 	fx::OrbitCamera m_camera;
+	glm::vec3 m_boundsMin{ -1.f, 0.f, -1.f }, m_boundsMax{ 1.f, 2.f, 1.f };	///< what the effect draws, over its length
 	bool m_grid = true;
 	size_t m_maxParticles = 0;
 	json m_outputs = json::array();
@@ -220,6 +222,11 @@ bool Player::init(std::string& error)
 			// a timed run neither takes the focus nor listens to the keyboard
 			glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 			glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+#ifdef GLFW_SCALE_FRAMEBUFFER
+			// and its pictures are the size asked for, in pixels, as they
+			// are offscreen: not doubled on a retina display
+			glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_FALSE);
+#endif
 		}
 		m_window = glfwCreateWindow(width, height, "FX Forge player", nullptr, nullptr);
 		if (!m_window) {
@@ -271,6 +278,7 @@ bool Player::init(std::string& error)
 		info(line);
 	});
 	m_grid = m_o.grid;
+	measureEffect();
 	frameEffect();
 	return true;
 }
@@ -291,17 +299,11 @@ void Player::shutdown()
 	m_glfw = false;
 }
 
-/// One view for the whole run: the camera frames everything the effect draws
-/// over its length, so a sheet's frames and a video do not jump about.
-void Player::frameEffect()
+/// The box of everything the effect draws over its length. It seeks the
+/// player about (which stops sounds), so it runs before playback starts and
+/// when the effect is reloaded, not while it plays.
+void Player::measureEffect()
 {
-	if (m_o.camera) {
-		m_camera.target = m_o.cameraTarget;
-		m_camera.distance = m_o.cameraDistance;
-		m_camera.yaw = m_o.cameraYaw;
-		m_camera.pitch = m_o.cameraPitch;
-		return;
-	}
 	const float keep = m_player.time();
 	glm::vec3 mn(1e30f), mx(-1e30f);
 	bool any = false;
@@ -338,9 +340,24 @@ void Player::frameEffect()
 		mn = glm::vec3(-1.f, 0.f, -1.f);
 		mx = glm::vec3(1.f, 2.f, 1.f);
 	}
+	m_boundsMin = mn;
+	m_boundsMax = mx;
+}
+
+/// One view for the whole run: the camera frames everything the effect draws
+/// over its length, so a sheet's frames and a video do not jump about.
+void Player::frameEffect()
+{
+	if (m_o.camera) {
+		m_camera.target = m_o.cameraTarget;
+		m_camera.distance = m_o.cameraDistance;
+		m_camera.yaw = m_o.cameraYaw;
+		m_camera.pitch = m_o.cameraPitch;
+		return;
+	}
 	// OrbitCamera::frame fits the box's corners; an effect is a blob inside
 	// its box, so the camera can come closer than that
-	m_camera.frame(mn, mx);
+	m_camera.frame(m_boundsMin, m_boundsMax);
 	m_camera.distance *= 0.75f;
 	if (m_o.yawSet) m_camera.yaw = m_o.cameraYaw;
 	if (m_o.pitchSet) m_camera.pitch = m_o.cameraPitch;
@@ -546,6 +563,7 @@ void Player::reloadIfChanged()
 	}
 	m_assets.clear();
 	m_player.reset();
+	measureEffect();	// for F; the view itself stays where the user put it
 	m_player.seek(std::min(at, m_effect.duration));
 	if (playing) m_player.play();
 	info("reloaded " + m_o.effect);
