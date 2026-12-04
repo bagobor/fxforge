@@ -325,7 +325,15 @@ int main(int argc, char** argv)
 			bool allOk = true;
 			json all = json::array();
 			for (const std::string& file : args) {
-				json r = t->run({ { "path", file } }, ctx);
+				// a file that cannot be read is that file's problem: the
+				// others are still checked
+				json r;
+				try {
+					r = t->run({ { "path", file } }, ctx);
+				} catch (const fx::tool::ToolError& e) {
+					r = { { "ok", false }, { "errors", 1 }, { "warnings", 0 },
+						{ "problems", { { { "severity", "error" }, { "message", e.what() } } } } };
+				}
 				allOk = allOk && r.value("ok", false);
 				if (asJson) {
 					r["path"] = file;

@@ -11,7 +11,8 @@ namespace fx {
 
 /// Runs argv[0] (looked up on PATH when it has no slash) and waits. With
 /// `output`, what it prints to stdout and stderr is collected there. Returns
-/// the exit code, or -1 when it could not start.
+/// the exit code, -1 when it could not start, or 128 + the signal's number
+/// when it was killed (a crash).
 /// With `mergeErrors` false, only stdout is collected and stderr goes where
 /// this program's does.
 int runProcess(const std::vector<std::string>& argv, std::string* output = nullptr, bool mergeErrors = true);

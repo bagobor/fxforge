@@ -100,6 +100,9 @@ int runProcess(const std::vector<std::string>& argv, std::string* output, bool m
 		const int code = WEXITSTATUS(status);
 		return code == 127 ? -1 : code;
 	}
+	// it started and was killed (a crash, say): not "could not start"
+	if (WIFSIGNALED(status))
+		return 128 + WTERMSIG(status);
 	return -1;
 }
 

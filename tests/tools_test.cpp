@@ -213,6 +213,7 @@ TEST_CASE("processes run without a shell")
 	CHECK(out == "a b $HOME;ls\n");
 	CHECK(runProcess({ "/bin/sh", "-c", "exit 3" }) == 3);
 	CHECK(runProcess({ "/no/such/program" }) == -1);
+	CHECK(runProcess({ "/bin/sh", "-c", "kill -9 $$" }) == 128 + 9);	// killed, not "could not start"
 	CHECK(findProgram("sh").find("/sh") != std::string::npos);
 #endif
 	CHECK(findProgram("no-such-program-fxforge").empty());

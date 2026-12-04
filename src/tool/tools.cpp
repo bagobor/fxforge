@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -44,6 +45,17 @@ T opt(const json& args, const char* key, T fallback)
 	} catch (const json::exception&) {
 		throw ToolError(std::string("\"") + key + "\" has the wrong type");
 	}
+}
+
+/// A number a float can hold: JSON has no infinity, but 1e39 turns into one
+/// (and would be saved as null).
+float finite(const json& from, const char* key, float fallback)
+{
+	if (!from.contains(key) || from[key].is_null())
+		return fallback;
+	if (!from[key].is_number() || !std::isfinite(from[key].get<float>()))
+		throw ToolError(std::string("\"") + key + "\" is a number, and not one that large");
+	return from[key].get<float>();
 }
 
 std::string lowerExtension(const std::string& path)
@@ -191,7 +203,9 @@ json play(const Context& ctx, const std::string& effectPath, std::vector<std::st
 	if (ctx.player.empty())
 		throw ToolError("fxplay was not found: build it (it needs Vulkan), put it next to fxtool or on the PATH, "
 						"or set FXFORGE_PLAYER to its path");
-	std::vector<std::string> argv = { ctx.player, effectPath, "--headless", "--json" };
+	// (a name starting with a dash would be read as an option)
+	std::vector<std::string> argv = { ctx.player, !effectPath.empty() && effectPath[0] == '-' ? "./" + effectPath : effectPath,
+		"--headless", "--json" };
 	argv.insert(argv.end(), extra.begin(), extra.end());
 	std::string output;
 	const int code = runProcess(argv, &output, false);
@@ -438,8 +452,8 @@ std::vector<Tool> build()
 						if (!parse(typeName, type) || type == TrackType::BakedParticles)
 							throw ToolError("type is one of particles, mesh, sound, events, force, collider");
 						Track& t = e.addTrack(type, opt<std::string>(op, "name", ""));
-						if (op.contains("start")) t.start = std::max(0.f, opt<float>(op, "start", t.start));
-						if (op.contains("end")) t.end = opt<float>(op, "end", t.end);
+						if (op.contains("start")) t.start = std::max(0.f, finite(op, "start", t.start));
+						if (op.contains("end")) t.end = finite(op, "end", t.end);
 						else if (op.contains("start")) t.end = std::max(t.end, t.start + 0.1f);
 						if (!(t.end > t.start))
 							throw ToolError("a track ends after it starts");
@@ -496,9 +510,9 @@ std::vector<Tool> build()
 					throw ToolError("a stage is { name, start, loop?, crossfade? }");
 				Stage st;
 				st.name = opt<std::string>(s, "name", "stage");
-				st.start = std::max(0.f, s["start"].get<float>());
+				st.start = std::max(0.f, finite(s, "start", 0.f));
 				st.loop = opt<bool>(s, "loop", false);
-				st.crossfade = std::max(0.f, opt<float>(s, "crossfade", 0.f));
+				st.crossfade = std::max(0.f, finite(s, "crossfade", 0.f));
 				stages.push_back(st);
 			}
 			e.stages = std::move(stages);
@@ -529,7 +543,7 @@ std::vector<Tool> build()
 				if (!k.is_object() || !k.contains("time") || !k["time"].is_number())
 					throw ToolError("an event is { time, name, payload? }");
 				EventKey key;
-				key.time = std::max(0.f, k["time"].get<float>());
+				key.time = std::max(0.f, finite(k, "time", 0.f));
 				key.name = opt<std::string>(k, "name", "event");
 				key.payload = opt<std::string>(k, "payload", "");
 				events.push_back(key);

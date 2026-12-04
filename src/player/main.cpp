@@ -175,6 +175,7 @@ private:
 	glm::vec2 m_mouse{ 0.f };
 	int m_drag = -1;
 	fs::file_time_type m_fileTime{};
+	fs::file_time_type m_failedTime{};	///< of the file a reload last failed on
 	double m_lastCheck = 0.0;
 	std::string m_title;
 };
@@ -558,8 +559,10 @@ void Player::reloadIfChanged()
 	std::string error;
 	// the player holds a pointer to the effect: it is replaced in place
 	if (!load(error)) {
-		m_fileTime = t;	// not again until the file changes once more
-		std::cerr << "fxplay: reload failed: " << error << "\n";
+		// It may have been read half-written, and its time need not change
+		// when the rest arrives: keep trying, and say so once.
+		if (t != m_failedTime) std::cerr << "fxplay: reload failed: " << error << "\n";
+		m_failedTime = t;
 		return;
 	}
 	m_assets.clear();
