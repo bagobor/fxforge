@@ -41,13 +41,22 @@ endfunction()
 # The viewport is the top left of the window; its middle, away from the fps
 # counter at its top and the problems listed at its bottom.
 set(middle 0.1 0.2 0.5 0.44)
+# The box is fitted to data/editor/layout.xml at 800x500; the checks below
+# say so when a layout change moves the particles out or the problems in.
 diff(before red changed ${middle})
+diff(before red changed_all)
 if(changed LESS 500)
-	message(FATAL_ERROR "the red shader changed only ${changed} pixels:\n${out}\n${err}")
+	message(FATAL_ERROR "the red shader changed only ${changed} pixels in the box (${changed_all} in all):\n${out}\n${err}")
+endif()
+math(EXPR outside "${changed_all} - ${changed}")
+if(outside GREATER changed)
+	message(FATAL_ERROR "the red particles are mostly outside the box (${changed} in, ${outside} out): "
+		"has the editor layout changed? Fit `middle` to the viewport again.")
 endif()
 diff(red broken same ${middle})
 if(NOT same EQUAL 0)
-	message(FATAL_ERROR "the broken shader changed ${same} pixels: the old pipelines should draw on")
+	message(FATAL_ERROR "the broken shader changed ${same} pixels in the box: the old pipelines should draw on, "
+		"or the viewport's problems list has moved into the box (a layout change?)")
 endif()
 foreach(what "Shaders reloaded" "fx.slang did not compile")
 	string(FIND "${out}${err}" "${what}" found)

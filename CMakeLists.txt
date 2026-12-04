@@ -284,9 +284,22 @@ if(FXFORGE_BUILD_EDITOR)
 			FXFORGE_SHADER_DIR="${FX_SHADER_DIR}")
 		set_target_properties(fxforge PROPERTIES BUILD_RPATH "${SLANG_ROOT}/lib")
 		if(WIN32)
+			# Next to fxforge.exe, which Windows searches before PATH (a Vulkan
+			# SDK there has a Slang of its own): slang-compiler.dll and the
+			# libraries and modules it loads from its own folder.
+			file(GLOB fx_slang_dlls "${SLANG_ROOT}/bin/*.dll")
+			file(GLOB fx_slang_modules LIST_DIRECTORIES true "${SLANG_ROOT}/bin/slang-standard-module-*")
 			add_custom_command(TARGET fxforge POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:fxforge> $<TARGET_FILE_DIR:fxforge>
-				COMMAND_EXPAND_LISTS)
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${fx_slang_dlls} $<TARGET_FILE_DIR:fxforge>
+				VERBATIM)
+			foreach(module ${fx_slang_modules})
+				if(IS_DIRECTORY "${module}")
+					get_filename_component(name "${module}" NAME)
+					add_custom_command(TARGET fxforge POST_BUILD
+						COMMAND ${CMAKE_COMMAND} -E copy_directory "${module}" "$<TARGET_FILE_DIR:fxforge>/${name}"
+						VERBATIM)
+				endif()
+			endforeach()
 		endif()
 	endif()
 

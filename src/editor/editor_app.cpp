@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -230,8 +231,7 @@ void EditorApp::startShaderReload(const EditorOptions& o)
 	auto make = [co] { return std::make_unique<sfx::Reloader>(co); };
 	if (o.frames > 0) {
 		// a timed run: the first cook now, so every frame sees the same shaders
-		m_shaders = make();
-		applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
+		adoptShaders(make);
 	} else {
 		m_shaderStart = std::async(std::launch::async, make);
 	}
@@ -244,14 +244,30 @@ void EditorApp::startShaderReload(const EditorOptions& o)
 void EditorApp::pollShaders()
 {
 #if FXFORGE_HOT_RELOAD
-	if (m_shaderStart.valid() && m_shaderStart.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-		m_shaders = m_shaderStart.get();
-		applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
-	}
-	if (!m_shaders)
+	if (m_shaderStart.valid() && m_shaderStart.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+		adoptShaders([this] { return m_shaderStart.get(); });
+	// Timed runs take changes only in `reload` steps: a cook this took
+	// between a script's `copy` and its `reload` would leave the step waiting.
+	if (!m_shaders || !m_liveInput)
 		return;
 	if (std::optional<sfx::Reloader::Change> c = m_shaders->poll())
 		applyShaders(c->ok, formatted(c->errors), true);
+#endif
+}
+
+void EditorApp::adoptShaders(const std::function<std::unique_ptr<sfx::Reloader>()>& make)
+{
+#if FXFORGE_HOT_RELOAD
+	try {
+		m_shaders = make();
+	} catch (const std::exception& e) {
+		m_shaders.reset();
+		status(std::string("Shader reload is off: ") + e.what(), true);
+		return;
+	}
+	applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
+#else
+	(void)make;
 #endif
 }
 
@@ -288,8 +304,10 @@ void EditorApp::shutdown()
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
+	// The first cook cannot be cut short: quitting while it runs waits for it
+	// (a second or two). A detached cook could outlive Slang's globals at exit.
 	if (m_shaderStart.valid())
-		m_shaderStart.wait();	// its first cook; the reloader goes below
+		m_shaderStart.wait();
 	m_shaderStart = {};
 	m_shaders.reset();
 	if (m_renderer) m_renderer->shutdown();
@@ -1004,7 +1022,9 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		if (!(in >> from >> to)) return false;
 		std::ifstream src(from, std::ios::binary);
 		std::ofstream dst(to, std::ios::binary | std::ios::trunc);
-		if (!src || !dst || !(dst << src.rdbuf())) {
+		if (src && dst)	// not `dst << rdbuf()`: it fails on an empty file
+			std::copy(std::istreambuf_iterator<char>(src), std::istreambuf_iterator<char>(), std::ostreambuf_iterator<char>(dst));
+		if (!src || !dst.flush()) {
 			std::cerr << "fxforge: could not copy " << from << " to " << to << "\n";
 			return false;
 		}
@@ -1014,10 +1034,8 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 #if FXFORGE_HOT_RELOAD
 		int seconds = 60;
 		in >> seconds;
-		if (m_shaderStart.valid()) {
-			m_shaders = m_shaderStart.get();	// its first cook, if still going
-			applyShaders(m_shaders->package() != nullptr, formatted(m_shaders->errors()), false);
-		}
+		if (m_shaderStart.valid())
+			adoptShaders([this] { return m_shaderStart.get(); });	// its first cook, if still going
 		if (!m_shaders) {
 			std::cerr << "fxforge: no shader reload in this run (needs --shader-dir)\n";
 			return false;

@@ -18,6 +18,7 @@
 #include "render/viewport_renderer.h"
 #include "render/vk_context.h"
 
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -116,6 +117,9 @@ private:
 	void startShaderReload(const EditorOptions& o);
 	/// Takes a finished cook of fx.slang, if there is one.
 	void pollShaders();
+	/// Takes the reloader `make` returns (or rethrows) and its first cook;
+	/// reload stays off if it throws.
+	void adoptShaders(const std::function<std::unique_ptr<sfx::Reloader>()>& make);
 	/// New pipelines from the reloader's package, or `errors` on screen.
 	void applyShaders(bool ok, const std::vector<std::string>& errors, bool announce);
 
