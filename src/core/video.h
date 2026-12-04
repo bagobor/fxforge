@@ -26,6 +26,7 @@ namespace fx {
 /// fits the int the PNG writer counts in.
 inline constexpr uint32_t kMaxPictureSide = 16384;
 
+/// RGBA8 rows, top first. Makes the folder the file goes in if need be.
 bool writePng(const std::string& path, const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
 /// A PNG file in memory (for MCP image results).
 std::vector<uint8_t> encodePng(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
@@ -55,6 +56,9 @@ public:
 	void addAudio(const float* stereo, size_t frames);
 	/// Finishes the file (and runs ffmpeg for the formats that need it).
 	bool close(std::string& error);
+	/// Gives the video up: the file being written is removed (PNG frames
+	/// already written stay). What the destructor does to a video left open.
+	void cancel();
 
 	bool isOpen() const;
 	size_t frames() const;

@@ -385,7 +385,9 @@ std::vector<Tool> build()
 					throw ToolError(where + error);
 				touched.push_back({ t ? t->id : 0, edit["id"].get<std::string>() });
 			}
-			e.sortStages();
+			// The values are read back under the ids they were set by: sorting
+			// the stages afterwards can give a moved stage another number.
+			bool stagesTouched = false;
 			for (const auto& [id, prop] : touched) {
 				Track* t = id ? e.find(id) : nullptr;
 				const std::vector<Property> props = t ? trackProperties(*t) : effectProperties(e);
@@ -395,9 +397,14 @@ std::vector<Tool> build()
 					if (t) slim["track"] = t->name;
 					after.push_back(std::move(slim));
 				}
+				stagesTouched = stagesTouched || (!t && prop.rfind("stage", 0) == 0);
 			}
+			e.sortStages();
 			const std::string saved = save(e, args);
-			return json{ { "saved", saved }, { "applied", touched.size() }, { "values", after }, { "problems", problemsOf(e, saved) } };
+			json out = { { "saved", saved }, { "applied", touched.size() }, { "values", after }, { "problems", problemsOf(e, saved) } };
+			// stages are kept in time order: where each one is now
+			if (stagesTouched) out["stages"] = inspect::describeEffect(e)["stages"];
+			return out;
 		} });
 
 	list.push_back({ "edit_tracks",

@@ -500,6 +500,7 @@ bool Player::doRecord()
 		}
 		if (!draw(true) || !m_ctx.readPixels(rgba, w, h) || !video.addFrame(rgba)) {
 			fail("could not record frame " + std::to_string(f));
+			video.cancel();	// no half a video left looking like a whole one
 			return false;
 		}
 		if (sound) {
@@ -785,6 +786,12 @@ int main(int argc, char** argv)
 		return bad("--headless needs an output: --screenshot, --sheet, --record or --frames");
 	if (!o.record.empty() && fx::VideoWriter::kindOf(o.record).empty())
 		return bad("--record takes .mov, .mp4, .webm, .mkv, .gif, a folder/ or frame_%04d.png");
+	if (o.fps < 1 || o.fps > 240)
+		return bad("--fps takes 1 to 240");
+	if (o.quality < 1 || o.quality > 100)
+		return bad("--quality takes 1 to 100");
+	if (o.count < 1 || o.count > 64)
+		return bad("--count takes 1 to 64");
 	if ((o.width > 0) != (o.height > 0))
 		return bad("--width and --height go together");
 	if (o.width > 8192 || o.height > 8192)

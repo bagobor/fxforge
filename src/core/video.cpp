@@ -175,6 +175,9 @@ bool writePng(const std::string& path, const std::vector<uint8_t>& rgba, uint32_
 {
 	if (width == 0 || height == 0 || width > kMaxPictureSide || height > kMaxPictureSide || rgba.size() < size_t(width) * height * 4)
 		return false;
+	std::error_code ec;
+	if (const fs::path folder = fs::path(path).parent_path(); !folder.empty())
+		fs::create_directories(folder, ec);
 	return stbi_write_png(path.c_str(), int(width), int(height), 4, rgba.data(), int(width * 4)) != 0;
 }
 
@@ -233,11 +236,21 @@ struct VideoWriter::Impl {
 
 VideoWriter::VideoWriter() : m(std::make_unique<Impl>()) {}
 
-VideoWriter::~VideoWriter()
+// A video nobody closed was given up on (an error on the way, say): it is
+// not passed off as a finished one.
+VideoWriter::~VideoWriter() { cancel(); }
+
+void VideoWriter::cancel()
 {
-	std::string ignored;
-	if (isOpen())
-		close(ignored);
+	if (!isOpen())
+		return;
+	m->kind.clear();
+	if (m->file) {
+		std::fclose(m->file);
+		m->file = nullptr;
+		std::error_code ec;
+		fs::remove(m->movPath, ec);
+	}
 }
 
 std::string VideoWriter::kindOf(const std::string& path)

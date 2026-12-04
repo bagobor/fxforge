@@ -334,6 +334,7 @@ int EditorApp::run(const EditorOptions& o)
 			ok = ok && video.addFrame(videoFrame);
 			if (!ok) {
 				std::cerr << "fxforge: could not record " << o.record << (videoError.empty() ? "" : ": " + videoError) << "\n";
+				video.cancel();	// no half a video left looking like a whole one
 				exitCode = 1;
 				break;
 			}

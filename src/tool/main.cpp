@@ -63,7 +63,9 @@ void usage()
 		"exit codes: 0 done, 1 failed (validate: problems found), 2 bad arguments\n";
 }
 
-/// A track argument as the tools take it: a number stays a number.
+/// A track argument as the tools take it: a name, "#id", or an index as its
+/// digits (the tools read a string of digits as an index); null for the
+/// effect itself.
 json trackArg(const std::string& s)
 {
 	if (s == "-" || s == "effect")
@@ -252,9 +254,25 @@ int main(int argc, char** argv)
 	} else if (command == "set") {
 		if (!need(4) || (args.size() - 2) % 2 != 0) return bad("set takes a file, a track, then ID VALUE pairs");
 		tool = "set_properties";
+		// A text property takes what was typed, also when that reads as
+		// JSON (a track called 7, an effect called true): the kinds say
+		// which properties those are. A bad file or track is reported by the
+		// edit itself.
+		json kinds = json::object();
+		try {
+			if (const fx::tool::Tool* get = fx::tool::findTool("get_properties")) {
+				const json have = get->run({ { "path", args[0] }, { "track", trackArg(args[1]) } }, ctx);
+				for (const json& p : have["properties"]) kinds[p.value("id", "")] = p.value("kind", "");
+			}
+		} catch (const std::exception&) {
+		}
 		json edits = json::array();
-		for (size_t i = 2; i + 1 < args.size(); i += 2)
-			edits.push_back({ { "track", trackArg(args[1]) }, { "id", args[i] }, { "value", valueArg(args[i + 1]) } });
+		for (size_t i = 2; i + 1 < args.size(); i += 2) {
+			json value = valueArg(args[i + 1]);
+			if (kinds.value(args[i], "") == "text" && !value.is_string())
+				value = args[i + 1];
+			edits.push_back({ { "track", trackArg(args[1]) }, { "id", args[i] }, { "value", std::move(value) } });
+		}
 		input = { { "path", args[0] }, { "edits", edits } };
 		asJson = true;
 	} else if (command == "add" || command == "remove" || command == "duplicate") {
@@ -291,12 +309,15 @@ int main(int argc, char** argv)
 	} else {
 		return bad("unknown command \"" + command + "\"");
 	}
-	if (!saveAs.empty())
-		input["save_as"] = saveAs;
-
 	const fx::tool::Tool* t = fx::tool::findTool(tool);
 	if (!t)
 		return bad("no tool called \"" + tool + "\" (fxtool tools lists them)");
+	if (!saveAs.empty()) {
+		// only a command that changes an effect can write a copy instead
+		if (!t->inputSchema["properties"].contains("save_as"))
+			return bad("-o does not go with " + command + (command == "call" ? " " + tool : ""));
+		input["save_as"] = saveAs;
+	}
 
 	try {
 		if (command == "validate") {
