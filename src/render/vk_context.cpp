@@ -6,12 +6,27 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace fx::vk {
 
 namespace {
+
+// An environment switch: 1, true, yes or on (any case) turn it on.
+bool envFlag(const char* name)
+{
+	const char* v = std::getenv(name);
+	if (!v)
+		return false;
+	std::string s(v);
+	for (char& c : s)
+		c = char(std::tolower(static_cast<unsigned char>(c)));
+	return s == "1" || s == "true" || s == "yes" || s == "on";
+}
 
 bool hasExtension(const std::vector<VkExtensionProperties>& list, const char* name)
 {
@@ -287,7 +302,10 @@ bool Context::createDevice(std::string& error)
 		auto getFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2)vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceFeatures2");
 		// vsd-render itself skips multiview on CPU devices (lavapipe crashes
 		// on its multiview shadow pass), so it is enabled wherever it exists.
-		if (getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1) {
+		// FXFORGE_NO_MULTIVIEW=1 (or true/yes) leaves it off, to test the path
+		// for devices without it.
+		const bool allowMultiview = !envFlag("FXFORGE_NO_MULTIVIEW");
+		if (allowMultiview && getFeatures2 && props.apiVersion >= VK_API_VERSION_1_1) {
 			VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 			features.pNext = &multiview;
 			getFeatures2(m_dev.physical, &features);

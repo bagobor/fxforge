@@ -72,7 +72,7 @@ Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
-You need CMake 3.24 or newer, Ninja, a C++20 compiler, the Vulkan SDK (on macOS, MoltenVK) and `glslangValidator`. All other dependencies are fetched by CMake: gamegui, vsd-render (which fetches the Slang compiler for its shaders), GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
+You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -176,6 +176,8 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
+
+The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
 
 Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't take the keyboard focus and they ignore real input.
@@ -185,7 +187,7 @@ Timed runs (`--frames` or `--screenshot`) step at a fixed 1/60 s. They don't tak
 | Path | Contents |
 |---|---|
 | `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection |
-| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines) and shaders |
+| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
