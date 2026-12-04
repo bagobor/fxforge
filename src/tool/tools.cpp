@@ -424,8 +424,9 @@ std::vector<Tool> build()
 	list.push_back({ "edit_tracks",
 		"Adds, removes, copies and reorders tracks, then saves. Operations run in order: "
 		"{op: \"add\", type, name?, start?, end?}, {op: \"remove\", track}, {op: \"duplicate\", track, name?}, "
-		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider. A new track gets defaults "
-		"that show something; set its properties next.",
+		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider. A new track gets working "
+		"defaults, except that a mesh track needs mesh.model and a sound track sound.file: set its properties next. "
+		"Returns the tracks and any problems.",
 		schemaOf(object({ kPathProperty, kSaveAsProperty,
 			R"("ops": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
 				"op": { "type": "string", "enum": ["add", "remove", "duplicate", "move"] },
@@ -486,7 +487,8 @@ std::vector<Tool> build()
 				}
 			}
 			const std::string saved = save(e, args);
-			return json{ { "saved", saved }, { "done", done }, { "tracks", inspect::describeEffect(e)["tracks"] } };
+			return json{ { "saved", saved }, { "done", done }, { "tracks", inspect::describeEffect(e)["tracks"] },
+				{ "problems", problemsOf(e, saved) } };
 		} });
 
 	list.push_back({ "edit_stages",

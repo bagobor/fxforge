@@ -334,6 +334,8 @@ bool VideoWriter::open(const std::string& path, uint32_t width, uint32_t height,
 		error = "unknown video format: use .mov, .mp4, .webm, .mkv, .gif, a folder or frame_%04d.png";
 		return false;
 	}
+	if (const fs::path folder = fs::path(m->movPath).parent_path(); !folder.empty())
+		fs::create_directories(folder, ec);
 	m->file = std::fopen(m->movPath.c_str(), "wb");
 	if (!m->file) {
 		error = "could not write " + m->movPath;
