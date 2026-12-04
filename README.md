@@ -104,8 +104,8 @@ ctest --test-dir build --output-on-failure
 
 ### Panels
 
-- **Toolbar**: icon buttons for New, Open, Save, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake and Godot (export the effect for Godot). Buttons that can't run now are dimmed.
-- **Files**: Open, Save as, the Godot export and the `Browse...` line of the inspector's file menus use the system's own file dialog. Save asks where only for an effect that has no file yet. Saved into another folder, an effect keeps its textures, models and sounds: their names are rewritten to lead there from the new folder.
+- **Toolbar**: icon buttons for New, Open, Save, Save as, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake and Godot (export the effect for Godot). Buttons that can't run now are dimmed.
+- **Files**: Open, Save as, the Godot export and the `Browse...` line of the inspector's file menus use the system's own file dialog. Save writes an effect back to its file and asks where only when it has none yet; Save as asks each time and suggests a file name made from the effect's name. Saved into another folder, an effect keeps its textures, models and sounds: their names are rewritten to lead there from the new folder.
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.
@@ -130,6 +130,7 @@ ctest --test-dir build --output-on-failure
   - Right-click a track for duplicate, delete, move, bake and unbake.
 - **Inspector**:
   - Drag a number to scrub it, or click it to type. Alt+wheel steps a value.
+  - A field you click starts with its whole value selected, so typing replaces it. The arrows, Home and End move the caret, with Ctrl or Alt a word at a time, and Shift selects. Click to place the caret, drag to select, double-click to select everything. Cut, copy, paste and select all have their usual keys. Enter keeps the value and Esc drops it.
   - The `...` button lists choices and files.
   - The ◇ diamond keys the value at the playhead; shift-click clears the keys.
   - Click a property's label to edit its curve.

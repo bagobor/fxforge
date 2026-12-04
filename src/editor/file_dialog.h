@@ -32,7 +32,11 @@ public:
 	FileDialogs& operator=(const FileDialogs&) = delete;
 
 	/// Dialogs open over this window. Until this is called every dialog fails.
-	void attach(GLFWwindow* window) { m_window = window; }
+	/// Call it before anything else on this thread starts COM (the sound
+	/// library does): Windows shows its file dialogs only on a thread in
+	/// COM's single-threaded mode, and the first one to start COM on a
+	/// thread picks the mode. A dialog opened in the other mode hangs.
+	void attach(GLFWwindow* window);
 
 	/// `accept` is the word on the button that takes the choice ("Open",
 	/// "Save", "Export"): the system's own word for a folder is "Open",

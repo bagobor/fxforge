@@ -124,7 +124,9 @@ if(FXFORGE_BUILD_TESTS)
 		tests/gizmo_test.cpp
 		tests/view_gizmo_test.cpp
 		tests/tools_test.cpp
-		tests/godot_export_test.cpp)
+		tests/godot_export_test.cpp
+		tests/text_edit_test.cpp
+		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
@@ -278,6 +280,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp
 		src/editor/file_dialog.h src/editor/file_dialog.cpp
+		src/editor/text_edit.h src/editor/text_edit.cpp
 		src/editor/timeline_view.h src/editor/timeline_view.cpp
 		src/editor/toolbar_view.h src/editor/toolbar_view.cpp
 		src/editor/curve_view.h src/editor/curve_view.cpp

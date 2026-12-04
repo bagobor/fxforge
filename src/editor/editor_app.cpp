@@ -89,7 +89,9 @@ std::string slug(const std::string& s)
 {
 	std::string out;
 	for (char c : s) {
-		if (std::isalnum(static_cast<unsigned char>(c))) out += char(std::tolower(static_cast<unsigned char>(c)));
+		// letters outside ASCII stay as they are: a name in Cyrillic is still a name
+		if (static_cast<unsigned char>(c) >= 0x80) out += c;
+		else if (std::isalnum(static_cast<unsigned char>(c))) out += char(std::tolower(static_cast<unsigned char>(c)));
 		else if (!out.empty() && out.back() != '_') out += '_';
 	}
 	while (!out.empty() && out.back() == '_') out.pop_back();
@@ -145,7 +147,8 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		return false;
 	}
 	glfwSetWindowUserPointer(m_window, this);
-	// the system's file dialogs only where somebody can answer one
+	// The system's file dialogs only where somebody can answer one. They
+	// start before the sound does: see FileDialogs::attach.
 	m_dialogsOn = m_liveInput && !o.headless && !o.noDialogs;
 	if (m_dialogsOn) m_dialogs.attach(m_window);
 	glfwSetCursorPosCallback(m_window, [](GLFWwindow* w, double x, double y) {
@@ -666,16 +669,20 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 {
 	p.rect(area, theme::header);
 	p.line({ area.x0, area.y1 - 0.5f }, { area.x1, area.y1 - 0.5f }, theme::border);
-	const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
-	p.text(brand, "FX FORGE", theme::accent, Align::Right);
 	m_toolbar.draw(p, area);
+	// A message takes the name's place while it shows: the buttons leave it
+	// too little room beside the name.
+	float a = 0.f;
 	if (!m_status.empty()) {
 		const float age = float(glfwGetTime() - m_statusTime);
-		const float a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
-		if (a > 0.f) {
-			const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
-			p.text({ m_toolbar.contentRight() + 24.f, area.y0, area.x1 - 100.f, area.y1 }, m_status, c, Align::Left, true);
-		}
+		a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
+	}
+	if (a > 0.f) {
+		const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
+		p.text({ m_toolbar.contentRight() + 16.f, area.y0, area.x1 - 12.f, area.y1 }, m_status, c, Align::Left, true);
+	} else {
+		const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
+		p.text(brand, "FX FORGE", theme::accent, Align::Right);
 	}
 }
 
@@ -1081,7 +1088,8 @@ void EditorApp::openDialog()
 
 void EditorApp::saveDialog()
 {
-	const std::string name = m_doc.path.empty() ? slug(m_doc.effect.name) + ".fxeffect" : fs::path(m_doc.path).filename().string();
+	// named after the effect, so a renamed effect gets a file of its new name
+	const std::string name = slug(m_doc.effect.name) + ".fxeffect";
 	// A new effect has no folder of its own yet: the last one used, or the
 	// working folder. Started from the desktop that is the disk's root,
 	// where nothing can be saved: the home folder then.
@@ -1273,7 +1281,7 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		static const std::pair<const char*, int> named[] = { { "space", GLFW_KEY_SPACE }, { "enter", GLFW_KEY_ENTER },
 			{ "esc", GLFW_KEY_ESCAPE }, { "tab", GLFW_KEY_TAB }, { "backspace", GLFW_KEY_BACKSPACE },
 			{ "delete", GLFW_KEY_DELETE }, { "left", GLFW_KEY_LEFT }, { "right", GLFW_KEY_RIGHT },
-			{ "up", GLFW_KEY_UP }, { "down", GLFW_KEY_DOWN }, { "home", GLFW_KEY_HOME } };
+			{ "up", GLFW_KEY_UP }, { "down", GLFW_KEY_DOWN }, { "home", GLFW_KEY_HOME }, { "end", GLFW_KEY_END } };
 		int key = -1;
 		for (const auto& [n, k] : named)
 			if (name == n) key = k;

@@ -68,6 +68,13 @@ FileDialogs::~FileDialogs()
 	if (m_started) NFD_Quit();
 }
 
+void FileDialogs::attach(GLFWwindow* window)
+{
+	m_window = window;
+	// started here and not at the first dialog: see the header
+	if (m_window) ready();
+}
+
 bool FileDialogs::ready()
 {
 	if (!m_window) {

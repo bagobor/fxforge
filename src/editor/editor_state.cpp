@@ -22,7 +22,8 @@ void Document::reset(Effect e, const std::string& file)
 	m_undo.clear();
 	m_redo.clear();
 	m_snapshot = saveEffectString(effect);
-	m_saved = file.empty() ? std::string() : m_snapshot;
+	// a new effect starts clean too: nothing is lost by leaving it untouched
+	m_saved = m_snapshot;
 	if (!effect.tracks.empty())
 		sel.track = effect.tracks.front().id;
 	refresh();

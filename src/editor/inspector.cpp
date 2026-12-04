@@ -40,23 +40,6 @@ bool isNumber(const Property& p)
 
 bool isInteger(const Property& p) { return p.kind == PropKind::Int || p.kind == PropKind::Uint; }
 
-void popUtf8(std::string& s)
-{
-	while (!s.empty()) {
-		const unsigned char c = static_cast<unsigned char>(s.back());
-		s.pop_back();
-		if ((c & 0xC0) != 0x80) break;
-	}
-}
-
-void appendUtf8(std::string& s, unsigned cp)
-{
-	if (cp < 0x80) s += char(cp);
-	else if (cp < 0x800) { s += char(0xC0 | (cp >> 6)); s += char(0x80 | (cp & 0x3F)); }
-	else if (cp < 0x10000) { s += char(0xE0 | (cp >> 12)); s += char(0x80 | ((cp >> 6) & 0x3F)); s += char(0x80 | (cp & 0x3F)); }
-	else { s += char(0xF0 | (cp >> 18)); s += char(0x80 | ((cp >> 12) & 0x3F)); s += char(0x80 | ((cp >> 6) & 0x3F)); s += char(0x80 | (cp & 0x3F)); }
-}
-
 bool endsWith(const std::string& s, const char* tail)
 {
 	const size_t n = std::char_traits<char>::length(tail);
@@ -254,9 +237,28 @@ void Inspector::drawField(Painter& p, const Box& b, const Property& prop, int co
 	const Box tb{ b.x0 + 5.f, b.y0, b.x1 - 4.f, b.y1 };
 	p.pushClip(b);
 	if (editing) {
-		p.text(tb, m_edit.text, theme::text, Align::Left, true);
-		const float cx = tb.x0 + p.textWidth(m_edit.text, true) + 1.f;
-		p.rect({ cx, b.y0 + 3.f, cx + 1.f, b.y1 - 3.f }, theme::accent);
+		const TextEdit& field = m_edit.field;
+		const std::string& s = field.text();
+		m_edit.stops.clear();
+		float caretX = 0.f, fromX = 0.f, toX = 0.f, total = 0.f;
+		for (const size_t at : field.stops()) {
+			const float x = p.textWidth(s.substr(0, at), true);
+			m_edit.stops.emplace_back(at, x);
+			if (at == field.caret()) caretX = x;
+			if (at == field.selBegin()) fromX = x;
+			if (at == field.selEnd()) toX = x;
+			total = x;
+		}
+		// a text wider than the field slides to keep the caret in sight
+		const float room = std::max(tb.x1 - tb.x0 - 2.f, 1.f);
+		m_edit.scroll = std::clamp(m_edit.scroll, std::max(caretX - room, 0.f), caretX);
+		m_edit.scroll = std::min(m_edit.scroll, std::max(total - room, 0.f));
+		m_edit.originX = tb.x0 - m_edit.scroll;
+		const float x0 = m_edit.originX;
+		if (field.hasSelection())
+			p.rect({ x0 + fromX, b.y0 + 3.f, x0 + toX + 1.f, b.y1 - 3.f }, theme::withAlpha(theme::accent, 0.4f));
+		p.text({ x0, tb.y0, x0 + total + 8.f, tb.y1 }, s, theme::text, Align::Left, true);
+		p.rect({ x0 + caretX, b.y0 + 3.f, x0 + caretX + 1.f, b.y1 - 3.f }, theme::accent);
 	} else {
 		p.text(tb, text, col, isNumber(prop) ? Align::Right : Align::Left, true);
 	}
@@ -287,7 +289,22 @@ void Inspector::startEdit(const Property& prop, int component)
 	m_edit.prop = prop.id;
 	m_edit.component = component;
 	m_edit.track = m_app.doc().sel.track;
-	m_edit.text = prop.kind == PropKind::Text ? getText(prop) : valueText(prop, component);
+	// the whole value starts selected: typing replaces it
+	m_edit.field.set(prop.kind == PropKind::Text ? getText(prop) : valueText(prop, component));
+	m_edit.scroll = 0.f;
+	m_edit.stops.clear();
+	m_edit.selecting = false;
+}
+
+size_t Inspector::caretAt(float x) const
+{
+	size_t best = 0;
+	float distance = 1e9f;
+	for (const auto& [at, stop] : m_edit.stops) {
+		const float d = std::abs(m_edit.originX + stop - x);
+		if (d < distance) { distance = d; best = at; }
+	}
+	return best;
 }
 
 void Inspector::commitEdit()
@@ -295,6 +312,8 @@ void Inspector::commitEdit()
 	if (!m_edit.active)
 		return;
 	m_edit.active = false;
+	m_edit.selecting = false;
+	const std::string& text = m_edit.field.text();
 	Document& doc = m_app.doc();
 	if (doc.sel.track != m_edit.track)
 		return;
@@ -302,13 +321,13 @@ void Inspector::commitEdit()
 	if (!prop || prop->readOnly)
 		return;
 	if (prop->kind == PropKind::Text) {
-		setText(*prop, m_edit.text);
+		setText(*prop, text);
 		return;
 	}
 	char* end = nullptr;
-	const float v = std::strtof(m_edit.text.c_str(), &end);
-	if (end == m_edit.text.c_str() || !std::isfinite(v)) {	// strtof takes "nan" and "inf"
-		m_app.status("Not a number: " + m_edit.text, true);
+	const float v = std::strtof(text.c_str(), &end);
+	if (end == text.c_str() || !std::isfinite(v)) {	// strtof takes "nan" and "inf"
+		m_app.status("Not a number: " + text, true);
 		return;
 	}
 	setComponent(*prop, time(*prop), m_edit.component, v);
@@ -400,8 +419,17 @@ void Inspector::mouseDown(const MouseEvent& e)
 		break;
 	}
 	case What::Field:
-		if (m_edit.active)
-			break;	// clicking inside the field being edited
+		if (m_edit.active) {
+			// inside the field being edited: the caret goes to the mouse, a
+			// drag from here selects, and a double click takes everything
+			if (e.doubleClick) {
+				m_edit.field.selectAll();
+			} else {
+				m_edit.field.moveTo(caretAt(e.pos.x), e.mods.shift);
+				m_edit.selecting = true;
+			}
+			break;
+		}
 		if (prop->kind == PropKind::Text) {
 			startEdit(*prop, 0);
 			break;
@@ -421,6 +449,10 @@ void Inspector::mouseDown(const MouseEvent& e)
 
 void Inspector::mouseDrag(const MouseEvent& e)
 {
+	if (m_edit.active && m_edit.selecting) {
+		m_edit.field.moveTo(caretAt(e.pos.x), true);
+		return;
+	}
 	if (!m_dragging)
 		return;
 	const Property* prop = find(m_dragProp);
@@ -439,6 +471,7 @@ void Inspector::mouseDrag(const MouseEvent& e)
 
 void Inspector::mouseUp(const MouseEvent&)
 {
+	m_edit.selecting = false;
 	if (m_dragging && !m_moved) {
 		// a click: type a value
 		if (const Property* prop = find(m_dragProp))
@@ -505,6 +538,10 @@ bool Inspector::key(int k, const Modifiers& mods)
 {
 	if (!m_edit.active)
 		return false;
+	using Span = TextEdit::Span;
+	TextEdit& field = m_edit.field;
+	// Ctrl or Alt with an arrow jumps a word; Cmd on a Mac goes to the end
+	const Span reach = mods.super ? Span::Line : (mods.ctrl || mods.alt) ? Span::Word : Span::Char;
 	switch (k) {
 	case GLFW_KEY_ENTER:
 	case GLFW_KEY_KP_ENTER:
@@ -514,9 +551,27 @@ bool Inspector::key(int k, const Modifiers& mods)
 	case GLFW_KEY_ESCAPE:
 		m_edit.active = false;
 		return true;
-	case GLFW_KEY_BACKSPACE:
-		if (mods.command()) m_edit.text.clear();
-		else popUtf8(m_edit.text);
+	case GLFW_KEY_BACKSPACE: field.erase(false, reach); return true;
+	case GLFW_KEY_DELETE: field.erase(true, reach); return true;
+	case GLFW_KEY_LEFT: field.move(false, reach, mods.shift); return true;
+	case GLFW_KEY_RIGHT: field.move(true, reach, mods.shift); return true;
+	case GLFW_KEY_HOME:
+	case GLFW_KEY_UP: field.move(false, Span::Line, mods.shift); return true;
+	case GLFW_KEY_END:
+	case GLFW_KEY_DOWN: field.move(true, Span::Line, mods.shift); return true;
+	case GLFW_KEY_A:
+		if (mods.command()) field.selectAll();
+		return true;
+	case GLFW_KEY_C:
+	case GLFW_KEY_X:
+		if (mods.command() && field.hasSelection()) {
+			glfwSetClipboardString(nullptr, field.selected().c_str());
+			if (k == GLFW_KEY_X) field.erase(true, Span::Char);
+		}
+		return true;
+	case GLFW_KEY_V:
+		if (mods.command())
+			if (const char* clip = glfwGetClipboardString(nullptr)) field.insert(std::string(clip));
 		return true;
 	default:
 		return true;	// the field has the keyboard: no shortcuts
@@ -527,8 +582,7 @@ bool Inspector::character(unsigned cp)
 {
 	if (!m_edit.active)
 		return false;
-	if (cp >= 32 && cp != 127)
-		appendUtf8(m_edit.text, cp);
+	m_edit.field.insert(cp);
 	return true;
 }
 

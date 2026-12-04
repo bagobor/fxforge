@@ -24,6 +24,7 @@ ToolbarView::ToolbarView(EditorServices& app) : View(app)
 	add("new", "New", Icon::New, true);
 	add("open", "Open", Icon::Open);
 	add("save", "Save", Icon::Save);
+	add("save-as", "Save as", Icon::Save);
 	add("undo", "Undo", Icon::Undo, true);
 	add("redo", "Redo", Icon::Redo);
 	add("play", "Play", Icon::Play, true);

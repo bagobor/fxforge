@@ -11,6 +11,7 @@
 //  - click a property's label to show its curve in the curve view
 //  - enums and file names open a menu of choices
 
+#include "editor/text_edit.h"
 #include "editor/view.h"
 
 namespace fx {
@@ -48,8 +49,14 @@ private:
 		bool active = false;
 		std::string prop;
 		int component = 0;
-		std::string text;
+		TextEdit field;
 		uint32_t track = 0;
+		// where the text was drawn last, for the mouse: the x of its start
+		// and of every place the caret can stand
+		float originX = 0.f;
+		float scroll = 0.f;
+		std::vector<std::pair<size_t, float>> stops;
+		bool selecting = false;	///< the mouse is dragging a selection
 	};
 
 	const Property* find(const std::string& id) const;
@@ -59,6 +66,7 @@ private:
 	std::string valueText(const Property& prop, int component) const;
 	float time(const Property& prop);
 	void startEdit(const Property& prop, int component);
+	size_t caretAt(float x) const;
 
 	std::vector<Hit> m_hits;
 	float m_scroll = 0.f;

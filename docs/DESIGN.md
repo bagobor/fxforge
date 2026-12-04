@@ -208,8 +208,9 @@ frame's render pass before the GUI, so the overlay draws over it. The app routes
 itself: presses over a custom view go to that view until release, and everything else goes to
 gamegui.
 
-- **Toolbar**: new, open, save, undo / redo, play / pause, stop, add track (menu), duplicate,
-  delete, bake, unbake, Godot export. Status messages appear in the toolbar.
+- **Toolbar**: new, open, save, save as, undo / redo, play / pause, stop, add track (menu), duplicate,
+  delete, bake, unbake, Godot export. Status messages appear in the toolbar, in the place of
+  the program's name while they show.
 - **File dialogs**: open, save as, the Godot export's folder and the inspector's `Browse...`
   use the system's dialogs through nativefiledialog-extended (`src/editor/file_dialog.*`).
   - A dialog blocks until it is closed. A command only asks for one; the frame loop opens it
@@ -218,6 +219,9 @@ gamegui.
   - Timed, headless and `--no-dialogs` runs show no dialog: open and the export fall back to a
     menu in the window, and every file command takes its path as an argument. A dialog that
     fails to open (a Linux desktop with no portal) switches the run to the menus.
+  - The dialog library starts with the window, before the sound: on Windows the first one to
+    start COM on a thread picks its mode, the sound library picks the multithreaded one, and a
+    file dialog opened on such a thread hangs.
   - Saving into another folder rewrites the relative names of the effect's files so they lead
     to the same files from there.
 - **Timeline**: a row per track (type chip, name, enable, solo), clip bars you drag to move or
@@ -225,7 +229,8 @@ gamegui.
   (double-click adds one), a ruler you click or drag to scrub. Alt or middle drag pans, the
   wheel zooms. Right-click opens duplicate / delete / move / bake / unbake.
 - **Inspector**: the selected track's properties (or the effect's): numbers (drag to scrub, click
-  to type), text, toggles, enums and files (a `...` menu), vectors, colours. Animatable
+  to type), text (both typed into `TextEdit`, `src/editor/text_edit.*`: caret, selection, word
+  jumps, clipboard), toggles, enums and files (a `...` menu), vectors, colours. Animatable
   properties have a key diamond that keys the value at the playhead. Clicking the label opens the
   curve in the curve editor. Alt+wheel steps a value.
 - **Curve editor**: one polyline per component, keys you drag (cmd keeps the time), double-click
