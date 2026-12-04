@@ -344,6 +344,59 @@ TEST_CASE("a mesh track's clips are baked into one animation the model still loa
 	CHECK((*mesh)["samples"]["count"].get<int>() == int(std::ceil(track->length() * 30.f - 1e-4f)) + 1);
 }
 
+TEST_CASE("only sounds, and a model's own buffers and pictures, are copied")
+{
+	// An effect file can come from anywhere; what it names must not pull
+	// other files of the machine into the game's project.
+	const fs::path dir = scratch("copies");
+	fs::create_directories(dir);
+	std::ofstream(dir / "secret.txt") << "not for export, not for export";
+	std::ofstream(dir / "fake.wav") << "a text file with a sound's name";
+	{
+		// one triangle, with its buffer beside it and two things it should not name
+		const float tri[9] = { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f };
+		std::ofstream(dir / "tri.bin", std::ios::binary).write(reinterpret_cast<const char*>(tri), sizeof tri);
+		std::ofstream(dir / "tri.gltf") << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+			"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+			"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+			"bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"uri":"tri.bin","byteLength":36}],
+			"images":[{"uri":"../copies/secret.txt"},{"uri":"secret.txt"},{"uri":"link.png"}]})";
+	}
+	// a picture's name on a link that leads out of the model's folder
+	const fs::path outside = scratch("copies_outside");
+	fs::create_directories(outside);
+	std::ofstream(outside / "elsewhere.png") << "somewhere else";
+	std::error_code linkError;
+	fs::remove(dir / "link.png", linkError);
+	fs::create_symlink(outside / "elsewhere.png", dir / "link.png", linkError);
+	const bool linked = !linkError;	// Windows may refuse links
+	Effect e = sparks(1.f);
+	for (const char* file : { "secret.txt", "fake.wav" }) {
+		Track& snd = e.addTrack(TrackType::Sound, file);
+		snd.start = 0.f;
+		snd.end = 1.f;
+		snd.as<SoundTrackData>()->file = file;
+	}
+	Track& mesh = e.addTrack(TrackType::Mesh, "tri");
+	mesh.start = 0.f;
+	mesh.end = 1.f;
+	mesh.as<MeshTrackData>()->model = "tri.gltf";
+	const GodotBundle b = bake(e, {}, dir.string() + "/");
+	bool model = false, buffer = false;
+	for (const GodotExportFile& f : b.files) {
+		CHECK(f.name.find("secret") == std::string::npos);
+		CHECK(f.source.find("secret") == std::string::npos);
+		CHECK(f.name.find("fake") == std::string::npos);
+		if (linked) CHECK(f.name.find("link") == std::string::npos);
+		model = model || f.name == "models/tri.gltf";
+		buffer = buffer || f.name == "models/tri.bin";
+	}
+	CHECK(model);
+	CHECK(buffer);
+	for (const json& t : b.manifest["tracks"]) CHECK(t["type"] != "sound");
+	CHECK(b.warnings.size() >= 4);	// two sounds left out, two names of the model's refused
+}
+
 TEST_CASE("a bundle reads back as it was written")
 {
 	const GodotBundle b = bake(sparks());

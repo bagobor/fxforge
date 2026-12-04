@@ -534,23 +534,67 @@ struct FileSet {
 	}
 };
 
+/// Whether a .gltf may take `uri` along as a file beside it: a plain name (no
+/// folder, no way up or out of the model's own folder) of a buffer or a
+/// picture. An effect file can come from anywhere, and what the export copies
+/// ends up in a game's project, so a model must not be able to name some
+/// other file of the machine's.
+bool isSideFile(const std::string& uri)
+{
+	const fs::path rel(uri);
+	if (rel.has_root_path() || rel.has_parent_path() || uri.find("..") != std::string::npos) return false;
+	if (safeFileName(uri) != uri) return false;
+	const std::string ext = lowerExtension(uri);
+	return ext == ".bin" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".ktx2";
+}
+
+/// Adds the buffers and pictures a .gltf names beside it; .glb files have none.
+void addSideFiles(FileSet& files, const std::string& modelPath, const json& doc, std::vector<std::string>& warnings)
+{
+	for (const std::string& uri : gltfSideFiles(doc)) {
+		if (!isSideFile(uri)) {
+			warnings.push_back(safeFileName(modelPath) + " names " + uri
+				+ ", which is not a buffer or picture beside it: not copied");
+			continue;
+		}
+		const fs::path folder = fs::path(modelPath).parent_path();
+		const std::string side = (folder / uri).string();
+		// a link beside the model may still lead out of its folder
+		std::error_code ec1, ec2;
+		const fs::path real = fs::weakly_canonical(side, ec1);
+		const fs::path realFolder = fs::weakly_canonical(folder.empty() ? fs::path(".") : folder, ec2);
+		if (ec1 || ec2 || real.parent_path() != realFolder) {
+			warnings.push_back(safeFileName(modelPath) + ": " + uri + " is not a file in the model's own folder: not copied");
+			continue;
+		}
+		files.add("models/" + uri, "copy:" + side, side);
+	}
+}
+
 /// Copies a model as it is, with the files a .gltf names beside it.
 std::string addModelCopy(FileSet& files, const std::string& path, std::vector<std::string>& warnings)
 {
 	const std::string name = files.add("models/" + safeFileName(path), "copy:" + path, path);
 	GltfFile gltf;
 	std::string error;
-	if (!readGltf(path, gltf, error)) return name;
-	for (const std::string& uri : gltfSideFiles(gltf.doc)) {
-		const fs::path rel(uri);
-		if (rel.is_absolute() || uri.find("..") != std::string::npos || safeFileName(uri) != rel.generic_string()) {
-			warnings.push_back(safeFileName(path) + " names " + uri + ", which is not a plain file beside it: copy it by hand");
-			continue;
-		}
-		const std::string side = (fs::path(path).parent_path() / rel).string();
-		files.add("models/" + uri, "copy:" + side, side);
-	}
+	if (readGltf(path, gltf, error)) addSideFiles(files, path, gltf.doc, warnings);
 	return name;
+}
+
+/// Whether a file starts as a sound Godot imports does: WAV, Ogg or MP3. The
+/// name alone is not trusted: a sound track's file is copied into the game's
+/// project, and an effect from elsewhere could name any file as its sound.
+bool isSoundFile(const std::string& path)
+{
+	const std::string ext = lowerExtension(path);
+	if (ext != ".wav" && ext != ".ogg" && ext != ".mp3") return false;
+	unsigned char h[12] = {};
+	std::ifstream in(path, std::ios::binary);
+	in.read(reinterpret_cast<char*>(h), sizeof h);
+	if (in.gcount() < 12) return false;
+	if (ext == ".wav") return std::memcmp(h, "RIFF", 4) == 0 && std::memcmp(h + 8, "WAVE", 4) == 0;
+	if (ext == ".ogg") return std::memcmp(h, "OggS", 4) == 0;
+	return std::memcmp(h, "ID3", 3) == 0 || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0);	// a tag, or a frame's sync bits
 }
 
 } // namespace
@@ -889,16 +933,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 				j["clip"] = "fx";
 				// a .gltf still names its buffers and images beside it
 				GltfFile source;
-				if (!binary && readGltf(model->path, source, why)) {
-					for (const std::string& uri : gltfSideFiles(source.doc)) {
-						if (fs::path(uri).is_absolute() || uri.find("..") != std::string::npos) {
-							out.warnings.push_back(t.name + ": " + uri + " is not beside its model: copy it by hand");
-							continue;
-						}
-						const std::string side = (fs::path(model->path).parent_path() / uri).string();
-						files.add("models/" + uri, "copy:" + side, side);
-					}
-				}
+				if (!binary && readGltf(model->path, source, why)) addSideFiles(files, model->path, source.doc, out.warnings);
 			}
 			j["unlit"] = m->unlit;
 			j["emissive"] = m->emissive;
@@ -914,9 +949,10 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 				out.warnings.push_back(t.name + ": missing " + snd->file);
 				continue;
 			}
-			const std::string ext = lowerExtension(path);
-			if (ext != ".wav" && ext != ".ogg" && ext != ".mp3")
-				out.warnings.push_back(t.name + ": Godot imports .wav, .ogg and .mp3 sounds, not " + ext);
+			if (!isSoundFile(path)) {
+				out.warnings.push_back(t.name + ": " + safeFileName(path) + " is not a .wav, .ogg or .mp3 sound: left out");
+				continue;
+			}
 			const float length = std::max(0.f, t.length());
 			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
 			std::vector<float> volume;
