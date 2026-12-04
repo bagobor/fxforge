@@ -47,6 +47,10 @@ void usage()
 		"  duplicate FILE TRACK [NAME]   copy a track\n"
 		"  bake FILE TRACK               bake a particle track into a cache\n"
 		"\n"
+		"export:\n"
+		"  export-godot FILE DIR [FPS]   bake the effect for Godot into a project folder\n"
+		"                                (played by the addon in godot/addons/fxforge)\n"
+		"\n"
 		"draw (these run fxplay --headless; fxplay has more options):\n"
 		"  frame FILE OUT.png [TIME]     a still\n"
 		"  sheet FILE OUT.png [COUNT]    a contact sheet of the effect over time\n"
@@ -288,6 +292,12 @@ int main(int argc, char** argv)
 		if (!need(2)) return bad("bake takes a file and a track");
 		tool = "bake_track";
 		input = { { "path", args[0] }, { "track", trackArg(args[1]) } };
+		asJson = true;
+	} else if (command == "export-godot") {
+		if (!need(2)) return bad("export-godot takes a file and a folder to write into");
+		tool = "export_godot";
+		input = { { "path", args[0] }, { "out_dir", args[1] } };
+		if (need(3)) input["fps"] = valueArg(args[2]);
 		asJson = true;
 	} else if (command == "frame") {
 		if (!need(2)) return bad("frame takes a file and a .png to write");

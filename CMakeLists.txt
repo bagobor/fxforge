@@ -70,6 +70,7 @@ add_library(fxcore STATIC
 	src/core/process.h src/core/process.cpp
 	src/core/version.h
 	src/core/video.h src/core/video.cpp
+	src/core/godot_export.h src/core/godot_export.cpp
 	src/core/third_party.cpp)
 target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
@@ -122,7 +123,8 @@ if(FXFORGE_BUILD_TESTS)
 		tests/player_test.cpp
 		tests/gizmo_test.cpp
 		tests/view_gizmo_test.cpp
-		tests/tools_test.cpp)
+		tests/tools_test.cpp
+		tests/godot_export_test.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")

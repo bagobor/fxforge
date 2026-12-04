@@ -1,0 +1,1069 @@
+#include "core/godot_export.h"
+
+#include "core/model.h"
+#include "core/particles.h"
+#include "core/player.h"
+#include "core/video.h"
+
+#include <glm/gtc/packing.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/euler_angles.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <unordered_map>
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace fx {
+
+namespace {
+
+// ---- small helpers ----------------------------------------------------------
+
+float finiteOr0(float v) { return std::isfinite(v) ? v : 0.f; }
+
+/// A time as the manifest holds it: the float's nearest microsecond as a
+/// double. A float widened as it is (0.6 becoming 0.60000002384) would sit
+/// a hair off the times a game counts up in doubles, and a time that lands
+/// between the two would be on the wrong side of a stage's start.
+double seconds(float t)
+{
+	return std::round(double(t) * 1e6) / 1e6;
+}
+
+std::string slug(const std::string& s)
+{
+	std::string out;
+	for (char c : s) {
+		if (std::isalnum(static_cast<unsigned char>(c))) out += char(std::tolower(static_cast<unsigned char>(c)));
+		else if (!out.empty() && out.back() != '_') out += '_';
+	}
+	while (!out.empty() && out.back() == '_') out.pop_back();
+	return out.empty() ? "x" : out;
+}
+
+/// A file name Godot and every file system take: letters, digits, dot, dash
+/// and underscore.
+std::string safeFileName(const std::string& path)
+{
+	std::string name = fs::path(path).filename().string();
+	for (char& c : name)
+		if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') c = '_';
+	while (!name.empty() && name.front() == '.') name.erase(name.begin());
+	return name.empty() ? "file" : name;
+}
+
+std::string lowerExtension(const std::string& path)
+{
+	std::string ext = fs::path(path).extension().string();
+	std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+	return ext;
+}
+
+bool readFile(const std::string& path, std::vector<uint8_t>& out)
+{
+	std::ifstream f(path, std::ios::binary);
+	if (!f) return false;
+	out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+	return true;
+}
+
+size_t pad4(std::vector<uint8_t>& bytes, uint8_t with = 0)
+{
+	while (bytes.size() % 4) bytes.push_back(with);
+	return bytes.size();
+}
+
+size_t appendFloats(std::vector<uint8_t>& block, const std::vector<float>& values)
+{
+	const size_t at = pad4(block);
+	block.resize(at + values.size() * sizeof(float));
+	if (!values.empty()) std::memcpy(block.data() + at, values.data(), values.size() * sizeof(float));
+	return at;
+}
+
+void putU32(std::vector<uint8_t>& out, uint32_t v)
+{
+	for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+}
+
+uint32_t getU32(const std::vector<uint8_t>& in, size_t at)
+{
+	return uint32_t(in[at]) | uint32_t(in[at + 1]) << 8 | uint32_t(in[at + 2]) << 16 | uint32_t(in[at + 3]) << 24;
+}
+
+std::string base64(const std::vector<uint8_t>& in)
+{
+	static const char* const kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string out;
+	out.reserve((in.size() + 2) / 3 * 4);
+	for (size_t i = 0; i < in.size(); i += 3) {
+		const uint32_t b0 = in[i];
+		const uint32_t b1 = i + 1 < in.size() ? in[i + 1] : 0;
+		const uint32_t b2 = i + 2 < in.size() ? in[i + 2] : 0;
+		const uint32_t v = b0 << 16 | b1 << 8 | b2;
+		out += kDigits[v >> 18 & 63];
+		out += kDigits[v >> 12 & 63];
+		out += i + 1 < in.size() ? kDigits[v >> 6 & 63] : '=';
+		out += i + 2 < in.size() ? kDigits[v & 63] : '=';
+	}
+	return out;
+}
+
+// ---- glTF files as JSON -------------------------------------------------------
+
+constexpr uint32_t kGlbMagic = 0x46546C67;	// "glTF"
+constexpr uint32_t kGlbJson = 0x4E4F534A;	// "JSON"
+constexpr uint32_t kGlbBin = 0x004E4942;	// "BIN\0"
+
+struct GltfFile {
+	json doc;
+	std::vector<uint8_t> bin;	///< a .glb's own buffer
+	bool binary = false;
+	bool hasBin = false;
+};
+
+bool readGltf(const std::string& path, GltfFile& out, std::string& error)
+{
+	std::vector<uint8_t> bytes;
+	if (!readFile(path, bytes)) {
+		error = "cannot read " + path;
+		return false;
+	}
+	out = GltfFile();
+	out.binary = bytes.size() >= 12 && getU32(bytes, 0) == kGlbMagic;
+	if (out.binary) {
+		size_t at = 12;
+		bool haveJson = false;
+		while (at + 8 <= bytes.size()) {
+			const size_t length = getU32(bytes, at);
+			const uint32_t type = getU32(bytes, at + 4);
+			at += 8;
+			if (length > bytes.size() - at) break;
+			if (type == kGlbJson && !haveJson) {
+				out.doc = json::parse(bytes.begin() + long(at), bytes.begin() + long(at + length), nullptr, false);
+				haveJson = true;
+			} else if (type == kGlbBin && !out.hasBin) {
+				out.bin.assign(bytes.begin() + long(at), bytes.begin() + long(at + length));
+				out.hasBin = true;
+			}
+			at += length;
+		}
+		if (!haveJson) out.doc = json(json::value_t::discarded);
+	} else {
+		out.doc = json::parse(bytes.begin(), bytes.end(), nullptr, false);
+	}
+	if (out.doc.is_discarded() || !out.doc.is_object()) {
+		error = path + " is not a glTF file";
+		return false;
+	}
+	return true;
+}
+
+/// The files a glTF names beside itself (buffers and images), as written.
+std::vector<std::string> gltfSideFiles(const json& doc)
+{
+	std::vector<std::string> out;
+	for (const char* list : { "buffers", "images" }) {
+		if (!doc.contains(list) || !doc[list].is_array()) continue;
+		for (const json& item : doc[list]) {
+			if (!item.is_object() || !item.contains("uri") || !item["uri"].is_string()) continue;
+			const std::string uri = item["uri"].get<std::string>();
+			if (uri.rfind("data:", 0) == 0 || uri.empty()) continue;
+			out.push_back(uri);
+		}
+	}
+	return out;
+}
+
+} // namespace
+
+bool rewriteGltfAnimation(const std::string& sourcePath, const std::vector<float>& times,
+	const std::vector<GltfBakedNode>& nodes, std::vector<uint8_t>& out, bool& binary, std::string& error)
+{
+	GltfFile file;
+	if (!readGltf(sourcePath, file, error)) return false;
+	binary = file.binary;
+	json& doc = file.doc;
+	const size_t count = times.size();
+
+	// The numbers: the times, then each node's translations, rotations and scales.
+	std::vector<float> data(times);
+	struct Range {
+		size_t offset;	///< in bytes from the start of `data`
+		const char* type;
+	};
+	std::vector<Range> ranges;	// three per node
+	for (const GltfBakedNode& n : nodes) {
+		if (n.translation.size() != count || n.rotation.size() != count || n.scale.size() != count) {
+			error = "a baked node has the wrong number of keys";
+			return false;
+		}
+		ranges.push_back({ data.size() * 4, "VEC3" });
+		for (const glm::vec3& v : n.translation) data.insert(data.end(), { v.x, v.y, v.z });
+		ranges.push_back({ data.size() * 4, "VEC4" });
+		for (const glm::vec4& v : n.rotation) data.insert(data.end(), { v.x, v.y, v.z, v.w });
+		ranges.push_back({ data.size() * 4, "VEC3" });
+		for (const glm::vec3& v : n.scale) data.insert(data.end(), { v.x, v.y, v.z });
+	}
+	std::vector<uint8_t> bytes(data.size() * 4);
+	if (!bytes.empty()) std::memcpy(bytes.data(), data.data(), bytes.size());
+
+	doc.erase("animations");
+	if (!nodes.empty() && count > 0) {
+		for (const char* list : { "buffers", "bufferViews", "accessors" })
+			if (!doc.contains(list) || !doc[list].is_array()) doc[list] = json::array();
+		// A .glb's own buffer takes the numbers; any other file gets a new
+		// buffer written into the JSON.
+		size_t buffer = 0, base = 0;
+		const bool own = file.binary && file.hasBin && !doc["buffers"].empty() && doc["buffers"][0].is_object()
+			&& !doc["buffers"][0].contains("uri");
+		if (own) {
+			base = pad4(file.bin);
+			file.bin.insert(file.bin.end(), bytes.begin(), bytes.end());
+			doc["buffers"][0]["byteLength"] = file.bin.size();
+		} else {
+			buffer = doc["buffers"].size();
+			doc["buffers"].push_back({ { "byteLength", bytes.size() },
+				{ "uri", "data:application/octet-stream;base64," + base64(bytes) } });
+		}
+		const size_t view = doc["bufferViews"].size();
+		doc["bufferViews"].push_back({ { "buffer", buffer }, { "byteOffset", base }, { "byteLength", bytes.size() } });
+		const size_t input = doc["accessors"].size();
+		doc["accessors"].push_back({ { "bufferView", view }, { "byteOffset", 0 }, { "componentType", 5126 },
+			{ "count", count }, { "type", "SCALAR" },
+			{ "min", { *std::min_element(times.begin(), times.end()) } },
+			{ "max", { *std::max_element(times.begin(), times.end()) } } });
+		json samplers = json::array(), channels = json::array();
+		static const char* const kPaths[3] = { "translation", "rotation", "scale" };
+		for (size_t n = 0; n < nodes.size(); ++n) {
+			for (size_t p = 0; p < 3; ++p) {
+				const Range& r = ranges[n * 3 + p];
+				const size_t accessor = doc["accessors"].size();
+				doc["accessors"].push_back({ { "bufferView", view }, { "byteOffset", r.offset }, { "componentType", 5126 },
+					{ "count", count }, { "type", r.type } });
+				channels.push_back({ { "sampler", samplers.size() },
+					{ "target", { { "node", nodes[n].node }, { "path", kPaths[p] } } } });
+				samplers.push_back({ { "input", input }, { "output", accessor }, { "interpolation", "LINEAR" } });
+			}
+		}
+		doc["animations"] = json::array({ { { "name", "fx" }, { "samplers", samplers }, { "channels", channels } } });
+	}
+
+	const std::string text = doc.dump();
+	out.clear();
+	if (!file.binary) {
+		out.assign(text.begin(), text.end());
+		return true;
+	}
+	std::vector<uint8_t> jsonChunk(text.begin(), text.end());
+	pad4(jsonChunk, ' ');
+	pad4(file.bin);
+	const size_t total = 12 + 8 + jsonChunk.size() + (file.hasBin || !file.bin.empty() ? 8 + file.bin.size() : 0);
+	putU32(out, kGlbMagic);
+	putU32(out, 2);
+	putU32(out, uint32_t(total));
+	putU32(out, uint32_t(jsonChunk.size()));
+	putU32(out, kGlbJson);
+	out.insert(out.end(), jsonChunk.begin(), jsonChunk.end());
+	if (file.hasBin || !file.bin.empty()) {
+		putU32(out, uint32_t(file.bin.size()));
+		putU32(out, kGlbBin);
+		out.insert(out.end(), file.bin.begin(), file.bin.end());
+	}
+	return true;
+}
+
+namespace {
+
+// ---- particles: what the player draws, frame by frame ---------------------------
+
+struct Sample {
+	uint32_t id = 0;
+	glm::vec4 posSize{ 0.f };
+	glm::vec4 color{ 0.f };	///< with the track's tint and envelope
+	glm::vec4 turn{ 0.f };		///< sprites: velocity and degrees; mesh particles: a quaternion
+	float tile = 0.f;
+	float erosion = 0.f;
+};
+
+struct Frame {
+	std::vector<Sample> particles;
+	glm::vec3 up{ 0.f, 1.f, 0.f };
+};
+
+/// One particle from the frame it appears to the frame it is last seen.
+struct Life {
+	int start = 0;
+	std::vector<Sample> samples;
+	int end() const { return start + int(samples.size()); }	///< one past the last frame
+};
+
+/// The lives in frames [from, to), in the order they start.
+std::vector<Life> livesOf(const std::vector<Frame>& frames, int from, int to)
+{
+	std::vector<Life> lives;
+	std::unordered_map<uint32_t, size_t> open, next;	// id -> its life, for particles in the last frame
+	for (int f = from; f < to && f < int(frames.size()); ++f) {
+		next.clear();
+		for (const Sample& s : frames[size_t(f)].particles) {
+			if (next.count(s.id)) continue;	// the same id twice in a frame: keep the first
+			size_t life;
+			if (auto it = open.find(s.id); it != open.end()) {
+				life = it->second;
+			} else {
+				life = lives.size();
+				lives.push_back({ f, {} });
+			}
+			lives[life].samples.push_back(s);
+			next[s.id] = life;
+		}
+		open.swap(next);
+	}
+	return lives;
+}
+
+/// A run of consecutive rows one slot holds: a life, or the part of a life
+/// that falls in one pass of a loop.
+struct Segment {
+	int row = 0;
+	const Sample* first = nullptr;
+	int count = 0;
+	float state = 1.f;	///< 1 + how many times the life has wrapped round the loop
+};
+
+struct Cell {
+	int row = 0, slot = 0;
+	Sample sample;
+	float state = 1.f;
+};
+
+struct ClipData {
+	int rows = 0;
+	std::vector<glm::vec3> ups;	///< one per row
+	std::vector<Cell> cells;
+	int slots = 0;
+};
+
+/// Gives every segment a slot. A slot stays empty for a row between two
+/// occupants, so the shader never blends one particle into another.
+void place(ClipData& clip, std::vector<Segment> segments)
+{
+	std::stable_sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) { return a.row < b.row; });
+	std::vector<int> freeFrom;	// per slot: the first row a new occupant may take
+	for (const Segment& s : segments) {
+		if (s.count <= 0) continue;
+		int slot = -1;
+		for (size_t i = 0; i < freeFrom.size(); ++i) {
+			if (freeFrom[i] <= s.row) {
+				slot = int(i);
+				break;
+			}
+		}
+		if (slot < 0) {
+			slot = int(freeFrom.size());
+			freeFrom.push_back(0);
+		}
+		freeFrom[size_t(slot)] = s.row + s.count + 1;
+		for (int j = 0; j < s.count; ++j) clip.cells.push_back({ s.row + j, slot, s.first[j], s.state });
+	}
+	clip.slots = int(freeFrom.size());
+}
+
+ClipData straightClip(const std::vector<Frame>& frames, const std::vector<Life>& lives, int rows)
+{
+	ClipData clip;
+	clip.rows = rows;
+	std::vector<Segment> segments;
+	for (const Life& l : lives)
+		segments.push_back({ l.start, l.samples.data(), std::min(int(l.samples.size()), rows - l.start), 1.f });
+	place(clip, std::move(segments));
+	clip.ups.resize(size_t(rows), glm::vec3(0.f, 1.f, 0.f));
+	for (int r = 0; r < rows && r < int(frames.size()); ++r) clip.ups[size_t(r)] = frames[size_t(r)].up;
+	return clip;
+}
+
+/// One lap of a loop that repeats without a seam: the particles born in
+/// frames [first, first + length), each followed until it dies and wrapped
+/// back to the start as often as it takes. Row `length` repeats what row 0 of
+/// the next pass holds, so a particle crossing the seam has a frame to blend
+/// towards.
+ClipData loopClip(const std::vector<Frame>& frames, const std::vector<Life>& lives, int first, int length)
+{
+	ClipData clip;
+	clip.rows = length + 1;
+	std::vector<Segment> segments;
+	for (const Life& l : lives) {
+		if (l.start < first || l.start >= first + length) continue;
+		const int rel = l.start - first;
+		const int n = int(l.samples.size());
+		for (int k = 0; k * length < rel + n; ++k) {
+			const int from = std::max(rel, k * length);			// in frames from `first`
+			const int to = std::min(rel + n, (k + 1) * length + 1);	// one past, the seam's row included
+			if (to <= from) continue;
+			segments.push_back({ from - k * length, l.samples.data() + (from - rel), to - from, float(k + 1) });
+		}
+	}
+	place(clip, std::move(segments));
+	clip.ups.resize(size_t(clip.rows), glm::vec3(0.f, 1.f, 0.f));
+	for (int r = 0; r < clip.rows; ++r)
+		if (first + r < int(frames.size())) clip.ups[size_t(r)] = frames[size_t(first + r)].up;
+	return clip;
+}
+
+struct ClipRef {
+	int row = 0;	///< its first row in the track's texture, in frames
+	int frames = 0;	///< how many frames a pass plays
+	int rows = 0;	///< rows stored
+	bool used = false;
+};
+
+json clipJson(const ClipRef& c) { return { { "row", c.row }, { "frames", c.frames }, { "rows", c.rows } }; }
+
+struct ParticleTrackOut {
+	const Track* track = nullptr;
+	int index = 0;
+	EmitterParams look;
+	std::string texture;
+	float stretch = 0.f;
+	bool live = false;	///< simulated as it plays (not a cache)
+	std::shared_ptr<const Model> mesh;
+	std::vector<Frame> frames;	///< the recording being made
+
+	std::vector<ClipData> clips;
+	std::vector<ClipRef> refs;	///< in step with `clips`
+	ClipRef linear;
+	struct RegionClips {
+		ClipRef intro, loop;
+	};
+	std::vector<RegionClips> regions;
+	int rows = 0;
+
+	ClipRef add(ClipData clip, int frames)
+	{
+		ClipRef ref{ rows, frames, clip.rows, true };
+		rows += clip.rows;
+		clips.push_back(std::move(clip));
+		refs.push_back(ref);
+		return ref;
+	}
+};
+
+void capture(const RenderList& list, std::vector<ParticleTrackOut>& tracks, bool liveOnly)
+{
+	for (ParticleTrackOut& t : tracks) {
+		if (liveOnly && !t.live) continue;
+		const glm::vec3 up = t.frames.empty() ? glm::vec3(0.f, 1.f, 0.f) : t.frames.back().up;
+		t.frames.emplace_back();
+		t.frames.back().up = up;
+	}
+	for (const ParticleBatch& b : list.batches) {
+		ParticleTrackOut* t = nullptr;
+		for (ParticleTrackOut& candidate : tracks)
+			if (candidate.track->id == b.trackId) t = &candidate;
+		if (!t || (liveOnly && !t->live) || b.first + b.count > list.particles.size()) continue;
+		Frame& f = t->frames.back();
+		if (f.particles.empty()) f.up = b.up;
+		for (size_t i = b.first; i < b.first + b.count; ++i) {
+			const ParticleVisual& v = list.particles[i];
+			Sample s;
+			s.id = v.id;
+			s.posSize = glm::vec4(v.pos, v.size);
+			s.color = v.color * b.tint;
+			if (t->mesh) {
+				const glm::quat q = meshParticleRotation(b.orient, v.vel, v.rotation, v.id, b.up);
+				s.turn = glm::vec4(q.x, q.y, q.z, q.w);
+			} else {
+				s.turn = glm::vec4(v.vel, v.rotation);
+			}
+			s.tile = v.frame;
+			s.erosion = v.erosion;
+			f.particles.push_back(s);
+		}
+	}
+}
+
+/// A part of the timeline that goes round: a looping stage, or the whole of a
+/// looping effect with a crossfade.
+struct Region {
+	int stage = -1;	///< -1 = the effect
+	float start = 0.f, end = 0.f, crossfade = 0.f;
+	float period = 0.f;	///< seconds a lap takes: the length less the crossfade
+	int loopFrames = 1;	///< frames in a lap
+	int loopFirst = 0;	///< the frame, from the loop's start, the kept lap begins at
+};
+
+void putTexel(std::vector<uint8_t>& out, size_t texel, const glm::vec4& v, bool full)
+{
+	if (full) {
+		const float f[4] = { finiteOr0(v.x), finiteOr0(v.y), finiteOr0(v.z), finiteOr0(v.w) };
+		std::memcpy(out.data() + texel * 16, f, 16);
+		return;
+	}
+	uint16_t h[4];
+	for (int i = 0; i < 4; ++i) h[i] = glm::packHalf1x16(std::clamp(finiteOr0(v[i]), -65504.f, 65504.f));
+	std::memcpy(out.data() + texel * 8, h, 8);
+}
+
+struct FileSet {
+	std::vector<GodotExportFile>& files;
+	std::map<std::string, std::string> keys;	///< name -> what it holds
+
+	/// Adds a file under `wanted`, or under a numbered name when another
+	/// file already has it. The same content under the same name is added once.
+	std::string add(const std::string& wanted, const std::string& key, const std::string& source, std::vector<uint8_t> bytes = {})
+	{
+		std::string name = wanted;
+		for (int n = 2;; ++n) {
+			auto it = keys.find(name);
+			if (it == keys.end()) break;
+			if (it->second == key) return name;
+			const fs::path p(wanted);
+			name = (p.parent_path() / (p.stem().string() + "_" + std::to_string(n) + p.extension().string())).generic_string();
+		}
+		keys[name] = key;
+		files.push_back({ name, source, std::move(bytes) });
+		return name;
+	}
+};
+
+/// Copies a model as it is, with the files a .gltf names beside it.
+std::string addModelCopy(FileSet& files, const std::string& path, std::vector<std::string>& warnings)
+{
+	const std::string name = files.add("models/" + safeFileName(path), "copy:" + path, path);
+	GltfFile gltf;
+	std::string error;
+	if (!readGltf(path, gltf, error)) return name;
+	for (const std::string& uri : gltfSideFiles(gltf.doc)) {
+		const fs::path rel(uri);
+		if (rel.is_absolute() || uri.find("..") != std::string::npos || safeFileName(uri) != rel.generic_string()) {
+			warnings.push_back(safeFileName(path) + " names " + uri + ", which is not a plain file beside it: copy it by hand");
+			continue;
+		}
+		const std::string side = (fs::path(path).parent_path() / rel).string();
+		files.add("models/" + uri, "copy:" + side, side);
+	}
+	return name;
+}
+
+} // namespace
+
+bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& name, const GodotExportOptions& options,
+	GodotBundle& out, std::string& error)
+{
+	out = GodotBundle();
+	const float fps = options.fps;
+	if (!(fps >= 1.f && fps <= 240.f)) {
+		error = "fps must be between 1 and 240";
+		return false;
+	}
+	const float duration = std::max(0.f, effect.duration);
+	const float dt = 1.f / fps;
+	FileSet files{ out.files, {} };
+	json tracksJson = json::array();
+	glm::vec3 boundsMin(1e30f), boundsMax(-1e30f);
+	auto grow = [&](const glm::vec3& lo, const glm::vec3& hi) {
+		boundsMin = glm::min(boundsMin, lo);
+		boundsMax = glm::max(boundsMax, hi);
+	};
+
+	// ---- the loops ----
+	std::vector<Region> regions;
+	for (size_t i = 0; i < effect.stages.size(); ++i) {
+		const float start = effect.stages[i].start, end = effect.stageEnd(int(i));
+		if (!effect.stages[i].loop || end - start <= 1e-3f) continue;
+		regions.push_back({ int(i), start, end, effect.stageCrossfade(int(i)) });
+	}
+	if (regions.empty() && effect.loop && effect.effectCrossfade() > 0.f && duration > 1e-3f)
+		regions.push_back({ -1, 0.f, duration, effect.effectCrossfade() });
+	for (Region& r : regions) {
+		r.period = std::max(dt, r.end - r.start - r.crossfade);
+		r.loopFrames = std::max(1, int(std::lround(r.period * fps)));
+		r.loopFirst = int(std::ceil(r.period * fps - 1e-3f));
+	}
+
+	// ---- particle tracks ----
+	std::vector<ParticleTrackOut> particles;
+	for (size_t i = 0; i < effect.tracks.size(); ++i) {
+		const Track& t = effect.tracks[i];
+		if (!effect.audible(t)) continue;
+		ParticleTrackOut p;
+		p.track = &t;
+		p.index = int(i);
+		if (const auto* live = t.as<ParticleTrackData>()) {
+			p.look = live->emitter;
+			p.texture = live->emitter.texture;
+			p.stretch = live->emitter.stretch;
+			p.live = true;
+		} else if (const auto* baked = t.as<BakedParticleTrackData>()) {
+			p.look = baked->source;
+			p.texture = baked->texture;
+			p.stretch = baked->stretch;
+		} else {
+			continue;
+		}
+		if (!p.look.mesh.empty()) {
+			std::string why;
+			p.mesh = assets.model(p.look.mesh, &why);
+			if (!p.mesh) out.warnings.push_back(t.name + ": " + why + "; drawn as sprites");
+		}
+		p.regions.resize(regions.size());
+		particles.push_back(std::move(p));
+	}
+
+	RenderList list;
+	// The timeline played straight through.
+	const int linearFrames = int(std::floor(duration * fps + 1e-4f)) + 1;
+	{
+		EffectPlayer player;
+		player.bind(&effect, &assets);
+		for (int i = 0; i < linearFrames; ++i) {
+			player.seek(std::min(float(i) * dt, duration));
+			list.clear();
+			player.collect(list);
+			capture(list, particles, false);
+		}
+		for (const auto& [id, why] : player.problems()) {
+			const Track* t = effect.find(id);
+			out.warnings.push_back((t ? t->name : std::string("track")) + ": " + why);
+		}
+		for (ParticleTrackOut& p : particles) {
+			p.linear = p.add(straightClip(p.frames, livesOf(p.frames, 0, linearFrames), linearFrames), linearFrames);
+			p.frames.clear();
+		}
+	}
+	// Each loop, as the player goes round it.
+	for (size_t ri = 0; ri < regions.size(); ++ri) {
+		const Region& r = regions[ri];
+		const int windowEnd = r.loopFirst + r.loopFrames;
+		const int cap = windowEnd + std::max(1, int(options.maxLoopTail * fps));
+		EffectPlayer player;
+		player.bind(&effect, &assets);
+		player.seek(r.start);
+		player.play();
+		std::vector<std::unordered_map<uint32_t, int>> born(particles.size());	// id -> the frame it appeared
+		bool capped = false;
+		for (int i = 0;; ++i) {
+			if (i > 0) player.advance(dt);
+			list.clear();
+			player.collect(list);
+			capture(list, particles, true);
+			// Go on until everything born up to the kept lap's end is gone.
+			bool waiting = false;
+			for (size_t pi = 0; pi < particles.size(); ++pi) {
+				if (!particles[pi].live) continue;
+				for (const Sample& s : particles[pi].frames.back().particles) {
+					const int at = born[pi].emplace(s.id, i).first->second;
+					waiting = waiting || at < windowEnd;
+				}
+			}
+			if (i >= windowEnd && !waiting) break;
+			if (i >= cap) {
+				capped = true;
+				break;
+			}
+		}
+		if (capped)
+			out.warnings.push_back("a loop from " + std::to_string(r.start) + " s has particles that outlive "
+				+ std::to_string(options.maxLoopTail) + " s: they are cut short");
+		for (ParticleTrackOut& p : particles) {
+			if (!p.live) continue;
+			const int recorded = int(p.frames.size());
+			const std::vector<Life> lives = livesOf(p.frames, 0, recorded);
+			p.frames.resize(size_t(std::max(recorded, windowEnd + 1)));	// the seam's row may be past the end
+			if (!lives.empty()) {
+				// The first laps as they played, less what the kept lap takes over.
+				std::vector<Life> before;
+				int last = r.loopFirst;
+				for (const Life& l : lives) {
+					if (l.start >= r.loopFirst) continue;
+					before.push_back(l);
+					last = std::max(last, l.end());
+				}
+				const int introRows = last + 1;	// an empty row ends it
+				p.regions[ri].intro = p.add(straightClip(p.frames, before, introRows), introRows);
+				p.regions[ri].loop = p.add(loopClip(p.frames, lives, r.loopFirst, r.loopFrames), r.loopFrames);
+			}
+			p.frames.clear();
+		}
+	}
+
+	// ---- the tracks, in the effect's order ----
+	const size_t texelBytes = options.fullFloat ? 16 : 8;
+	for (size_t i = 0; i < effect.tracks.size(); ++i) {
+		const Track& t = effect.tracks[i];
+		if (!effect.audible(t)) continue;
+		json j = { { "index", i }, { "id", t.id }, { "name", t.name }, { "start", seconds(t.start) }, { "end", seconds(t.end) },
+			{ "blend", toString(t.blend) } };
+
+		if (t.type() == TrackType::Particles || t.type() == TrackType::BakedParticles) {
+			ParticleTrackOut* p = nullptr;
+			for (ParticleTrackOut& candidate : particles)
+				if (candidate.track == &t) p = &candidate;
+			if (!p) continue;
+			int slots = 0;
+			for (const ClipData& c : p->clips) slots = std::max(slots, c.slots);
+			j["type"] = "particles";
+			j["cache"] = !p->live;
+			j["orient"] = toString(p->look.orient);
+			j["shading"] = toString(p->look.shading);
+			j["stretch"] = p->stretch;
+			j["emissive"] = p->look.emissive;
+			j["tiles"] = { std::clamp(p->look.tilesX, 1, 64), std::clamp(p->look.tilesY, 1, 64) };
+			j["softEdge"] = p->look.softEdge;
+			j["slots"] = slots;
+			if (p->mesh) {
+				j["mesh"] = addModelCopy(files, p->mesh->path, out.warnings);
+			} else {
+				std::string why;
+				const auto image = assets.texture(p->texture, &why);
+				if (image && image->width > 0 && image->height > 0) {
+					const std::string key = isBuiltinParticleTexture(p->texture) ? "builtin:" + p->texture
+																			 : "texture:" + assets.resolve(p->texture);
+					const std::string file = "textures/" + slug(fs::path(p->texture).stem().string()) + ".png";
+					j["texture"] = files.add(file, key, {}, encodePng(image->rgba, uint32_t(image->width), uint32_t(image->height)));
+				} else {
+					out.warnings.push_back(t.name + ": no texture " + p->texture + (why.empty() ? "" : " (" + why + ")"));
+				}
+			}
+			if (slots > 0) {
+				const int width = slots + 1, height = p->rows * 4;
+				if (width > 16384 || height > 16384) {
+					error = t.name + ": its particle data would need a " + std::to_string(width) + " x " + std::to_string(height)
+						+ " texture; lower the fps or shorten the effect";
+					return false;
+				}
+				if (width > 4096 || height > 4096)
+					out.warnings.push_back(t.name + ": its particle data is a " + std::to_string(width) + " x "
+						+ std::to_string(height) + " texture, more than some phones take");
+				std::vector<uint8_t> texels(size_t(width) * size_t(height) * texelBytes, 0);
+				glm::vec3 lo(1e30f), hi(-1e30f);
+				for (size_t c = 0; c < p->clips.size(); ++c) {
+					const ClipData& clip = p->clips[c];
+					const int row0 = p->refs[c].row;
+					for (int r = 0; r < clip.rows; ++r)
+						putTexel(texels, size_t((row0 + r) * 4) * size_t(width), glm::vec4(clip.ups[size_t(r)], 0.f), options.fullFloat);
+					for (const Cell& cell : clip.cells) {
+						const size_t at = size_t((row0 + cell.row) * 4) * size_t(width) + size_t(cell.slot + 1);
+						const Sample& s = cell.sample;
+						putTexel(texels, at, s.posSize, options.fullFloat);
+						putTexel(texels, at + size_t(width), s.color, options.fullFloat);
+						putTexel(texels, at + size_t(width) * 2, s.turn, options.fullFloat);
+						putTexel(texels, at + size_t(width) * 3,
+							glm::vec4(s.tile, s.erosion, particleRandom(s.id), cell.state), options.fullFloat);
+						const glm::vec3 pos(finiteOr0(s.posSize.x), finiteOr0(s.posSize.y), finiteOr0(s.posSize.z));
+						const float reach = std::abs(finiteOr0(s.posSize.w)) * (p->mesh ? 2.f : 1.f)
+							* (1.f + std::max(0.f, p->stretch) * (p->mesh ? 0.f : glm::length(glm::vec3(s.turn))));
+						lo = glm::min(lo, pos - reach);
+						hi = glm::max(hi, pos + reach);
+					}
+				}
+				if (p->mesh) {
+					// a mesh particle reaches as far as its model does
+					const float r = glm::length(glm::max(glm::abs(p->mesh->boundsMin), glm::abs(p->mesh->boundsMax)));
+					const glm::vec3 centre = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f * std::max(1.f, r);
+					lo = centre - half;
+					hi = centre + half;
+				}
+				grow(lo, hi);
+				j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
+				const size_t offset = pad4(out.block);
+				out.block.insert(out.block.end(), texels.begin(), texels.end());
+				j["data"] = { { "offset", offset }, { "width", width }, { "height", height },
+					{ "format", options.fullFloat ? "rgbaf" : "rgbah" } };
+				j["linear"] = clipJson(p->linear);
+				json rj = json::array();
+				for (const auto& rc : p->regions) {
+					if (rc.loop.used) rj.push_back({ { "intro", clipJson(rc.intro) }, { "loop", clipJson(rc.loop) } });
+					else rj.push_back(nullptr);
+				}
+				j["regions"] = rj;
+			}
+			tracksJson.push_back(std::move(j));
+		} else if (const auto* m = t.as<MeshTrackData>()) {
+			std::string why;
+			const auto model = assets.model(m->model, &why);
+			if (!model) {
+				out.warnings.push_back(t.name + ": " + (m->model.empty() ? "no model" : why));
+				continue;
+			}
+			const float length = std::max(0.f, t.length());
+			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
+			std::vector<float> times(static_cast<size_t>(frames));
+			for (int f = 0; f < frames; ++f) times[size_t(f)] = std::min(float(f) * dt, length);
+
+			// The clips, as the player blends them.
+			int a = -1;
+			if (m->clipA.empty()) a = model->animations.empty() ? -1 : 0;
+			else if (m->clipA != "-") a = model->findAnimation(m->clipA);
+			const int b = m->clipB.empty() || m->clipB == "-" ? -1 : model->findAnimation(m->clipB);
+			std::set<int> moving;
+			for (int clip : { a, b }) {
+				if (clip < 0) continue;
+				for (const AnimChannel& ch : model->animations[size_t(clip)].channels)
+					if (ch.node >= 0 && size_t(ch.node) < model->nodes.size()) moving.insert(ch.node);
+			}
+			std::vector<GltfBakedNode> baked;
+			for (int node : moving) baked.push_back({ node, {}, {}, {} });
+			auto clipTime = [&](int clip, float local) {
+				const float dur = model->animations[size_t(clip)].duration;
+				float at = m->clipOffset + local * m->speed;
+				if (dur <= 0.f) return 0.f;
+				if (m->loop) {
+					at = std::fmod(at, dur);
+					if (at < 0.f) at += dur;
+				} else {
+					at = std::clamp(at, 0.f, dur);
+				}
+				return at;
+			};
+			std::vector<NodePose> pose, poseB;
+			std::vector<float> samples;	// position, rotation (xyzw), scale, tint
+			glm::quat lastTurn(1.f, 0.f, 0.f, 0.f);
+			glm::vec3 lo(1e30f), hi(-1e30f);
+			for (int f = 0; f < frames; ++f) {
+				const float local = times[size_t(f)];
+				if (!baked.empty()) {
+					pose = model->restPose();
+					if (a >= 0) model->sample(a, clipTime(a, local), pose);
+					const float w = std::clamp(m->clipBlend.eval(local), 0.f, 1.f);
+					if (b >= 0 && w > 0.f) {
+						poseB = model->restPose();
+						model->sample(b, clipTime(b, local), poseB);
+						Model::blend(pose, poseB, w);
+					}
+					for (GltfBakedNode& n : baked) {
+						const NodePose& np = pose[size_t(n.node)];
+						glm::vec4 q(np.r.x, np.r.y, np.r.z, np.r.w);
+						if (!n.rotation.empty() && glm::dot(n.rotation.back(), q) < 0.f) q = -q;
+						n.translation.push_back(np.t);
+						n.rotation.push_back(q);
+						n.scale.push_back(np.s);
+					}
+				}
+				const glm::vec3 pos = t.transform.position.eval(local);
+				const glm::vec3 r = glm::radians(t.transform.rotation.eval(local));
+				const glm::vec3 scale = t.transform.scale.eval(local);
+				glm::quat turn = glm::quat_cast(glm::mat3(glm::eulerAngleYXZ(r.y, r.x, r.z)));
+				if (glm::dot(turn, lastTurn) < 0.f) turn = -turn;
+				lastTurn = turn;
+				glm::vec4 tint = t.tint.eval(local);
+				tint.a *= t.envelope(local);
+				for (float v : { pos.x, pos.y, pos.z, turn.x, turn.y, turn.z, turn.w, scale.x, scale.y, scale.z, tint.r, tint.g,
+						 tint.b, tint.a })
+					samples.push_back(finiteOr0(v));
+				// Bounds: the model's box, moved by the track; half as much
+				// again for what an animation adds.
+				const glm::mat4 xform = t.transform.eval(local);
+				const glm::vec3 c = (model->boundsMin + model->boundsMax) * 0.5f, h = (model->boundsMax - model->boundsMin) * 0.75f;
+				for (int corner = 0; corner < 8; ++corner) {
+					const glm::vec3 p = c + h * glm::vec3(corner & 1 ? 1.f : -1.f, corner & 2 ? 1.f : -1.f, corner & 4 ? 1.f : -1.f);
+					const glm::vec3 w = glm::vec3(xform * glm::vec4(p, 1.f));
+					lo = glm::min(lo, w);
+					hi = glm::max(hi, w);
+				}
+			}
+			grow(lo, hi);
+
+			j["type"] = "mesh";
+			if (baked.empty()) {
+				j["scene"] = addModelCopy(files, model->path, out.warnings);
+				j["clip"] = "";
+			} else {
+				std::vector<uint8_t> bytes;
+				bool binary = false;
+				if (!rewriteGltfAnimation(model->path, times, baked, bytes, binary, why)) {
+					out.warnings.push_back(t.name + ": " + why);
+					continue;
+				}
+				const std::string file = "models/" + slug(name) + "_" + slug(t.name) + "_" + std::to_string(t.id)
+					+ (binary ? ".glb" : ".gltf");
+				j["scene"] = files.add(file, "baked:" + file, {}, std::move(bytes));
+				j["clip"] = "fx";
+				// a .gltf still names its buffers and images beside it
+				GltfFile source;
+				if (!binary && readGltf(model->path, source, why)) {
+					for (const std::string& uri : gltfSideFiles(source.doc)) {
+						if (fs::path(uri).is_absolute() || uri.find("..") != std::string::npos) {
+							out.warnings.push_back(t.name + ": " + uri + " is not beside its model: copy it by hand");
+							continue;
+						}
+						const std::string side = (fs::path(model->path).parent_path() / uri).string();
+						files.add("models/" + uri, "copy:" + side, side);
+					}
+				}
+			}
+			j["unlit"] = m->unlit;
+			j["emissive"] = m->emissive;
+			j["glass"] = std::isnan(m->glass) ? 0.f : std::clamp(m->glass, 0.f, 1.f);
+			j["frost"] = std::isnan(m->frost) ? 0.f : std::clamp(m->frost, 0.f, 1.f);
+			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
+			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 14 } };
+			tracksJson.push_back(std::move(j));
+		} else if (const auto* snd = t.as<SoundTrackData>()) {
+			if (snd->file.empty()) continue;
+			const std::string path = assets.resolve(snd->file);
+			if (!fileExists(path)) {
+				out.warnings.push_back(t.name + ": missing " + snd->file);
+				continue;
+			}
+			const std::string ext = lowerExtension(path);
+			if (ext != ".wav" && ext != ".ogg" && ext != ".mp3")
+				out.warnings.push_back(t.name + ": Godot imports .wav, .ogg and .mp3 sounds, not " + ext);
+			const float length = std::max(0.f, t.length());
+			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
+			std::vector<float> volume;
+			for (int f = 0; f < frames; ++f) {
+				const float local = std::min(float(f) * dt, length);
+				volume.push_back(finiteOr0(std::max(0.f, snd->volume.eval(local)) * t.envelope(local)));
+			}
+			j["type"] = "sound";
+			j["file"] = files.add("sounds/" + safeFileName(path), "copy:" + path, path);
+			j["pitch"] = snd->pitch;
+			j["loop"] = snd->loop;
+			j["volume"] = { { "offset", appendFloats(out.block, volume) }, { "count", frames } };
+			tracksJson.push_back(std::move(j));
+		}
+	}
+
+	// ---- events, stages, loops ----
+	json events = json::array();
+	{
+		struct Fired {
+			float time;
+			const Track* track;
+			const EventKey* key;
+		};
+		std::vector<Fired> fired;
+		for (const Track& t : effect.tracks) {
+			const auto* ev = t.as<EventTrackData>();
+			if (!ev || !effect.audible(t)) continue;
+			for (const EventKey& k : ev->events) {
+				const float at = t.start + k.time;
+				if (k.time < 0.f || at >= t.end) continue;
+				fired.push_back({ at, &t, &k });
+			}
+		}
+		std::stable_sort(fired.begin(), fired.end(), [](const Fired& a, const Fired& b) { return a.time < b.time; });
+		for (const Fired& f : fired)
+			events.push_back({ { "time", seconds(f.time) }, { "name", f.key->name }, { "payload", f.key->payload }, { "track", f.track->id } });
+	}
+	json stages = json::array();
+	for (size_t i = 0; i < effect.stages.size(); ++i)
+		stages.push_back({ { "name", effect.stages[i].name }, { "start", seconds(effect.stages[i].start) },
+			{ "end", seconds(effect.stageEnd(int(i))) }, { "loop", effect.stages[i].loop },
+			{ "crossfade", seconds(effect.stageCrossfade(int(i))) } });
+	json regionsJson = json::array();
+	for (const Region& r : regions)
+		regionsJson.push_back({ { "stage", r.stage }, { "start", seconds(r.start) }, { "end", seconds(r.end) },
+			{ "crossfade", seconds(r.crossfade) }, { "period", seconds(r.period) }, { "loopStart", seconds(float(r.loopFirst) * dt) } });
+
+	if (boundsMin.x > boundsMax.x) boundsMin = boundsMax = glm::vec3(0.f);
+	out.manifest = { { "format", "fxforge.godot" }, { "version", kGodotBundleVersion }, { "name", effect.name },
+		{ "duration", seconds(duration) }, { "loop", effect.loop }, { "loopCrossfade", seconds(effect.effectCrossfade()) }, { "fps", fps },
+		{ "aabb", { boundsMin.x, boundsMin.y, boundsMin.z, boundsMax.x, boundsMax.y, boundsMax.z } },
+		{ "stages", stages }, { "regions", regionsJson }, { "events", events }, { "tracks", tracksJson } };
+	pad4(out.block);
+	return true;
+}
+
+bool writeGodotBundle(const GodotBundle& bundle, const std::string& dir, const std::string& name,
+	std::vector<std::string>& written, std::string& error)
+{
+	std::error_code ec;
+	const fs::path root(dir.empty() ? "." : dir);
+	fs::create_directories(root, ec);
+	auto put = [&](const fs::path& path, const void* data, size_t size) {
+		fs::create_directories(path.parent_path(), ec);
+		std::ofstream f(path, std::ios::binary | std::ios::trunc);
+		if (f && size) f.write(static_cast<const char*>(data), std::streamsize(size));
+		if (!f) {
+			error = "cannot write " + path.string();
+			return false;
+		}
+		return true;
+	};
+
+	const std::string text = bundle.manifest.dump(-1, ' ', false, json::error_handler_t::replace);
+	std::vector<uint8_t> bytes = { 'F', 'X', 'G', 'D' };
+	putU32(bytes, kGodotBundleVersion);
+	putU32(bytes, uint32_t(text.size()));
+	putU32(bytes, uint32_t(bundle.block.size()));
+	bytes.insert(bytes.end(), text.begin(), text.end());
+	bytes.insert(bytes.end(), bundle.block.begin(), bundle.block.end());
+	const fs::path main = root / (name + ".fxbaked");
+	if (!put(main, bytes.data(), bytes.size())) return false;
+	written.push_back(main.generic_string());
+
+	for (const GodotExportFile& file : bundle.files) {
+		const fs::path to = root / fs::path(file.name);
+		if (file.source.empty()) {
+			if (!put(to, file.bytes.data(), file.bytes.size())) return false;
+		} else {
+			fs::create_directories(to.parent_path(), ec);
+			if (fs::equivalent(file.source, to, ec)) {
+				written.push_back(to.generic_string());
+				continue;
+			}
+			ec.clear();
+			fs::copy_file(file.source, to, fs::copy_options::overwrite_existing, ec);
+			if (ec) {
+				error = "cannot copy " + file.source + " to " + to.string();
+				return false;
+			}
+		}
+		written.push_back(to.generic_string());
+	}
+	return true;
+}
+
+bool readGodotBundle(const std::string& path, json& manifest, std::vector<uint8_t>& block, std::string& error)
+{
+	std::vector<uint8_t> bytes;
+	if (!readFile(path, bytes)) {
+		error = "cannot read " + path;
+		return false;
+	}
+	if (bytes.size() < 16 || std::memcmp(bytes.data(), "FXGD", 4) != 0) {
+		error = path + " is not a baked effect";
+		return false;
+	}
+	const size_t textSize = getU32(bytes, 8), blockSize = getU32(bytes, 12);
+	if (getU32(bytes, 4) != kGodotBundleVersion || textSize > bytes.size() - 16 || blockSize > bytes.size() - 16 - textSize) {
+		error = path + " is damaged, or from another version";
+		return false;
+	}
+	manifest = json::parse(bytes.begin() + 16, bytes.begin() + long(16 + textSize), nullptr, false);
+	if (manifest.is_discarded()) {
+		error = path + " has a damaged manifest";
+		return false;
+	}
+	block.assign(bytes.begin() + long(16 + textSize), bytes.begin() + long(16 + textSize + blockSize));
+	return true;
+}
+
+glm::vec4 godotTexel(const json& track, const std::vector<uint8_t>& block, int x, int y)
+{
+	const json& data = track["data"];
+	const size_t offset = data["offset"].get<size_t>();
+	const int width = data["width"].get<int>(), height = data["height"].get<int>();
+	if (x < 0 || y < 0 || x >= width || y >= height) return glm::vec4(0.f);
+	const size_t texel = size_t(y) * size_t(width) + size_t(x);
+	if (data["format"].get<std::string>() == "rgbaf") {
+		glm::vec4 v;
+		std::memcpy(&v, block.data() + offset + texel * 16, 16);
+		return v;
+	}
+	uint16_t h[4];
+	std::memcpy(h, block.data() + offset + texel * 8, 8);
+	return glm::vec4(glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]), glm::unpackHalf1x16(h[3]));
+}
+
+} // namespace fx

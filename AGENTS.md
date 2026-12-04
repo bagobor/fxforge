@@ -90,6 +90,32 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   mouse and keyboard.
 - Compare the `vsd` and `classic` viewport backends with `--renderer`.
 
+## Godot export
+
+`build/fxtool export-godot FILE DIR [FPS]` bakes an effect into `DIR/<name>.fxbaked` (plus
+textures, models and sounds); the addon in `godot/addons/fxforge` plays it. The bake is
+`src/core/godot_export.cpp`, its tests `tests/godot_export_test.cpp`.
+
+- After changing the bake or the addon, compare Godot with `fxplay` at the same times and
+  camera (`fxplay --json` prints both; use `--renderer classic --no-grid`):
+
+```bash
+godot/export_samples.sh
+```
+
+```bash
+godot --headless --path godot --import
+```
+
+```bash
+godot --path godot --script res://demo/shot.gd -- effect=res://effects/fireball.fxbaked times=0.5,1,2 camera=0.556,1.227,-0.014,7.05,35,22 out=/tmp/godot_sheet.png
+```
+
+- `shot.gd` needs a window (no `--headless`: nothing is drawn then). `play=1` plays through
+  loops and stages instead of seeking, and `next=5,7` calls `next_stage()` after those frames.
+- The shaders in the addon are ports of `src/render/shaders/fx.slang`: change both together.
+- `godot/effects` and `godot/.godot` are generated and ignored by git.
+
 ## Conventions
 
 - Tabs for indentation; comments say why, not what.

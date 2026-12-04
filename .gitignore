@@ -2,3 +2,6 @@ build/
 .cache/
 *.fxbake.tmp
 .DS_Store
+# Godot demo project: its import cache, and the effects export_samples.sh bakes
+godot/.godot/
+godot/effects/
