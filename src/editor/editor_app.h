@@ -18,10 +18,17 @@
 #include "render/viewport_renderer.h"
 #include "render/vk_context.h"
 
+#include <functional>
+#include <future>
+#include <memory>
 #include <string>
 #include <vector>
 
 struct GLFWwindow;
+
+namespace sfx {
+class Reloader;
+}
 
 namespace fx {
 
@@ -55,6 +62,9 @@ struct EditorOptions {
 	/// "scroll D", "key NAME [shift|cmd|alt]...", "type TEXT", "wait N",
 	/// "shot FILE.png". Coordinates in window units, B 0 left 1 right 2 middle.
 	std::vector<std::string> input;
+	/// Shader hot reload (FXFORGE_HOT_RELOAD builds): the folder with
+	/// fx.slang. Empty: the source tree's, and only in interactive runs.
+	std::string shaderDir;
 };
 
 class EditorApp : public EditorServices {
@@ -101,8 +111,17 @@ private:
 	bool confirmDiscard(const std::string& action);
 	void bake();
 	void updateTitle();
-	/// Runs one scripted input step; false when it is malformed.
+	/// Runs one scripted input step; false when it is malformed or fails.
 	bool inputStep(const std::string& step, int& wait, std::string& shot);
+	// shader hot reload (no-ops without FXFORGE_HOT_RELOAD)
+	void startShaderReload(const EditorOptions& o);
+	/// Takes a finished cook of fx.slang, if there is one.
+	void pollShaders();
+	/// Takes the reloader `make` returns (or rethrows) and its first cook;
+	/// reload stays off if it throws.
+	void adoptShaders(const std::function<std::unique_ptr<sfx::Reloader>()>& make);
+	/// New pipelines from the reloader's package, or `errors` on screen.
+	void applyShaders(bool ok, const std::vector<std::string>& errors, bool announce);
 
 	GLFWwindow* m_window = nullptr;
 	vk::Context m_ctx;
@@ -128,6 +147,7 @@ private:
 
 	// input
 	bool m_liveInput = true;	///< false in timed runs: only scripted input
+	bool m_scriptRunning = false;	///< scripted input steps are left to run
 	glm::vec2 m_mouse{ 0.f };
 	Modifiers m_mods;
 	View* m_capture = nullptr;
@@ -145,6 +165,11 @@ private:
 	std::vector<std::string> m_openChoices;
 	float m_fps = 0.f;
 	std::string m_title;
+
+	// shader hot reload
+	std::future<std::unique_ptr<sfx::Reloader>> m_shaderStart;	///< its first cook, off the main thread
+	std::unique_ptr<sfx::Reloader> m_shaders;
+	std::vector<std::string> m_shaderErrors;	///< why the last change was not taken; on screen until one is
 };
 
 } // namespace fx

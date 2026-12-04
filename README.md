@@ -94,7 +94,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore`, `fxtool` and the tests, with no GPU or UI. `-DFXFORGE_RENDER_TESTS=ON` adds a test that draws offscreen with `fxplay`, `fxforge` and `fxtool`; it needs a Vulkan device (a software one such as lavapipe will do). `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
+`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore`, `fxtool` and the tests, with no GPU or UI. `-DFXFORGE_RENDER_TESTS=ON` adds a test that draws offscreen with `fxplay`, `fxforge` and `fxtool`; it needs a Vulkan device (a software one such as lavapipe will do). `-DFXFORGE_HOT_RELOAD=OFF` leaves out [shader hot reload](#shader-hot-reload), so the editor does not link the Slang compiler (for a release build); with the render tests on, a hot reload build also tests an edit and a broken edit of the shaders. `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
 
 ## Run
 
@@ -162,6 +162,12 @@ ctest --test-dir build --output-on-failure
 
 Select a particle track and press **Bake**. This writes `<effect>_<track>.fxbake` next to the saved effect and turns the track into a baked track. **Unbake** turns it back into the emitter it came from.
 
+### Shader hot reload
+
+The editor's shaders are in `src/render/shaders/fx.slang`. In a build with `FXFORGE_HOT_RELOAD` (on by default) the editor cooks that file itself when it starts, then again each time it or a module it imports is saved. A good cook swaps in new pipelines on the next frame. A failed one keeps the old pipelines drawing and lists the compiler's errors at the bottom of the viewport until a save compiles. Changes that would need new descriptor sets (a binding added, dropped or read in another stage, or a different push block) are refused with a message: restart the editor for those.
+
+`--shader-dir DIR` reloads from another folder's `fx.slang`, for example a copy to experiment on. Timed runs (`--frames`, `--screenshot`, `--headless`, ...) use the shaders built into the binary unless `--shader-dir` is given. With it they start from that `fx.slang` and then take changes only at `reload` steps of `--input`, so a capture is the same however fast the cooks are; the same goes for any run while its `--input` steps last.
+
 ### Command line
 
 Command-line runs can be repeated exactly, for captures and checks:
@@ -184,10 +190,8 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
-
-The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
-| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Coordinates are in window units. |
-
+| `--shader-dir DIR` | Reload the shaders from `DIR/fx.slang` when it changes (see [Shader hot reload](#shader-hot-reload)) |
+| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
 | `--seconds S` | Quit after S seconds of frames |
 | `--headless` | No window: the editor draws to an offscreen image and needs no display. Always a timed run. |
 | `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |
@@ -195,6 +199,8 @@ The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leave
 | `--fps N` | Frame rate of the video (default 30) |
 | `--list-commands` | Print the editor commands `--cmd` takes |
 | `--version`, `--help` | |
+
+The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 
 Timed runs (`--frames`, `--seconds`, `--screenshot`, `--record`, `--headless`) step at a fixed rate: 1/60 s, or the video's frame time when recording. They don't take the keyboard focus and they ignore real input.
 

@@ -140,6 +140,7 @@ if(FXFORGE_BUILD_TESTS)
 			-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/mcp_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_test.cmake)
 endif()
 
+option(FXFORGE_HOT_RELOAD "The editor recooks fx.slang when it changes (links Slang; turn off for a release build)" ON)
 option(FXFORGE_RENDER_TESTS "Also test drawing: needs a Vulkan device (a software one will do)" OFF)
 
 # ---------------------------------------------------------------------------
@@ -178,7 +179,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(SFX_BUILD_MTL OFF)
 	set(SFX_BUILD_VK ON)
 	set(SFX_BUILD_COOKER ON)
-	set(SFX_BUILD_RELOAD OFF)	# until the editor reloads shaders
+	set(SFX_BUILD_RELOAD ${FXFORGE_HOT_RELOAD})
 	FetchContent_Declare(slang_effects
 		GIT_REPOSITORY https://github.com/bagobor/slang-effects.git
 		GIT_TAG        fff1433379434c62619e59813cb8b081e3fea030)  # main: sfx_reload
@@ -274,6 +275,38 @@ if(FXFORGE_BUILD_EDITOR)
 	if(FXFORGE_VSD)
 		vsd_copy_shaders(fxforge)
 	endif()
+	# Shader hot reload: the editor cooks src/render/shaders/fx.slang itself
+	# (or a copy, --shader-dir) and swaps the pipelines when it changes.
+	if(FXFORGE_HOT_RELOAD)
+		target_link_libraries(fxforge PRIVATE sfx::reload)
+		target_compile_definitions(fxforge PRIVATE
+			FXFORGE_HOT_RELOAD=1
+			FXFORGE_SHADER_DIR="${FX_SHADER_DIR}")
+		set_target_properties(fxforge PROPERTIES BUILD_RPATH "${SLANG_ROOT}/lib")
+		if(WIN32)
+			# Next to fxforge.exe, which Windows searches before PATH (a Vulkan
+			# SDK there has a Slang of its own): slang-compiler.dll and the
+			# libraries and modules it loads from its own folder.
+			file(GLOB fx_slang_dlls "${SLANG_ROOT}/bin/*.dll")
+			file(GLOB fx_slang_modules LIST_DIRECTORIES true
+				"${SLANG_ROOT}/bin/slang-standard-module-*" "${SLANG_ROOT}/lib/slang-standard-module-*")
+			if(fx_slang_dlls)
+				add_custom_command(TARGET fxforge POST_BUILD
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different ${fx_slang_dlls} $<TARGET_FILE_DIR:fxforge>
+					VERBATIM)
+			else()
+				message(WARNING "No DLLs in ${SLANG_ROOT}/bin: put Slang's next to fxforge.exe for shader hot reload")
+			endif()
+			foreach(module ${fx_slang_modules})
+				if(IS_DIRECTORY "${module}")
+					get_filename_component(name "${module}" NAME)
+					add_custom_command(TARGET fxforge POST_BUILD
+						COMMAND ${CMAKE_COMMAND} -E copy_directory "${module}" "$<TARGET_FILE_DIR:fxforge>/${name}"
+						VERBATIM)
+				endif()
+			endforeach()
+		endif()
+	endif()
 
 	# fxplay: the effect alone, in a window or offscreen, with stills, contact
 	# sheets and video. No GUI library.
@@ -290,5 +323,14 @@ if(FXFORGE_BUILD_EDITOR)
 			COMMAND ${CMAKE_COMMAND} -DFXPLAY=$<TARGET_FILE:fxplay> -DFXFORGE=$<TARGET_FILE:fxforge>
 				-DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_test.cmake)
+		if(FXFORGE_HOT_RELOAD)
+			add_executable(image_diff tests/image_diff.cpp)
+			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})
+			target_link_libraries(image_diff PRIVATE fxcore)	# stb_image's implementation
+			add_test(NAME shader_reload
+				COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DIMAGE_DIFF=$<TARGET_FILE:image_diff>
+					-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/shader_reload_test
+					-P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shader_reload_test.cmake)
+		endif()
 	endif()
 endif()

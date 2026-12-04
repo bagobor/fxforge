@@ -59,6 +59,11 @@ public:
 	virtual void record(VkCommandBuffer cmd) = 0;
 
 	virtual size_t drawCalls() const = 0;
+
+	/// Hot reload: rebuilds what is drawn with fx.slang from a new cook of it
+	/// (see Renderer3D::reloadShaders). False, drawing on with the old
+	/// shaders, when it cannot.
+	virtual bool reloadShaders(const sfx::Package& package, std::string& error) = 0;
 };
 
 /// Grows the box mn..mx to hold everything in a render list; false when the

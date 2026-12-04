@@ -85,6 +85,7 @@ public:
 	const char* name() const override { return "vsd"; }
 	bool init(vk::Context& ctx, std::string& error) override;
 	void shutdown() override;
+	bool reloadShaders(const sfx::Package& package, std::string& error) override { return m_r3d.reloadShaders(package, error); }
 	void prepare(const ViewportFrame& frame) override;
 	void record(VkCommandBuffer cmd) override;
 	size_t drawCalls() const override { return m_r3d.drawCalls() + (m_renderer ? m_vsdDraws : 0); }
