@@ -6,7 +6,8 @@ Editor = {
 }
 
 -- With `anchor` (x, top, bottom, width of a field) the menu is that field's
--- drop-down list: under it and as wide, or over it when there is no room below.
+-- drop-down list: under it and as wide, or over it when there is more room
+-- there. A list taller than the room it gets scrolls (wheel, arrows).
 function Editor.menu(id, items, anchor)
 	Editor.menuId = id
 	-- The library's menu wears its light skin. Here it gets the editor's dark
@@ -25,19 +26,34 @@ function Editor.menu(id, items, anchor)
 	menu:show(Point(0, 0))
 	local area = gui.menu.area
 	local root = gui.root.area
+	local margin = 8
 	local x, y = area.position.x, area.position.y
-	local width = area.width
+	local width, height = area.width, area.height
+	-- the room the list may take, top and bottom
+	local top, bottom = margin, root.height - margin
+	local above = false
 	if anchor then
 		x = anchor.x
 		width = math.max(width, anchor.width)
-		y = anchor.bottom + 2
-		if y + area.height > root.height - 8 then y = anchor.top - area.height - 2 end
+		local below = bottom - (anchor.bottom + 2)
+		local over = (anchor.top - 2) - top
+		above = height > below and over > below
+		if above then bottom = anchor.top - 2 else top = anchor.bottom + 2 end
+	end
+	-- whole items only: the menu scrolls through the rest
+	local room = bottom - top
+	if height > room then
+		local row = menu.rowHeight
+		height = math.max(row, math.floor(room / row) * row)
+	end
+	if anchor then
+		y = above and bottom - height or top
 	end
 	-- a menu at the mouse or under a field can run past the right or bottom
 	-- edge: slide it back inside the window
-	x = math.max(0, math.min(x, root.width - 8 - width))
-	y = math.max(0, math.min(y, root.height - 8 - area.height))
-	gui.menu.area = Rect(Point(x, y), Size(width, area.height))
+	x = math.max(0, math.min(x, root.width - margin - width))
+	y = math.max(0, math.min(y, root.height - margin - height))
+	gui.menu.area = Rect(Point(x, y), Size(width, height))
 	gui.menu:addScriptEventHandler("On_MenuClicked", "Editor.onMenu()")
 end
 
