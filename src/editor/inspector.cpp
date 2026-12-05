@@ -183,18 +183,22 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 	case PropKind::Text:
 	case PropKind::Enum: {
 		const bool dropdown = prop.kind == PropKind::Enum || !prop.options.empty() || prop.isFile;
-		Box f = value;
-		if (dropdown && !prop.readOnly) {
-			const Box d{ value.x1 - 20.f, value.y0, value.x1, value.y1 };
-			p.roundRect(d, theme::header, theme::radius, theme::border);
-			p.text(d, "...", theme::text, Align::Center, true);
-			m_hits.push_back({ d, What::Dropdown, prop.id, 0 });
-			f.x1 = d.x0 - 2.f;
-		}
+		const bool list = dropdown && !prop.readOnly;
 		const std::string text = prop.kind == PropKind::Enum ? prop.options[size_t(getEnum(prop))] : getText(prop);
+		// A choice is a drop-down list: one box with a chevron, and a click
+		// anywhere on it opens the list under it. A text that also has
+		// choices (a file) keeps its typing; its chevron opens the list.
+		Box f = value;
+		const Box d{ value.x1 - 20.f, value.y0, value.x1, value.y1 };
+		if (list && prop.kind != PropKind::Enum) f.x1 = d.x0;
 		drawField(p, f, prop, 0, text, !prop.readOnly && prop.kind == PropKind::Text);
-		if (prop.kind == PropKind::Enum && !prop.readOnly)
-			m_hits.push_back({ f, What::Dropdown, prop.id, 0 });
+		if (list) {
+			if (prop.kind != PropKind::Enum)
+				p.roundRect(d, theme::field, theme::radius, theme::border);
+			const glm::vec2 c{ (d.x0 + d.x1) * 0.5f, (d.y0 + d.y1) * 0.5f };
+			p.polyline({ { c.x - 4.f, c.y - 2.f }, { c.x, c.y + 2.f }, { c.x + 4.f, c.y - 2.f } }, theme::dim, 1.5f);
+			m_hits.push_back({ prop.kind == PropKind::Enum ? value : d, What::Dropdown, prop.id, 0 });
+		}
 		break;
 	}
 	default: {
@@ -415,7 +419,8 @@ void Inspector::mouseDown(const MouseEvent& e)
 			m_app.status("No choices found for " + prop->label, true);
 			break;
 		}
-		m_app.showMenu("inspector.choice", m_menuChoices);
+		// under the whole value, chevron included
+		m_app.showDropdown("inspector.choice", m_menuChoices, { m_area.x0 + kLabelWidth, hit->box.y0, hit->box.x1, hit->box.y1 });
 		break;
 	}
 	case What::Field:

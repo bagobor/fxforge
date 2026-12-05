@@ -25,6 +25,12 @@
 
 namespace fx {
 
+#if defined(__APPLE__)
+// file_dialog_mac.mm
+Picked macSavePanel(void* parentWindow, const std::string& title, const std::string& accept,
+	const std::vector<FileFilter>& filters, const std::string& startDir, const std::string& defaultName, std::string& path);
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -133,8 +139,11 @@ Picked FileDialogs::save(const std::string& title, const std::string& accept, co
 	const std::string& startDir, const std::string& defaultName, std::string& path)
 {
 	if (!ready()) return Picked::Failed;
-	const std::vector<nfdu8filteritem_t> list = items(filters);
 	const std::string dir = existing(startDir);
+#if defined(__APPLE__)
+	return macSavePanel(glfwGetCocoaWindow(m_window), title, accept, filters, dir, defaultName, path);
+#else
+	const std::vector<nfdu8filteritem_t> list = items(filters);
 	nfdsavedialogu8args_t args = {};
 	args.filterList = list.empty() ? nullptr : list.data();
 	args.filterCount = nfdfiltersize_t(list.size());
@@ -145,6 +154,7 @@ Picked FileDialogs::save(const std::string& title, const std::string& accept, co
 	args.acceptLabel = accept.empty() ? nullptr : accept.c_str();
 	nfdu8char_t* chosen = nullptr;
 	return taken(NFD_SaveDialogU8_With(&chosen, &args), chosen, path, m_error);
+#endif
 }
 
 Picked FileDialogs::folder(const std::string& title, const std::string& accept, const std::string& startDir, std::string& path)

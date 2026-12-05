@@ -40,6 +40,9 @@ public:
 	/// A context menu at the mouse; the choice comes back through
 	/// View::menu with the same id.
 	virtual void showMenu(const std::string& id, const std::vector<std::string>& items) = 0;
+	/// The same list as the drop-down of the field at `anchor`: under it and
+	/// as wide.
+	virtual void showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor) = 0;
 	virtual void status(const std::string& message, bool error = false) = 0;
 	virtual void command(const std::string& name, const std::vector<std::string>& args = {}) = 0;
 	/// Files with one of the extensions, for file pickers (names relative

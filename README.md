@@ -131,7 +131,7 @@ ctest --test-dir build --output-on-failure
 - **Inspector**:
   - Drag a number to scrub it, or click it to type. Alt+wheel steps a value.
   - A field you click starts with its whole value selected, so typing replaces it. The arrows, Home and End move the caret, with Ctrl or Alt a word at a time, and Shift selects. Click to place the caret, drag to select, double-click to select everything. Cut, copy, paste and select all have their usual keys. Enter keeps the value and Esc drops it.
-  - The `...` button lists choices and files.
+  - A choice (blend, shape, shading) is a drop-down list: click the field and pick from the list under it. A file field has the same list behind its chevron, with the files beside the effect and `Browse...`.
   - The ◇ diamond keys the value at the playhead; shift-click clears the keys.
   - Click a property's label to edit its curve.
 - **Curves**:

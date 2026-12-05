@@ -222,6 +222,9 @@ gamegui.
   - The dialog library starts with the window, before the sound: on Windows the first one to
     start COM on a thread picks its mode, the sound library picks the multithreaded one, and a
     file dialog opened on such a thread hangs.
+  - On macOS the Save panel is the editor's own (`file_dialog_mac.mm`): it reads the panel's
+    name field as well as its URL, after a panel answered with the suggested name when another
+    had been typed.
   - Saving into another folder rewrites the relative names of the effect's files so they lead
     to the same files from there.
 - **Timeline**: a row per track (type chip, name, enable, solo), clip bars you drag to move or
@@ -230,7 +233,7 @@ gamegui.
   wheel zooms. Right-click opens duplicate / delete / move / bake / unbake.
 - **Inspector**: the selected track's properties (or the effect's): numbers (drag to scrub, click
   to type), text (both typed into `TextEdit`, `src/editor/text_edit.*`: caret, selection, word
-  jumps, clipboard), toggles, enums and files (a `...` menu), vectors, colours. Animatable
+  jumps, clipboard), toggles, enums and files (drop-down lists: gamegui's context menu placed under the field), vectors, colours. Animatable
   properties have a key diamond that keys the value at the playhead. Clicking the label opens the
   curve in the curve editor. Alt+wheel steps a value.
 - **Curve editor**: one polyline per component, keys you drag (cmd keeps the time), double-click

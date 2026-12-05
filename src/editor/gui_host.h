@@ -62,6 +62,10 @@ public:
 	bool key(int glfwKey, bool down);
 	bool character(unsigned codepoint);
 	void focusLost();
+	/// The gui draws a mouse cursor of its own. A window with a real mouse
+	/// already shows the system's, so it turns this one off; a scripted run
+	/// keeps it, to show in its pictures where the script's mouse is.
+	void showCursor(bool on);
 
 	/// The name of the topmost gamegui window under a point ("" for none).
 	std::string windowAt(float x, float y) const;
@@ -71,7 +75,8 @@ public:
 	void hideMenu();
 	/// Shows the context menu at the mouse; picking an item calls
 	/// fx.menu(id, index).
-	void showMenu(const std::string& id, const std::vector<std::string>& items);
+	/// At the mouse; with `anchor`, as that field's drop-down list.
+	void showMenu(const std::string& id, const std::vector<std::string>& items, const Box* anchor = nullptr);
 
 	bool exec(const std::string& lua, const std::string& chunkName = "editor");
 	gui::WindowBase* find(const std::string& name) const;

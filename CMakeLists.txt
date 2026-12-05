@@ -286,6 +286,16 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/curve_view.h src/editor/curve_view.cpp
 		src/editor/inspector.h src/editor/inspector.cpp
 		src/editor/viewport_view.h src/editor/viewport_view.cpp)
+	if(APPLE)
+		# the Save panel of macOS, see the file's head
+		target_sources(fxforge PRIVATE src/editor/file_dialog_mac.mm)
+		# Compiled by the C++ compiler as Objective-C++. Enabling the OBJCXX
+		# language instead would also change how the dependencies' .m files
+		# are built.
+		set_source_files_properties(src/editor/file_dialog_mac.mm PROPERTIES
+			LANGUAGE CXX COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc")
+		target_link_libraries(fxforge PRIVATE "-framework Cocoa" "-framework UniformTypeIdentifiers")
+	endif()
 	target_include_directories(fxforge PRIVATE src)
 	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw nfd)
 	target_compile_definitions(fxforge PRIVATE

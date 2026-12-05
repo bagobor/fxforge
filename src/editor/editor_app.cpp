@@ -205,6 +205,7 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 
 	if (!m_gui.init(m_ctx, { FXFORGE_DATA_DIR, GAMEGUI_DATA_DIR }, m_width, m_height, m_pixelScale, error))
 		return false;
+	m_gui.showCursor(!m_liveInput);	// the system's cursor is enough where there is one
 	m_gui.setCommandHandler([this](const std::string& name, const std::vector<std::string>& args) { command(name, args); });
 	m_gui.setDrawHandler([this](const std::string& panel, const Box& area) { draw(panel, area); });
 	if (!m_gui.loadLayout("editor/layout.xml")) {
@@ -710,6 +711,11 @@ void EditorApp::seek(float t)
 void EditorApp::showMenu(const std::string& id, const std::vector<std::string>& items)
 {
 	m_gui.showMenu(id, items);
+}
+
+void EditorApp::showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor)
+{
+	m_gui.showMenu(id, items, &anchor);
 }
 
 void EditorApp::status(const std::string& message, bool error)

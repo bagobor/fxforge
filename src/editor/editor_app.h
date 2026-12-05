@@ -89,6 +89,7 @@ public:
 	void seek(float t) override;
 	bool playing() const override { return m_player.playing(); }
 	void showMenu(const std::string& id, const std::vector<std::string>& items) override;
+	void showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor) override;
 	void status(const std::string& message, bool error = false) override;
 	void command(const std::string& name, const std::vector<std::string>& args = {}) override;
 	std::vector<std::string> listFiles(const std::vector<std::string>& extensions) override;
