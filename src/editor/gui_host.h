@@ -1,7 +1,9 @@
 #pragma once
 
-// Hosts gamegui on the editor's Vulkan context: its file system and log,
-// render device, renderer and System; translates GLFW input into gamegui
+// Hosts gamegui on the editor's Vulkan context, or on any gamegui render
+// device the caller makes (a WebGPU one in a browser build, compiled with
+// FXFORGE_NO_VULKAN): its file system and log, render device, renderer and
+// System; translates GLFW input into gamegui
 // events; and gives the layout's Lua scripts an `fx` table that calls back
 // into C++:
 //   fx.cmd(name, ...)   a toolbar or menu command
@@ -9,7 +11,9 @@
 //   fx.menu(id, index)  a context menu item was chosen (index from 0)
 
 #include "editor/draw2d.h"
+#ifndef FXFORGE_NO_VULKAN
 #include "render/vk_context.h"
+#endif
 
 #include <functional>
 #include <memory>
@@ -23,6 +27,8 @@ class Image;
 class Imageset;
 class Font;
 class WindowBase;
+struct RenderDevice;
+struct filesystem;
 namespace vulkan_platform { class RenderDeviceVulkan; }
 }
 
@@ -38,8 +44,16 @@ public:
 
 	/// `dataDirs`: searched in order for every GUI file (the editor's own
 	/// data first, then gamegui's skin, fonts and base widgets).
+#ifndef FXFORGE_NO_VULKAN
 	bool init(vk::Context& ctx, const std::vector<std::string>& dataDirs, int width, int height, float pixelScale,
 		std::string& error);
+#endif
+	/// Makes a render device that reads files through the host's file system.
+	using DeviceFactory = std::function<std::shared_ptr<gui::RenderDevice>(std::shared_ptr<gui::filesystem> fs)>;
+	/// Over a render device the caller makes and drives: it begins and ends
+	/// the device's frames itself, around update() and render().
+	bool init(const DeviceFactory& makeDevice, const std::vector<std::string>& dataDirs, int width, int height,
+		float pixelScale, std::string& error);
 	void shutdown();
 
 	void setCommandHandler(CommandFn f) { m_onCommand = std::move(f); }
@@ -49,11 +63,15 @@ public:
 	void resize(int width, int height);
 
 	// per frame, inside the context's render pass
+#ifndef FXFORGE_NO_VULKAN
 	void beginFrame(VkCommandBuffer cmd, uint32_t frameIndex, VkExtent2D extent);
+#endif
 	void update(float dt);	///< tick + draw (runs On_Draw handlers)
 	void render();			///< submits the GUI, running after-render callbacks
+#ifndef FXFORGE_NO_VULKAN
 	void endFrame();
 	VkCommandBuffer commandBuffer() const;
+#endif
 
 	// input, in window units; true when gamegui used it
 	bool mouseMove(float x, float y);
@@ -102,7 +120,8 @@ private:
 	struct Log;
 	std::shared_ptr<Fs> m_fs;
 	std::unique_ptr<Log> m_log;
-	std::shared_ptr<gui::vulkan_platform::RenderDeviceVulkan> m_device;
+	std::shared_ptr<gui::RenderDevice> m_device;
+	gui::vulkan_platform::RenderDeviceVulkan* m_vulkan = nullptr;	///< m_device, when init() made it
 	std::shared_ptr<gui::Renderer> m_renderer;
 	std::shared_ptr<gui::System> m_system;
 	std::unique_ptr<gui::Imageset> m_imageset;

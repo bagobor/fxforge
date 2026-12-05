@@ -7,6 +7,7 @@
 
 #include "core/player.h"
 #include "render/camera.h"
+#include "render/line_vertex.h"
 #include "render/vk_context.h"
 
 #include <functional>
@@ -23,11 +24,6 @@ class Effect;
 }
 
 namespace fx {
-
-struct LineVertex {
-	glm::vec3 pos;
-	glm::vec4 color;
-};
 
 /// The render pass Renderer3D's pipelines draw in.
 struct Renderer3DTarget {

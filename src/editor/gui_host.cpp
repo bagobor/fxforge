@@ -5,7 +5,9 @@
 
 #include <guilib/guilib.h>
 #include <guilib/src/menu.h>
+#ifndef FXFORGE_NO_VULKAN
 #include <guiplatform/renderer_vulkan.h>
+#endif
 
 #include <lua.h>
 #include <lualib.h>
@@ -178,15 +180,10 @@ bool translateKey(int key, gui::EventArgs::Keys& out)
 GuiHost::GuiHost() = default;
 GuiHost::~GuiHost() { shutdown(); }
 
+#ifndef FXFORGE_NO_VULKAN
 bool GuiHost::init(vk::Context& ctx, const std::vector<std::string>& dataDirs, int width, int height, float pixelScale,
 	std::string& error)
 {
-	m_width = width;
-	m_height = height;
-	m_pixelScale = pixelScale;
-	m_fs = std::make_shared<Fs>(dataDirs);
-	m_log = std::make_unique<Log>();
-
 	gui::vulkan_platform::VulkanInitInfo info;
 	info.physicalDevice = ctx.device().physical;
 	info.device = ctx.device().device;
@@ -195,9 +192,32 @@ bool GuiHost::init(vk::Context& ctx, const std::vector<std::string>& dataDirs, i
 	info.renderPass = ctx.renderPass();
 	info.framesInFlight = vk::Context::kFramesInFlight;
 	info.portabilitySwizzle = ctx.portabilitySwizzle();
-	m_device = std::make_shared<gui::vulkan_platform::RenderDeviceVulkan>(m_fs, info);
-	if (!m_device->isValid()) {
-		error = "gamegui Vulkan device could not be created";
+	auto make = [this, &info](std::shared_ptr<gui::filesystem> fs) -> std::shared_ptr<gui::RenderDevice> {
+		auto device = std::make_shared<gui::vulkan_platform::RenderDeviceVulkan>(fs, info);
+		if (!device->isValid())
+			return nullptr;
+		m_vulkan = device.get();
+		return device;
+	};
+	if (!init(make, dataDirs, width, height, pixelScale, error)) {
+		if (!m_device) error = "gamegui Vulkan device could not be created";
+		return false;
+	}
+	return true;
+}
+#endif
+
+bool GuiHost::init(const DeviceFactory& makeDevice, const std::vector<std::string>& dataDirs, int width, int height,
+	float pixelScale, std::string& error)
+{
+	m_width = width;
+	m_height = height;
+	m_pixelScale = pixelScale;
+	m_fs = std::make_shared<Fs>(dataDirs);
+	m_log = std::make_unique<Log>();
+	m_device = makeDevice(m_fs);
+	if (!m_device) {
+		error = "no gamegui render device";
 		return false;
 	}
 	m_device->setViewport({ 0, 0, unsigned(width), unsigned(height) });
@@ -250,6 +270,7 @@ void GuiHost::shutdown()
 		m_imageset.reset();
 		m_renderer.reset();
 		m_device.reset();
+		m_vulkan = nullptr;
 	}
 }
 
@@ -289,10 +310,12 @@ void GuiHost::resize(int width, int height)
 	m_system->handle_event(e);
 }
 
+#ifndef FXFORGE_NO_VULKAN
 void GuiHost::beginFrame(VkCommandBuffer cmd, uint32_t frameIndex, VkExtent2D extent)
 {
-	m_device->beginFrame(cmd, frameIndex, extent);
+	if (m_vulkan) m_vulkan->beginFrame(cmd, frameIndex, extent);
 }
+#endif
 
 void GuiHost::update(float dt)
 {
@@ -306,9 +329,14 @@ void GuiHost::render()
 	m_system->render();
 }
 
-void GuiHost::endFrame() { m_device->endFrame(); }
+#ifndef FXFORGE_NO_VULKAN
+void GuiHost::endFrame()
+{
+	if (m_vulkan) m_vulkan->endFrame();
+}
 
-VkCommandBuffer GuiHost::commandBuffer() const { return m_device->currentCommandBuffer(); }
+VkCommandBuffer GuiHost::commandBuffer() const { return m_vulkan ? m_vulkan->currentCommandBuffer() : VK_NULL_HANDLE; }
+#endif
 
 bool GuiHost::mouseMove(float x, float y)
 {
