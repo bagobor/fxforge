@@ -41,6 +41,7 @@ void usage()
 		"  --input \"STEPS\"      scripted input, ';'-separated, one step a frame:\n"
 		"                       move X Y | down B | up B | click X Y [B] [mods] |\n"
 		"                       dbl X Y | scroll D | key NAME [shift|cmd|ctrl|alt] |\n"
+		"                       keydown NAME | keyup NAME (a key held across steps) |\n"
 		"                       type TEXT | wait N | shot FILE.png |\n"
 		"                       copy FROM TO | reload [SECONDS] (next shader cook)\n"
 		"                       (window units; B 0 left, 1 right, 2 middle)\n"

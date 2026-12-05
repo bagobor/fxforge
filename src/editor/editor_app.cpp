@@ -1294,7 +1294,7 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		double d;
 		if (!(in >> d)) return false;
 		onScroll(d);
-	} else if (op == "key") {
+	} else if (op == "key" || op == "keydown" || op == "keyup") {
 		std::string name;
 		if (!(in >> name)) return false;
 		static const std::pair<const char*, int> named[] = { { "space", GLFW_KEY_SPACE }, { "enter", GLFW_KEY_ENTER },
@@ -1308,8 +1308,11 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 			key = std::toupper(static_cast<unsigned char>(name[0]));	// GLFW letters and digits are ASCII
 		if (key < 0) return false;
 		const int m = modsFrom();
-		onKey(key, GLFW_PRESS, m);
-		onKey(key, GLFW_RELEASE, m);
+		// keydown and keyup hold a key across other steps
+		if (op != "keyup")
+			onKey(key, GLFW_PRESS, m);
+		if (op != "keydown")
+			onKey(key, GLFW_RELEASE, m);
 	} else if (op == "type") {
 		std::string text;
 		std::getline(in, text);
@@ -1445,6 +1448,7 @@ void EditorApp::onKey(int key, int action, int mods)
 	if (key < 0) {
 		// focus lost
 		m_mods = {};
+		m_menuKeys.clear();
 		m_gui.focusLost();
 		return;
 	}
@@ -1452,11 +1456,23 @@ void EditorApp::onKey(int key, int action, int mods)
 		m_gui.key(key, action != GLFW_RELEASE);
 		return;
 	}
-	// An open list takes the keyboard, press and release: Enter chooses on
-	// the release, as a click does. The keys it has no use for go nowhere,
-	// so Delete or an arrow cannot change the effect behind the list.
+	// An open list takes the keyboard: Enter chooses on the release, as a
+	// click does. It gets a release only after its press: a key held since
+	// before the list opened (Space playing) would choose the item under the
+	// mouse when let go. The keys it has no use for go nowhere, so Delete or
+	// an arrow cannot change the effect behind the list.
+	const auto held = std::find(m_menuKeys.begin(), m_menuKeys.end(), key);
+	const bool pressedHere = held != m_menuKeys.end();
+	if (action == GLFW_RELEASE && pressedHere)
+		m_menuKeys.erase(held);
 	if (m_gui.menuVisible()) {
-		m_gui.key(key, action != GLFW_RELEASE);
+		if (action != GLFW_RELEASE) {
+			if (!pressedHere)
+				m_menuKeys.push_back(key);
+			m_gui.key(key, true);
+		} else if (pressedHere) {
+			m_gui.key(key, false);
+		}
 		return;
 	}
 	if (action == GLFW_RELEASE)

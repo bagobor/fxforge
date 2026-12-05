@@ -1,5 +1,6 @@
 # The inspector's drop-down list, end to end, in the editor offscreen: a list
-# longer than the window takes the keyboard (End, Enter), and while it is
+# longer than the window takes the keyboard (End, Enter); a key held since
+# before the list opened chooses nothing when let go; and while the list is
 # open a key it has no use for (Delete) leaves the effect alone.
 # Needs a Vulkan device.
 
@@ -17,23 +18,37 @@ foreach(i RANGE 1 40)
 	file(WRITE "${WORK_DIR}/effect/tex_${i}.png" "")
 endforeach()
 
-file(READ "${effect}" before)
-string(REGEX MATCHALL "\"type\":" tracks_before "${before}")
-list(LENGTH tracks_before tracks_before)
+function(run steps)
+	execute_process(
+		COMMAND "${FXFORGE}" "${effect}" --headless --mute --no-dialogs --select 0 --input "${steps}"
+		RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+	if(NOT code EQUAL 0)
+		message(FATAL_ERROR "fxforge failed (${code}):\n${out}\n${err}")
+	endif()
+	set(out "${out}\n${err}" PARENT_SCOPE)
+endfunction()
 
-# At 1440x900 with the first track selected: the wheel scrolls the inspector
-# to its end, where the texture field's chevron is at (1418, 540).
-set(open "move 1300 500; scroll -30; click 1418 540")
-execute_process(
-	COMMAND "${FXFORGE}" "${effect}" --headless --mute --no-dialogs --select 0
-		--input "${open}; key end; key enter; ${open}; key delete; key esc; key s ctrl"
-	RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(NOT code EQUAL 0)
-	message(FATAL_ERROR "fxforge failed (${code}):\n${out}\n${err}")
+# The file as the editor saves it, untouched: what the run below must give
+# back, apart from the first track's texture.
+run("key s ctrl")
+file(READ "${effect}" before)
+string(FIND "${before}" "\"texture\": \"smoke\"" first)
+if(first EQUAL -1)
+	message(FATAL_ERROR "fire_fountain's first track no longer has the smoke texture this test expects")
 endif()
 
+# At 1440x900 with the first track selected: the wheel scrolls the inspector
+# to its end, where the texture field's chevron is at (1418, 540). The list
+# opens over the field, so (1300, 300) is on one of its items.
+set(open "move 1300 500; scroll -30; click 1418 540")
+run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyup space; key delete; key esc; key s ctrl")
+
 file(READ "${effect}" after)
+# A track Delete took with the list open would take its texture too: say so
+# first.
+string(REGEX MATCHALL "\"type\":" tracks_before "${before}")
 string(REGEX MATCHALL "\"type\":" tracks_after "${after}")
+list(LENGTH tracks_before tracks_before)
 list(LENGTH tracks_after tracks_after)
 if(NOT tracks_after EQUAL tracks_before)
 	message(FATAL_ERROR "Delete with the list open changed the tracks: ${tracks_before} before, ${tracks_after} after")
@@ -41,7 +56,17 @@ endif()
 string(FIND "${after}" "\"texture\": \"tex_40.png\"" found)
 if(found EQUAL -1)
 	string(REGEX MATCH "\"texture\": \"[^\"]*\"" texture "${after}")
-	message(FATAL_ERROR "End and Enter in the texture list did not choose tex_40.png (first texture now: ${texture}). "
-		"Has the inspector's layout moved the texture field? Fit the coordinates in `open` again.\n${out}\n${err}")
+	message(FATAL_ERROR "the texture list did not end on tex_40.png (first texture now: ${texture}): "
+		"End and Enter chose another item, or letting go of Space chose the item under the mouse. "
+		"Has the inspector's layout moved the texture field? Fit the coordinates in `open` again.\n${out}")
 endif()
-message(STATUS "the texture list chose tex_40.png; ${tracks_after} tracks kept")
+# Everything else as it was: Delete with the list open removed no track,
+# key or event.
+string(REPLACE "\"texture\": \"tex_40.png\"" "\"texture\": \"smoke\"" restored "${after}")
+if(NOT restored STREQUAL before)
+	file(WRITE "${WORK_DIR}/before.fxeffect" "${before}")
+	file(WRITE "${WORK_DIR}/after.fxeffect" "${restored}")
+	message(FATAL_ERROR "the effect changed beyond the chosen texture (Delete with the list open?): "
+		"compare ${WORK_DIR}/before.fxeffect and ${WORK_DIR}/after.fxeffect")
+endif()
+message(STATUS "the texture list chose tex_40.png; nothing else changed")
