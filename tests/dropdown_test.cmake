@@ -2,7 +2,8 @@
 # longer than the window takes the keyboard (End, Enter); a key held since
 # before the list opened chooses nothing when let go, though the system
 # repeats it meanwhile; and while the list is open a key it has no use for
-# (Delete) leaves the effect alone.
+# (Delete) leaves the effect alone, as do its repeats once Esc has closed the
+# list.
 # Needs a Vulkan device.
 
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -42,7 +43,17 @@ endif()
 # to its end, where the texture field's chevron is at (1418, 540). The list
 # opens over the field, so (1300, 300) is on one of its items.
 set(open "move 1300 500; scroll -30; click 1418 540")
-run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyrepeat space; keyup space; key delete; key esc; key s ctrl")
+# A click there must choose an item; if it chooses nothing, letting go of
+# Space there below proves nothing.
+run("${open}; click 1300 300; key s ctrl")
+file(READ "${effect}" probe)
+string(REGEX MATCH "\"texture\": \"[^\"]*\"" probe "${probe}")
+if(probe STREQUAL "\"texture\": \"smoke\"")
+	message(FATAL_ERROR "a click at (1300, 300) chose no item of the open texture list: "
+		"has the list moved? Fit the coordinates in `open` and the held-Space steps again.")
+endif()
+file(COPY_FILE "${SOURCE_DIR}/samples/effects/fire_fountain.fxeffect" "${effect}")
+run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyrepeat space; keyup space; keydown delete; key esc; keyrepeat delete; keyup delete; key s ctrl")
 
 file(READ "${effect}" after)
 # A track Delete took with the list open would take its texture too: say so
@@ -52,7 +63,7 @@ string(REGEX MATCHALL "\"type\":" tracks_after "${after}")
 list(LENGTH tracks_before tracks_before)
 list(LENGTH tracks_after tracks_after)
 if(NOT tracks_after EQUAL tracks_before)
-	message(FATAL_ERROR "Delete with the list open changed the tracks: ${tracks_before} before, ${tracks_after} after")
+	message(FATAL_ERROR "Delete with the list open, or its repeat after Esc, changed the tracks: ${tracks_before} before, ${tracks_after} after")
 endif()
 string(FIND "${after}" "\"texture\": \"tex_40.png\"" found)
 if(found EQUAL -1)

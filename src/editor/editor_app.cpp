@@ -1482,8 +1482,9 @@ void EditorApp::onKey(int key, int action, int mods)
 		}
 		return;
 	}
-
-	if (action == GLFW_RELEASE)
+	// A key still held from an open list that has since closed (a click
+	// chose, Esc closed it): its repeats belong to the list, not the effect.
+	if (action == GLFW_RELEASE || (action == GLFW_REPEAT && pressedHere))
 		return;
 	if (m_inspector.wantsKeyboard()) {
 		m_inspector.key(key, m_mods);
