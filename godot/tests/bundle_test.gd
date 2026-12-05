@@ -15,6 +15,7 @@ extends SceneTree
 # never opened has a list of global names
 const Baked := preload("res://addons/fxforge/fx_baked_effect.gd")
 const Effect := preload("res://addons/fxforge/fx_effect.gd")
+const Loader := preload("res://addons/fxforge/fx_baked_loader.gd")
 
 ## A copy of res://effects without Godot's import files, as a mod folder has.
 const MODS := "user://bundle_test_mods"
@@ -40,6 +41,12 @@ func _run() -> void:
 		_lazy(MODS.path_join(path.get_file()))
 		_play(path)
 	_versions(bundles[0] if not bundles.is_empty() else "")
+	# last: once added, the loader reads bundles in place of the import
+	ResourceLoader.add_resource_format_loader(Loader.new(), true)
+	for path in bundles:
+		_loader(path)
+	if not bundles.is_empty():
+		_imported_only(bundles[0])
 	_remove(MODS)
 	print("bundle_test: %s" % ("ok" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)
@@ -60,14 +67,9 @@ func _check(ok: bool, what: String) -> bool:
 	return ok
 
 
-## Every file each track names, in the order they appear.
-func _named(baked: Resource) -> Array[String]:
-	var names: Array[String] = []
-	for track: Dictionary in baked.manifest.tracks:
-		for key: String in ["texture", "mesh", "scene", "file"]:
-			if track.has(key) and not names.has(track[key]):
-				names.append(track[key])
-	return names
+## Every file the tracks name, each once.
+func _named(baked: Resource) -> PackedStringArray:
+	return Baked.named_files(baked.manifest)
 
 
 ## The whole bundle, files and all, with the addon's own loading.
@@ -207,3 +209,30 @@ func _remove(folder: String) -> void:
 	for file in DirAccess.get_files_at(folder):
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
+
+
+## load() with the addon's ResourceFormatLoader: no import step.
+func _loader(path: String) -> void:
+	var baked: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if not _check(baked is Baked, "%s loads with the loader" % path):
+		return
+	_check(baked.manifest.tracks.size() == baked.particle_data.size(), "%s loaded has an entry per track" % path)
+	# with an import too, Godot adds the imported copy's own list
+	var dependencies := ResourceLoader.get_dependencies(path)
+	for file in _named(baked):
+		_check(baked.files.get(file) != null, "%s loaded links %s" % [path, file])
+		_check(dependencies.has(path.get_base_dir().path_join(file)), "%s depends on %s" % [path, file])
+	_check(not ResourceLoader.exists("res://effects/not_there.fxbaked"), "a missing bundle is not there")
+
+
+## A bundle an exported game holds only as its imported copy: the loader
+## leaves it to Godot's import. Made here from another bundle's .import.
+func _imported_only(path: String) -> void:
+	if not FileAccess.file_exists(path + ".import") or not ResourceLoader.exists(path):
+		return
+	var ghost := path.get_base_dir().path_join("imported_only.fxbaked")
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(path + ".import"),
+			ProjectSettings.globalize_path(ghost + ".import"))
+	var baked: Resource = ResourceLoader.load(ghost, "", ResourceLoader.CACHE_MODE_IGNORE)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ghost + ".import"))
+	_check(baked is Baked, "a bundle there only as its imported copy loads through the import")

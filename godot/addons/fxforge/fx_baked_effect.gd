@@ -108,18 +108,34 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 			"particles":
 				if track.has("data"):
 					data = _data_texture(track.data, block)
-				for key: String in ["texture", "mesh"]:
-					if track.has(key):
-						baked._link(track[key], link, checked)
 			"mesh":
 				numbers = _floats(block, track.samples, int(track.samples.stride))
-				baked._link(track.scene, link, checked)
 			"sound":
 				numbers = _floats(block, track.volume, 1)
-				baked._link(track.file, link, checked)
 		baked.particle_data.append(data)
 		baked.floats.append(numbers)
+	for file in named_files(parsed):
+		baked._link(file, link, checked)
 	return baked
+
+
+## The textures, models and sounds a bundle's manifest names, each once, as
+## paths relative to the bundle's folder.
+static func named_files(manifest: Dictionary) -> PackedStringArray:
+	var names := PackedStringArray()
+	for track: Dictionary in manifest.get("tracks", []):
+		var keys: Array[String] = []
+		match track.get("type", ""):
+			"particles":
+				keys = ["texture", "mesh"]
+			"mesh":
+				keys = ["scene"]
+			"sound":
+				keys = ["file"]
+		for key in keys:
+			if track.get(key, "") is String and track.get(key, "") != "" and not names.has(track[key]):
+				names.append(track[key])
+	return names
 
 
 ## The version of the bundle in [param bytes], or -1 when they are not a
