@@ -135,7 +135,8 @@ func _link(file: String, link: Callable) -> void:
 	if files.has(file):
 		return
 	var path := base_dir.path_join(file)
-	if not FileAccess.file_exists(path):
+	# an exported game holds only the imported copy, not the file itself
+	if not FileAccess.file_exists(path) and not ResourceLoader.exists(path):
 		push_warning("FX Forge: %s is missing" % path)
 		return
 	var linked: Resource = link.call(path)

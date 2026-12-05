@@ -1115,7 +1115,9 @@ void EditorApp::saveDialog()
 	if (got == Picked::Failed) {
 		dialogFailed();
 	} else if (got == Picked::Yes) {
-		if (fs::path(path).extension() != ".fxeffect") path += ".fxeffect";
+		std::string extension = fs::path(path).extension().string();
+		for (char& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
+		if (extension != ".fxeffect") path += ".fxeffect";
 		m_fileDir = fs::path(path).parent_path().string();
 		saveTo(path);
 	}
@@ -1167,7 +1169,9 @@ std::vector<std::pair<std::string, std::string>> EditorApp::godotFolders() const
 	std::error_code ec;
 	const fs::path home = homeDir();
 	auto add = [&](const fs::path& dir, const std::string& note) {
-		const std::string canon = fs::weakly_canonical(dir, ec).string();
+		// its own error: the scan loops below stop on theirs
+		std::error_code failed;
+		const std::string canon = fs::weakly_canonical(dir, failed).string();
 		if (canon.empty() || !seen.insert(canon).second) return;
 		// the menu's line: the home folder as ~, to keep it short
 		std::string shown = canon;
