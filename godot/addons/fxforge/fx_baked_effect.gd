@@ -84,7 +84,8 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 		push_error("FX Forge: %s is damaged" % name)
 		return null
 	var parsed: Variant = JSON.parse_string(bytes.slice(16, 16 + json_size).get_string_from_utf8())
-	if not parsed is Dictionary or not parsed.get("tracks") is Array:
+	if not parsed is Dictionary or not parsed.get("tracks") is Array \
+			or parsed.tracks.any(func(track: Variant) -> bool: return not track is Dictionary):
 		push_error("FX Forge: %s has a damaged manifest" % name)
 		return null
 	var block := bytes.slice(16 + json_size, 16 + json_size + block_size)

@@ -5,12 +5,14 @@ extends ResourceFormatLoader
 ## later). The reading is FxBakedEffect.load_file's, the importer's too.
 ##
 ## Not registered by the addon: a game that wants it adds it once, before
-## anything loads a bundle, for instance in the first autoload's _init:
+## anything loads a bundle, for instance in the _init of the first autoload,
+## a script and not a scene:
 ##
 ##   ResourceLoader.add_resource_format_loader(preload("res://addons/fxforge/fx_baked_loader.gd").new(), true)
 ##
-## A bundle that script preloads, or that an earlier autoload uses, is read
-## before the loader is there.
+## A bundle that script preloads, that an earlier autoload uses, or that an
+## autoload scene holds (it loads before its script runs) is read before the
+## loader is there.
 ##
 ## No class_name on purpose: Godot registers a named loader by itself,
 ## everywhere, editor included, where the importer already reads bundles.

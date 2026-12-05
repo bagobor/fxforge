@@ -9,7 +9,8 @@ extends SceneTree
 ##
 ## The checks of the editor's import are skipped when the project was not
 ## imported; `-- require_import=1` (CI passes it) fails them instead. Exits 1
-## if any check fails.
+## if any check fails. A script error is not a failed check: CI also fails
+## the run when the log has one.
 
 # preloaded and not by class name: --script runs before a project that was
 # never opened has a list of global names
@@ -257,7 +258,8 @@ func _loader(path: String) -> void:
 			var parts := dependency.split("::")
 			if parts.size() == 2 and parts[0] == full:
 				type = parts[1]
-		_check(type != "" and ClassDB.is_parent_class(baked.files[file].get_class(), type),
+		var linked: Resource = baked.files.get(file)
+		_check(type != "" and linked != null and ClassDB.is_parent_class(linked.get_class(), type),
 				"%s types %s as what it loads as (%s)" % [path, file, type])
 
 
@@ -302,6 +304,16 @@ func _damaged_manifests() -> void:
 	_check(Baked.named_files({"tracks": {"a": 1}}).is_empty(), "tracks that are not a list name no files")
 	_check(Baked.named_files({"tracks": [1, {"type": "sound", "file": "a.wav"}]}) == PackedStringArray(["a.wav"]),
 			"a track that is not a dictionary is passed over")
+	for manifest: String in ['{"tracks": {"a": 1}}', '{"tracks": [1]}']:
+		var json := manifest.to_utf8_buffer()
+		var bytes := "FXGD".to_ascii_buffer()
+		bytes.resize(16)
+		bytes.encode_u32(4, Baked.BUNDLE_VERSION)
+		bytes.encode_u32(8, json.size())
+		bytes.encode_u32(12, 0)
+		bytes.append_array(json)
+		_check(Baked.from_bytes(bytes, "res://effects", Callable(), manifest) == null,
+				"a bundle with the manifest %s is refused" % manifest)
 
 
 func _write(path: String, bytes: PackedByteArray) -> void:

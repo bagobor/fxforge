@@ -60,8 +60,10 @@ C#, call these on the script: `GD.Load<GDScript>("res://addons/fxforge/fx_baked_
 The editor's importer calls the same function, so there is one reader of the format.
 
 To have `load()` and scenes read bundles that way too, add the addon's loader once,
-before anything loads a bundle: in the `_init` of the first autoload in the list. A bundle that
-script preloads, or that an earlier autoload uses, is read before the loader is there.
+before anything loads a bundle: in the `_init` of the first autoload in the list, a script
+(`.gd`) and not a scene. A bundle read before the loader is there is not read with it: one that
+script preloads, one an earlier autoload uses, and one in an autoload scene, which loads with
+everything in it before its script runs.
 
 ```gdscript
 ResourceLoader.add_resource_format_loader(preload("res://addons/fxforge/fx_baked_loader.gd").new(), true)
