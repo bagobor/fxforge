@@ -6,6 +6,9 @@ extends EditorImportPlugin
 ## does the reading.
 
 const BakedEffect := preload("fx_baked_effect.gd")
+## What this importer stores. Raise it when that changes and the bundle
+## format does not.
+const IMPORTER_VERSION := 1
 
 
 func _get_importer_name() -> String:
@@ -48,8 +51,9 @@ func _get_priority() -> float:
 	return 1.0
 
 
+## A new bundle version or a new importer imports every bundle again.
 func _get_format_version() -> int:
-	return 1
+	return BakedEffect.BUNDLE_VERSION * 1000 + IMPORTER_VERSION
 
 
 ## After textures, sounds and scenes, which the bundle links to.
@@ -74,5 +78,7 @@ func _import(source_file: String, save_path: String, _options: Dictionary,
 ## A file exported beside the bundle, imported first if Godot has not got to
 ## it yet.
 func _linked(path: String) -> Resource:
+	if not FileAccess.file_exists(path):
+		return null
 	append_import_external_resource(path)
 	return load(path)

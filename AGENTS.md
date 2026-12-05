@@ -119,6 +119,10 @@ godot --headless --path godot --import
 godot --path godot --script res://demo/shot.gd -- effect=res://effects/fireball.fxbaked times=0.5,1,2 camera=0.556,1.227,-0.014,7.05,35,22 out=/tmp/godot_sheet.png
 ```
 
+- `godot --headless --path godot --script res://tests/bundle_test.gd`, after the bake and the
+  import above, reads every bundle in `godot/effects` with the addon and checks it against its
+  manifest. Without the import it skips the imported checks; `-- require_import=1` fails them
+  instead. CI runs it on Linux with that argument.
 - `shot.gd` needs a window (no `--headless`: nothing is drawn then). `play=1` plays through
   loops and stages instead of seeking, and `next=5,7` calls `next_stage()` after those frames.
 - The shaders in the addon are ports of `src/render/shaders/fx.slang`: change both together.
