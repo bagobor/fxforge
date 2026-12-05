@@ -45,6 +45,8 @@ func _run() -> void:
 	ResourceLoader.add_resource_format_loader(Loader.new(), true)
 	for path in bundles:
 		_loader(path)
+		_loader(MODS.path_join(path.get_file()))
+	_check(not ResourceLoader.exists("res://effects/not_there.fxbaked"), "a missing bundle is not there")
 	if not bundles.is_empty():
 		_imported_only(bundles[0])
 	_remove(MODS)
@@ -211,7 +213,8 @@ func _remove(folder: String) -> void:
 	DirAccess.remove_absolute(folder)
 
 
-## load() with the addon's ResourceFormatLoader: no import step.
+## load() with the addon's ResourceFormatLoader: no import step. In a folder
+## Godot never imported, the bundle's files are its only dependencies.
 func _loader(path: String) -> void:
 	var baked: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	if not _check(baked is Baked, "%s loads with the loader" % path):
@@ -219,10 +222,12 @@ func _loader(path: String) -> void:
 	_check(baked.manifest.tracks.size() == baked.particle_data.size(), "%s loaded has an entry per track" % path)
 	# with an import too, Godot adds the imported copy's own list
 	var dependencies := ResourceLoader.get_dependencies(path)
-	for file in _named(baked):
+	var names := _named(baked)
+	if not FileAccess.file_exists(path + ".import"):
+		_check(dependencies.size() == names.size(), "%s depends on its files alone" % path)
+	for file in names:
 		_check(baked.files.get(file) != null, "%s loaded links %s" % [path, file])
 		_check(dependencies.has(path.get_base_dir().path_join(file)), "%s depends on %s" % [path, file])
-	_check(not ResourceLoader.exists("res://effects/not_there.fxbaked"), "a missing bundle is not there")
 
 
 ## A bundle an exported game holds only as its imported copy: the loader
