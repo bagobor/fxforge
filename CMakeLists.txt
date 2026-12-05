@@ -161,7 +161,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
 	FetchContent_Declare(gamegui
 		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
-		GIT_TAG        e689b196db7f15458964c3e9b1e51f29d14cb0ac)
+		GIT_TAG        78eb4cbef8aa206d22aeff8fc654b3f71c687fe8)
 
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
