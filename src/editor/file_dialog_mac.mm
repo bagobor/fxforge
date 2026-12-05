@@ -12,15 +12,22 @@
 
 namespace fx {
 
+void macActivate(void* parentWindow)
+{
+	@autoreleasepool {
+		// a program started from a terminal is not always the active one, and
+		// keys go to a dialog only when it is
+		[NSApp activateIgnoringOtherApps:YES];
+		[(__bridge NSWindow*)parentWindow makeKeyAndOrderFront:nil];
+	}
+}
+
 Picked macSavePanel(void* parentWindow, const std::string& title, const std::string& accept,
 	const std::vector<FileFilter>& filters, const std::string& startDir, const std::string& defaultName, std::string& path)
 {
 	@autoreleasepool {
 		NSWindow* parent = (__bridge NSWindow*)parentWindow;
-		// a program started from a terminal is not always the active one, and
-		// keys go to the panel only when it is
-		[NSApp activateIgnoringOtherApps:YES];
-		[parent makeKeyAndOrderFront:nil];
+		macActivate(parentWindow);
 
 		NSSavePanel* panel = [NSSavePanel savePanel];
 		[panel setExtensionHidden:NO];

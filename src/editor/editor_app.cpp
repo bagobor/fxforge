@@ -1054,7 +1054,8 @@ void EditorApp::saveTo(const std::string& path)
 		return;
 	}
 	// Written from a copy first: the effect keeps its names if the file
-	// cannot be written.
+	// cannot be written. Settled first, as Document::save does.
+	m_doc.commit();
 	Effect copy = m_doc.effect;
 	rebaseFiles(copy, m_assets, dir);
 	if (!saveEffect(path, copy, error)) {

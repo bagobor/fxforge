@@ -1102,7 +1102,10 @@ glm::vec4 godotTexel(const json& track, const std::vector<uint8_t>& block, int x
 	const int width = data["width"].get<int>(), height = data["height"].get<int>();
 	if (x < 0 || y < 0 || x >= width || y >= height) return glm::vec4(0.f);
 	const size_t texel = size_t(y) * size_t(width) + size_t(x);
-	if (data["format"].get<std::string>() == "rgbaf") {
+	const bool full = data["format"].get<std::string>() == "rgbaf";
+	// a manifest that names more than the block holds (a cut-short file)
+	if (offset + (texel + 1) * (full ? 16 : 8) > block.size()) return glm::vec4(0.f);
+	if (full) {
 		glm::vec4 v;
 		std::memcpy(&v, block.data() + offset + texel * 16, 16);
 		return v;

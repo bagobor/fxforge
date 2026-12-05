@@ -40,6 +40,9 @@ bool Document::load(const std::string& file, std::string& error)
 
 bool Document::save(const std::string& file, std::string& error)
 {
+	// settle first (stages edited out of order), so the file holds the state
+	// that is then marked saved
+	commit();
 	if (!saveEffect(file, effect, error))
 		return false;
 	markSaved(file);

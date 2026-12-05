@@ -85,6 +85,21 @@ TEST_CASE("a pasted line break does not reach the field")
 	CHECK(e.text() == "sparkshower");
 }
 
+TEST_CASE("a field takes at most kMaxBytes, cut between characters")
+{
+	TextEdit e;
+	e.set("");
+	std::string long_text;
+	for (size_t i = 0; i < TextEdit::kMaxBytes; ++i) long_text += "\xD0\xB0";	// a, two bytes each
+	e.insert(long_text);
+	CHECK(e.text().size() == TextEdit::kMaxBytes);
+	e.insert('x');
+	CHECK(e.text().size() == TextEdit::kMaxBytes);
+	e.selectAll();
+	e.insert("ok");
+	CHECK(e.text() == "ok");
+}
+
 TEST_CASE("an arrow alone drops the selection at its end")
 {
 	TextEdit e;

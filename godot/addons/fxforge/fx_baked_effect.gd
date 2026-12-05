@@ -97,7 +97,11 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 ## one, else from the file itself.
 static func load_linked(path: String) -> Resource:
 	if ResourceLoader.exists(path):
-		return load(path)
+		# a .import beside a file the project never imported names nothing
+		# loadable: the file itself is read below then
+		var imported: Resource = load(path)
+		if imported != null:
+			return imported
 	match path.get_extension().to_lower():
 		"png", "jpg", "jpeg", "webp":
 			var image := Image.load_from_file(path)

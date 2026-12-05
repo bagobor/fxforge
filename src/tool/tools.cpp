@@ -680,7 +680,8 @@ std::vector<Tool> build()
 				tracks.push_back(std::move(row));
 			}
 			std::error_code ec;
-			return json{ { "bundle", written.front() }, { "bytes", fs::file_size(written.front(), ec) }, { "files", written },
+			const auto bytes = fs::file_size(written.front(), ec);
+			return json{ { "bundle", written.front() }, { "bytes", ec ? 0 : bytes }, { "files", written },
 				{ "tracks", tracks }, { "loops", bundle.manifest["regions"].size() }, { "warnings", bundle.warnings } };
 		},
 		true });

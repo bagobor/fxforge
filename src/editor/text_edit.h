@@ -12,6 +12,10 @@ namespace fx {
 
 class TextEdit {
 public:
+	/// The most a field holds: a one-line field needs far less, and drawing
+	/// measures the text at every caret stop.
+	static constexpr size_t kMaxBytes = 1024;
+
 	/// How far a move or an erase reaches.
 	enum class Span { Char, Word, Line };
 

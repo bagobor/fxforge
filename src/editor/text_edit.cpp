@@ -1,5 +1,6 @@
 #include "editor/text_edit.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace fx {
@@ -69,6 +70,13 @@ void TextEdit::insert(const std::string& utf8)
 	for (const char c : utf8)
 		if (static_cast<unsigned char>(c) >= 32 && c != 127) clean += c;
 	const size_t from = selBegin();
+	const size_t room = kMaxBytes - std::min(kMaxBytes, m_text.size() - (selEnd() - from));
+	if (clean.size() > room) {
+		// cut at a character's start
+		size_t cut = room;
+		while (cut > 0 && continuation(clean[cut])) --cut;
+		clean.resize(cut);
+	}
 	m_text.replace(from, selEnd() - from, clean);
 	m_caret = m_anchor = from + clean.size();
 }

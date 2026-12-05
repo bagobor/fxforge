@@ -27,6 +27,7 @@ namespace fx {
 
 #if defined(__APPLE__)
 // file_dialog_mac.mm
+void macActivate(void* parentWindow);
 Picked macSavePanel(void* parentWindow, const std::string& title, const std::string& accept,
 	const std::vector<FileFilter>& filters, const std::string& startDir, const std::string& defaultName, std::string& path);
 #endif
@@ -87,6 +88,10 @@ bool FileDialogs::ready()
 		m_error = "no window to show a dialog over";
 		return false;
 	}
+#if defined(__APPLE__)
+	// every dialog: see macActivate
+	if (m_started) macActivate(glfwGetCocoaWindow(m_window));
+#endif
 	if (m_started) return true;
 	if (NFD_Init() != NFD_OKAY) {
 		const char* why = NFD_GetError();
