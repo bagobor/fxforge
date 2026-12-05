@@ -18,6 +18,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(FetchContent)
 
+# Windows: every program here takes and gives paths in UTF-8, as GLFW, gamegui
+# and the file dialogs do. The manifest makes UTF-8 the process's code page;
+# see cmake/utf8.manifest.
+function(fx_utf8_paths target)
+	if(MSVC)
+		target_sources(${target} PRIVATE ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/utf8.manifest)
+	endif()
+endfunction()
+
 # glm is declared here first; gamegui declares the same tag and reuses it.
 FetchContent_Declare(glm
 	GIT_REPOSITORY https://github.com/g-truc/glm.git
@@ -97,6 +106,7 @@ add_executable(fxtool
 	src/tool/tools.h src/tool/tools.cpp
 	src/tool/mcp.cpp)
 target_link_libraries(fxtool PRIVATE fxcore)
+fx_utf8_paths(fxtool)
 if(MSVC)
 	target_compile_options(fxtool PRIVATE /W4)
 else()
@@ -126,9 +136,11 @@ if(FXFORGE_BUILD_TESTS)
 		tests/tools_test.cpp
 		tests/godot_export_test.cpp
 		tests/text_edit_test.cpp
+		tests/utf8_path_test.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
+	fx_utf8_paths(fxcore_tests)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
 	add_test(NAME fxcore_tests COMMAND fxcore_tests)
 
@@ -298,6 +310,7 @@ if(FXFORGE_BUILD_EDITOR)
 	endif()
 	target_include_directories(fxforge PRIVATE src)
 	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw nfd)
+	fx_utf8_paths(fxforge)
 	target_compile_definitions(fxforge PRIVATE
 		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples"
@@ -323,6 +336,7 @@ if(FXFORGE_BUILD_EDITOR)
 	# sheets and video. No GUI library.
 	add_executable(fxplay src/player/main.cpp)
 	target_link_libraries(fxplay PRIVATE fxrender glfw)
+	fx_utf8_paths(fxplay)
 	target_compile_definitions(fxplay PRIVATE
 		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
 
@@ -338,6 +352,7 @@ if(FXFORGE_BUILD_EDITOR)
 			add_executable(image_diff tests/image_diff.cpp)
 			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})
 			target_link_libraries(image_diff PRIVATE fxcore)	# stb_image's implementation
+			fx_utf8_paths(image_diff)
 			add_test(NAME shader_reload
 				COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DIMAGE_DIFF=$<TARGET_FILE:image_diff>
 					-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/shader_reload_test

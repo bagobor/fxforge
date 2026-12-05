@@ -227,6 +227,10 @@ gamegui.
     had been typed.
   - Saving into another folder rewrites the relative names of the effect's files so they lead
     to the same files from there.
+  - Paths travel as UTF-8 `std::string`s, as the dialogs, GLFW and gamegui give them. On
+    Windows every program carries `cmake/utf8.manifest`, which makes UTF-8 the process's code
+    page (Windows 10 1903 and later), so `std::filesystem`, `fopen` and the streams read those
+    strings as UTF-8 too. `tests/utf8_path_test.cpp` saves and loads under a Cyrillic folder.
 - **Timeline**: a row per track (type chip, name, enable, solo), clip bars you drag to move or
   trim (snapped to 1/60 s; shift disables), fade ramps, key ticks, event markers you drag
   (double-click adds one), a ruler you click or drag to scrub. Alt or middle drag pans, the

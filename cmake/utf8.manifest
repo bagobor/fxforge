@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Windows reads and writes every narrow (char) string in the process's code
+	page: std::filesystem::path, fopen, the streams, argv, getenv. The rest of
+	FX Forge (GLFW, gamegui, the file dialogs, JSON) works in UTF-8. This
+	makes that code page UTF-8 (Windows 10 1903 and later), so a path with
+	letters outside ASCII means the same file everywhere.
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+	<application xmlns="urn:schemas-microsoft-com:asm.v3">
+		<windowsSettings>
+			<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+		</windowsSettings>
+	</application>
+</assembly>
