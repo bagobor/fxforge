@@ -86,8 +86,12 @@ jobs:
       # The addon reads what fxtool writes: bake the samples, import them in
       # Godot's editor and read them as a game would. Godot 4.4 is the
       # oldest the addon supports; the checksum is from the release's
-      # SHA512-SUMS.txt. FxBakedEffect.lazy pushes that error only if
-      # from_bytes stopped recognising it, which the test cannot see itself.
+      # SHA512-SUMS.txt. The log is searched for what the test cannot see
+      # itself: FxBakedEffect.lazy pushes its error only if from_bytes stopped
+      # recognising it, and a script error stops a function (the addon's or
+      # the test's) and returns null, which a check may take as an answer.
+      # One in the test's _run stops it before quit(), and Godot runs on:
+      # timeout ends that in minutes, not at the job's six-hour limit.
       - name: Godot addon (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -99,9 +103,9 @@ jobs:
           godot="$RUNNER_TEMP/Godot_v4.4.1-stable_linux.x86_64"
           godot/export_samples.sh
           "$godot" --headless --path godot --import
-          "$godot" --headless --path godot --script res://tests/bundle_test.gd -- require_import=1 2>&1 \
+          timeout -k 30 600 "$godot" --headless --path godot --script res://tests/bundle_test.gd -- require_import=1 2>&1 \
             | tee "$RUNNER_TEMP/bundle_test.log"
-          if grep -q "lazy was called as a link" "$RUNNER_TEMP/bundle_test.log"; then exit 1; fi
+          if grep -qE "lazy was called as a link|SCRIPT ERROR" "$RUNNER_TEMP/bundle_test.log"; then exit 1; fi
 
       - name: Run the editor (macOS)
         if: runner.os == 'macOS'

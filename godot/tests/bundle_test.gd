@@ -9,15 +9,19 @@ extends SceneTree
 ##
 ## The checks of the editor's import are skipped when the project was not
 ## imported; `-- require_import=1` (CI passes it) fails them instead. Exits 1
-## if any check fails.
+## if any check fails. A script error is not a failed check: CI also fails
+## the run when the log has one.
 
 # preloaded and not by class name: --script runs before a project that was
 # never opened has a list of global names
 const Baked := preload("res://addons/fxforge/fx_baked_effect.gd")
 const Effect := preload("res://addons/fxforge/fx_effect.gd")
+const Loader := preload("res://addons/fxforge/fx_baked_loader.gd")
 
 ## A copy of res://effects without Godot's import files, as a mod folder has.
 const MODS := "user://bundle_test_mods"
+## A bundle there only as its .import, made and removed by _imported_only.
+const GHOST := "res://effects/imported_only.fxbaked"
 
 var _failed := 0
 var _require_import := OS.get_cmdline_user_args().has("require_import=1")
@@ -31,6 +35,7 @@ func _run() -> void:
 	var bundles := _bundles()
 	_check(not bundles.is_empty(), "res://effects has bundles (run godot/export_samples.sh)")
 	_remove(MODS)
+	_remove_ghost()		# a run that stopped half way leaves it
 	_copy_raw("res://effects", MODS)
 	for path in bundles:
 		_read(path)
@@ -40,6 +45,19 @@ func _run() -> void:
 		_lazy(MODS.path_join(path.get_file()))
 		_play(path)
 	_versions(bundles[0] if not bundles.is_empty() else "")
+	_damaged_manifests()
+	# last: once added, the loader reads bundles in place of the import
+	ResourceLoader.add_resource_format_loader(Loader.new(), true)
+	for path in bundles:
+		_loader(path)
+		_loader(MODS.path_join(path.get_file()))
+		_deep(path)
+	_check(not ResourceLoader.exists("res://effects/not_there.fxbaked"), "a missing bundle is not there")
+	_check(Loader.new()._get_resource_type("res://effects/not_there.fxbaked") == "",
+			"a missing bundle has no resource type")
+	if not bundles.is_empty():
+		_loader_errors(bundles[0])
+		_imported_only(bundles[0])
 	_remove(MODS)
 	print("bundle_test: %s" % ("ok" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)
@@ -60,7 +78,9 @@ func _check(ok: bool, what: String) -> bool:
 	return ok
 
 
-## Every file each track names, in the order they appear.
+## Every file each track names, in the order they appear. Found without
+## named_files, so that the reader, the loader and named_files itself are
+## checked against a list of the test's own.
 func _named(baked: Resource) -> Array[String]:
 	var names: Array[String] = []
 	for track: Dictionary in baked.manifest.tracks:
@@ -78,6 +98,11 @@ func _read(path: String) -> void:
 	var tracks: Array = baked.manifest.tracks
 	_check(baked.particle_data.size() == tracks.size() and baked.floats.size() == tracks.size(),
 			"%s has an entry per track" % path)
+	var listed := Baked.named_files(baked.manifest)
+	var expected := PackedStringArray(_named(baked))
+	listed.sort()
+	expected.sort()
+	_check(listed == expected, "%s: named_files lists every file the tracks name" % path)
 	for i in tracks.size():
 		var track: Dictionary = tracks[i]
 		var what := "%s track %d (%s)" % [path, i, track.type]
@@ -207,3 +232,110 @@ func _remove(folder: String) -> void:
 	for file in DirAccess.get_files_at(folder):
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
+
+
+## load() with the addon's ResourceFormatLoader: no import step. In a folder
+## Godot never imported, the bundle's files are its only dependencies.
+func _loader(path: String) -> void:
+	var baked: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if not _check(baked is Baked, "%s loads with the loader" % path):
+		return
+	_check(baked.manifest.tracks.size() == baked.particle_data.size(), "%s loaded has an entry per track" % path)
+	# with an import too, Godot adds the imported copy's own list
+	var dependencies := ResourceLoader.get_dependencies(path)
+	# Godot's binding never asks for types: the loader is asked here itself
+	var typed := Loader.new()._get_dependencies(path, true)
+	var names := _named(baked)
+	if not FileAccess.file_exists(path + ".import"):
+		_check(dependencies.size() == names.size(), "%s depends on its files alone" % path)
+	_check(typed.size() == names.size(), "%s has a typed dependency per file" % path)
+	for file in names:
+		var full := path.get_base_dir().path_join(file)
+		_check(baked.files.get(file) != null, "%s loaded links %s" % [path, file])
+		_check(dependencies.has(full), "%s depends on %s" % [path, file])
+		var type := ""
+		for dependency in typed:
+			var parts := dependency.split("::")
+			if parts.size() == 2 and parts[0] == full:
+				type = parts[1]
+		var linked: Resource = baked.files.get(file)
+		_check(type != "" and linked != null and ClassDB.is_parent_class(linked.get_class(), type),
+				"%s types %s as what it loads as (%s)" % [path, file, type])
+
+
+## The deep cache modes reach the bundle's files: an imported file comes
+## afresh, not as the copy in Godot's cache. Only imported files can show it.
+func _deep(path: String) -> void:
+	var cached := {}
+	for file in Baked.named_files(Loader._manifest(path)):
+		var full := path.get_base_dir().path_join(file)
+		if FileAccess.file_exists(full + ".import") and ResourceLoader.exists(full):
+			cached[file] = load(full)	# held, so it stays in the cache
+	if cached.is_empty():
+		return
+	var reused: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	var deep: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	if not _check(reused is Baked and deep is Baked, "%s loads with and without the deep mode" % path):
+		return
+	for file: String in cached:
+		_check(reused.files.get(file) == cached[file], "%s reuses the cached %s" % [path, file])
+		_check(deep.files.get(file) != null and deep.files[file] != cached[file],
+				"%s loads %s afresh with CACHE_MODE_IGNORE_DEEP" % [path, file])
+
+
+## Why the loader could not read a bundle: another version is unrecognized,
+## a cut short one is corrupt.
+func _loader_errors(path: String) -> void:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var newer := bytes.duplicate()
+	newer.encode_u32(4, Baked.BUNDLE_VERSION + 1)
+	var file := "user://bundle_test_version.fxbaked"
+	_write(file, newer)
+	_check(Loader.new()._load(file, file, false, ResourceLoader.CACHE_MODE_IGNORE) == ERR_FILE_UNRECOGNIZED,
+			"the loader calls a newer bundle unrecognized")
+	_write(file, bytes.slice(0, bytes.size() - 1))
+	_check(Loader.new()._load(file, file, false, ResourceLoader.CACHE_MODE_IGNORE) == ERR_FILE_CORRUPT,
+			"the loader calls a cut short bundle corrupt")
+	DirAccess.remove_absolute(file)
+
+
+## Manifests of the wrong shape name no files and stop nothing.
+func _damaged_manifests() -> void:
+	_check(Baked.named_files({"tracks": {"a": 1}}).is_empty(), "tracks that are not a list name no files")
+	_check(Baked.named_files({"tracks": [1, {"type": "sound", "file": "a.wav"}]}) == PackedStringArray(["a.wav"]),
+			"a track that is not a dictionary is passed over")
+	for manifest: String in ['{"tracks": {"a": 1}}', '{"tracks": [1]}']:
+		var json := manifest.to_utf8_buffer()
+		var bytes := "FXGD".to_ascii_buffer()
+		bytes.resize(16)
+		bytes.encode_u32(4, Baked.BUNDLE_VERSION)
+		bytes.encode_u32(8, json.size())
+		bytes.encode_u32(12, 0)
+		bytes.append_array(json)
+		_check(Baked.from_bytes(bytes, "res://effects", Callable(), manifest) == null,
+				"a bundle with the manifest %s is refused" % manifest)
+
+
+func _write(path: String, bytes: PackedByteArray) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if _check(file != null, "%s can be written" % path):
+		file.store_buffer(bytes)
+
+
+## A bundle an exported game holds only as its imported copy: the loader
+## leaves it to Godot's import. Made here from another bundle's .import.
+func _imported_only(path: String) -> void:
+	if not FileAccess.file_exists(path + ".import") or not ResourceLoader.exists(path):
+		return
+	var copied := DirAccess.copy_absolute(ProjectSettings.globalize_path(path + ".import"),
+			ProjectSettings.globalize_path(GHOST + ".import"))
+	if not _check(copied == OK, "%s.import copies to %s.import" % [path, GHOST]):
+		return
+	var baked: Resource = ResourceLoader.load(GHOST, "", ResourceLoader.CACHE_MODE_IGNORE)
+	_remove_ghost()
+	_check(baked is Baked, "a bundle there only as its imported copy loads through the import")
+
+
+func _remove_ghost() -> void:
+	if FileAccess.file_exists(GHOST + ".import"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(GHOST + ".import"))

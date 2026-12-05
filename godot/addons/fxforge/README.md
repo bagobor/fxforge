@@ -59,6 +59,24 @@ of the moment the effect plays.
 C#, call these on the script: `GD.Load<GDScript>("res://addons/fxforge/fx_baked_effect.gd").Call("load_file", path)`.
 The editor's importer calls the same function, so there is one reader of the format.
 
+To have `load()` and scenes read bundles that way too, add the addon's loader once,
+before anything loads a bundle: in the `_init` of the first autoload in the list, a script
+(`.gd`) and not a scene. A bundle read before the loader is there is not read with it: one that
+script preloads, one an earlier autoload uses, and one in an autoload scene, which loads with
+everything in it before its script runs.
+
+```gdscript
+ResourceLoader.add_resource_format_loader(preload("res://addons/fxforge/fx_baked_loader.gd").new(), true)
+```
+
+It reads a `.fxbaked` that is there as a file, and lists the bundle's textures, models and sounds
+as its dependencies; a bundle the editor imported, which an exported game holds only as its
+imported copy, still comes from the import. A project that exports bundles without importing
+them must ship the files: add `*.fxbaked` to the export preset's non-resource files. The editor
+does not know what such a bundle uses, so export with "Export all resources", or also add the
+bundle's `textures/`, `models/` and `sounds/` folders to the resource filter. The addon does not
+add the loader itself, as in the editor the importer reads bundles.
+
 ## FxEffect
 
 | Property | |
