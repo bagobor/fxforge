@@ -185,8 +185,8 @@ private:
 	VkFormat m_depthFormat = VK_FORMAT_D32_SFLOAT;	///< the effects pass's, as the window's
 	std::unique_ptr<sfx::vk::Effect> m_blitEffect;	///< blit.slang's package; owns the three below
 	VkDescriptorSetLayout m_blitSetLayout = VK_NULL_HANDLE;
-	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE;
-	VkPipeline m_blit = VK_NULL_HANDLE;
+	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE, m_fxaaLayout = VK_NULL_HANDLE;
+	VkPipeline m_blit = VK_NULL_HANDLE, m_fxaa = VK_NULL_HANDLE;	///< a plain copy, and one with FXAA
 	VkRenderPass m_effectsPass = VK_NULL_HANDLE;
 	VkDescriptorPool m_blitPool = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
@@ -194,6 +194,7 @@ private:
 	// this frame
 	VkRect2D m_rect{};
 	glm::vec3 m_background{ 0.f };
+	bool m_fxaaOn = false;	///< this frame's ViewportFrame::fxaa
 	bool m_drawn = false;	///< prepare() recorded a vsd frame into m_targets[m_frame]
 	bool m_direct = false;	///< prepare() set Renderer3D up to draw into the window
 	uint32_t m_frame = 0;
@@ -288,7 +289,8 @@ bool VsdViewportRenderer::createBlit(std::string& error)
 	}
 
 	VkSamplerCreateInfo sci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-	sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
+	// linear: FXAA reads between texels (the plain copy reads their centres)
+	sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
 	sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 	if (vkCreateSampler(dev, &sci, nullptr, &m_sampler) != VK_SUCCESS) {
 		error = "blit sampler";
@@ -304,6 +306,14 @@ bool VsdViewportRenderer::createBlit(std::string& error)
 		error = "blit pipeline: " + m_blitEffect->error();
 		return false;
 	}
+	const sfx::PassRec* fxaa = m_blitEffect->pass("blit_fxaa");
+	const sfx::vk::PassLayout* fxaaLayout = fxaa ? m_blitEffect->layout(*fxaa) : nullptr;
+	m_fxaa = fxaa && fxaaLayout ? m_blitEffect->graphicsPipeline(*fxaa, desc) : VK_NULL_HANDLE;
+	if (!m_fxaa) {
+		error = "blit FXAA pipeline: " + m_blitEffect->error();
+		return false;
+	}
+	m_fxaaLayout = fxaaLayout->pipelineLayout;
 	return true;
 }
 
@@ -794,6 +804,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 {
 	m_rect = frame.rect;
 	m_background = frame.background;
+	m_fxaaOn = frame.fxaa;
 	m_frame = m_ctx->frameIndex();
 	m_drawn = false;
 	m_direct = false;
@@ -988,8 +999,9 @@ void VsdViewportRenderer::record(VkCommandBuffer cmd)
 	VkViewport vp{ float(m_rect.offset.x), float(m_rect.offset.y), float(m_rect.extent.width), float(m_rect.extent.height), 0.f, 1.f };
 	vkCmdSetViewport(cmd, 0, 1, &vp);
 	vkCmdSetScissor(cmd, 0, 1, &m_rect);
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_blit);
-	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_blitLayout, 0, 1, &m_targets[m_frame].set, 0, nullptr);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_fxaaOn ? m_fxaa : m_blit);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_fxaaOn ? m_fxaaLayout : m_blitLayout, 0, 1,
+		&m_targets[m_frame].set, 0, nullptr);
 	vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
@@ -1011,8 +1023,8 @@ void VsdViewportRenderer::shutdown()
 	if (m_blitPool) vkDestroyDescriptorPool(dev, m_blitPool, nullptr);
 	m_blitEffect.reset();	// the pipeline and the layouts, after the sets
 	if (m_sampler) vkDestroySampler(dev, m_sampler, nullptr);
-	m_blit = VK_NULL_HANDLE;
-	m_blitLayout = VK_NULL_HANDLE;
+	m_blit = m_fxaa = VK_NULL_HANDLE;
+	m_blitLayout = m_fxaaLayout = VK_NULL_HANDLE;
 	m_blitSetLayout = VK_NULL_HANDLE;
 	m_blitPool = VK_NULL_HANDLE;
 	m_sampler = VK_NULL_HANDLE;
