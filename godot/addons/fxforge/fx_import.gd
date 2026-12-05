@@ -6,6 +6,9 @@ extends EditorImportPlugin
 ## does the reading.
 
 const BakedEffect := preload("fx_baked_effect.gd")
+## What this importer stores. Raise it when that changes and the bundle
+## format does not.
+const IMPORTER_VERSION := 1
 
 
 func _get_importer_name() -> String:
@@ -48,9 +51,9 @@ func _get_priority() -> float:
 	return 1.0
 
 
-## A new bundle version imports every bundle again.
+## A new bundle version or a new importer imports every bundle again.
 func _get_format_version() -> int:
-	return BakedEffect.BUNDLE_VERSION
+	return BakedEffect.BUNDLE_VERSION * 1000 + IMPORTER_VERSION
 
 
 ## After textures, sounds and scenes, which the bundle links to.

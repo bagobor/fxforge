@@ -23,14 +23,26 @@ const BUNDLE_VERSION := 1
 @export var files: Dictionary = {}
 
 
+## Files resource_for found nothing for, so it tries and warns once each.
+var _missed: Dictionary = {}
+
+
 ## The texture, scene or sound a track names. A file the bundle was read
-## without (see [method lazy]) is loaded here the first time, and kept.
+## without (see [method lazy]) is loaded here the first time, as
+## [method load_linked] loads it, and kept.
 func resource_for(file: String) -> Resource:
 	var found: Resource = files.get(file)
-	if found == null and file != "" and base_dir != "" and ResourceLoader.exists(base_dir.path_join(file)):
-		found = load(base_dir.path_join(file))
-		if found != null:
-			files[file] = found
+	if found != null or file == "" or base_dir == "" or _missed.has(file):
+		return found
+	var path := base_dir.path_join(file)
+	# a folder Godot never imported (user://, a download) has only the raw file
+	if ResourceLoader.exists(path) or FileAccess.file_exists(path):
+		found = load_linked(path)
+	if found != null:
+		files[file] = found
+	else:
+		_missed[file] = true
+		push_warning("FX Forge: %s %s" % [path, _missing_or_unread(path)])
 	return found
 
 
@@ -121,9 +133,13 @@ static func bundle_version(bytes: PackedByteArray) -> int:
 
 ## Pass as the [param link] of [method load_file] or [method from_bytes] to
 ## load none of the files a bundle names when reading it: [method resource_for]
-## loads each through Godot's [ResourceLoader] the first time a player needs
-## it. Reading is quicker; the first play may stall while files load.
-static func lazy(_path: String) -> Resource:
+## loads each, the way the default link would, when an [FxEffect] is given the
+## effect and builds its tracks. Reading is quicker; that assignment may stall
+## while files load.
+static func lazy(path: String) -> Resource:
+	# from_bytes recognises this function and never calls it; reaching here
+	# means it stopped recognising it (the CI step fails on this message)
+	push_error("FX Forge: lazy was called as a link for %s" % path)
 	return null
 
 
@@ -166,18 +182,28 @@ static func load_linked(path: String) -> Resource:
 
 
 func _link(file: String, link: Callable, checked: bool) -> void:
-	if files.has(file) or not link.is_valid():
+	if files.has(file) or _missed.has(file) or not link.is_valid():
 		return
 	var path := base_dir.path_join(file)
 	# an exported game holds only the imported copy, not the file itself
 	if checked and not FileAccess.file_exists(path) and not ResourceLoader.exists(path):
+		_missed[file] = true
 		push_warning("FX Forge: %s is missing" % path)
 		return
 	var linked: Resource = link.call(path)
 	if linked != null:
 		files[file] = linked
 	else:
-		push_warning("FX Forge: %s could not be loaded" % path)
+		# the link had its say: resource_for does not try again
+		_missed[file] = true
+		push_warning("FX Forge: %s %s" % [path, _missing_or_unread(path)])
+
+
+## How to say a file could not be had: absent, or present but unreadable.
+static func _missing_or_unread(path: String) -> String:
+	if FileAccess.file_exists(path) or ResourceLoader.exists(path):
+		return "could not be loaded"
+	return "is missing"
 
 
 ## A scene keeps only the nodes its root owns.

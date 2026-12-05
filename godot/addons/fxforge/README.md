@@ -50,8 +50,10 @@ asked for every file, whether or not `FileAccess` can see it:
 fx.effect = FxBakedEffect.load_file(path, func(file: String) -> Resource: return my_loader.load(file))
 ```
 
-Or pass `FxBakedEffect.lazy` to load none of them while reading: the player loads each through
-`ResourceLoader` the first time it draws or plays it, which can stall that first play.
+Or pass `FxBakedEffect.lazy` to load none of them while reading. Each is then loaded the way the
+default loader would, from the import or the file itself, when an `FxEffect` is given the
+effect and builds its tracks. That assignment can stall while the files load, so make it ahead
+of the moment the effect plays.
 
 `FxBakedEffect.from_bytes(bytes, base_dir)` does the same for a bundle already in memory. From
 C#, call these on the script: `GD.Load<GDScript>("res://addons/fxforge/fx_baked_effect.gd").Call("load_file", path)`.

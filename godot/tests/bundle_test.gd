@@ -7,14 +7,20 @@ extends SceneTree
 ##   godot --headless --path godot --import
 ##   godot --headless --path godot --script res://tests/bundle_test.gd
 ##
-## Exits 1 on the first failed check.
+## The checks of the editor's import are skipped when the project was not
+## imported; `-- require_import=1` (CI passes it) fails them instead. Exits 1
+## if any check fails.
 
 # preloaded and not by class name: --script runs before a project that was
 # never opened has a list of global names
 const Baked := preload("res://addons/fxforge/fx_baked_effect.gd")
 const Effect := preload("res://addons/fxforge/fx_effect.gd")
 
+## A copy of res://effects without Godot's import files, as a mod folder has.
+const MODS := "user://bundle_test_mods"
+
 var _failed := 0
+var _require_import := OS.get_cmdline_user_args().has("require_import=1")
 
 
 func _initialize() -> void:
@@ -24,13 +30,17 @@ func _initialize() -> void:
 func _run() -> void:
 	var bundles := _bundles()
 	_check(not bundles.is_empty(), "res://effects has bundles (run godot/export_samples.sh)")
+	_remove(MODS)
+	_copy_raw("res://effects", MODS)
 	for path in bundles:
 		_read(path)
 		_imported(path)
 		_custom_link(path)
 		_lazy(path)
+		_lazy(MODS.path_join(path.get_file()))
 		_play(path)
 	_versions(bundles[0] if not bundles.is_empty() else "")
+	_remove(MODS)
 	print("bundle_test: %s" % ("ok" if _failed == 0 else "%d failed" % _failed))
 	quit(1 if _failed > 0 else 0)
 
@@ -89,9 +99,17 @@ func _read(path: String) -> void:
 		_check(baked.files.get(file) != null, "%s links %s" % [path, file])
 
 
+## Whether the editor imported the bundle; a failed check when it had to.
+func _was_imported(path: String) -> bool:
+	var imported := ResourceLoader.exists(path)
+	if not imported and _require_import:
+		_check(false, "%s was imported (require_import=1)" % path)
+	return imported
+
+
 ## The editor's import of the same bundle, when the project was imported.
 func _imported(path: String) -> void:
-	if not ResourceLoader.exists(path):
+	if not _was_imported(path):
 		return
 	var baked: Resource = load(path)
 	if not _check(baked is Baked, "%s imports as an FxBakedEffect" % path):
@@ -116,14 +134,14 @@ func _custom_link(path: String) -> void:
 		_check(asked.has("res://not/a/folder".path_join(file)), "%s asks the link for %s" % [path, file])
 
 
-## Read with no files; the player's resource_for loads each on first use.
+## Read with no files; the player's resource_for loads each on first use,
+## through the import or, in a folder never imported, from the file itself.
+## lazy pushes an error if it is ever called, which the CI step looks for.
 func _lazy(path: String) -> void:
 	var baked: Resource = Baked.load_file(path, Baked.lazy)
 	if not _check(baked != null, "%s reads lazily" % path):
 		return
 	_check(baked.files.is_empty(), "%s read lazily links nothing" % path)
-	if not ResourceLoader.exists(path):
-		return	# resource_for loads through the import, which did not run
 	for file in _named(baked):
 		_check(baked.resource_for(file) != null, "%s loads %s on first use" % [path, file])
 		_check(baked.files.has(file), "%s keeps %s once loaded" % [path, file])
@@ -166,3 +184,26 @@ func _versions(path: String) -> void:
 	other[0] = 0
 	_check(Baked.bundle_version(other) == -1 and Baked.from_bytes(other, "res://effects") == null,
 			"another file is not a bundle")
+
+
+## Copies a folder's files and subfolders, leaving out what Godot's import
+## adds beside them.
+func _copy_raw(from: String, to: String) -> void:
+	DirAccess.make_dir_recursive_absolute(to)
+	for file in DirAccess.get_files_at(from):
+		if file.get_extension() in ["import", "uid"]:
+			continue
+		_check(DirAccess.copy_absolute(from.path_join(file), to.path_join(file)) == OK,
+				"%s copies to %s" % [from.path_join(file), to])
+	for folder in DirAccess.get_directories_at(from):
+		_copy_raw(from.path_join(folder), to.path_join(folder))
+
+
+func _remove(folder: String) -> void:
+	if not DirAccess.dir_exists_absolute(folder):
+		return
+	for sub in DirAccess.get_directories_at(folder):
+		_remove(folder.path_join(sub))
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
