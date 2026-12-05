@@ -23,11 +23,14 @@ const BUNDLE_VERSION := 1
 @export var files: Dictionary = {}
 
 
-## The texture, scene or sound a track names.
+## The texture, scene or sound a track names. A file the bundle was read
+## without (see [method lazy]) is loaded here the first time, and kept.
 func resource_for(file: String) -> Resource:
 	var found: Resource = files.get(file)
-	if found == null and base_dir != "" and ResourceLoader.exists(base_dir.path_join(file)):
+	if found == null and file != "" and base_dir != "" and ResourceLoader.exists(base_dir.path_join(file)):
 		found = load(base_dir.path_join(file))
+		if found != null:
+			files[file] = found
 	return found
 
 
@@ -38,7 +41,7 @@ func resource_for(file: String) -> Resource:
 ## it gets the file's path and returns its Resource, or null. Leave it out
 ## and each file comes from Godot's own import when it has one, else straight
 ## from the file: PNG, JPEG and WebP pictures, WAV, MP3 and Ogg sounds, glTF
-## models.
+## models. Pass [method lazy] to load none of them now.
 static func load_file(path: String, link: Callable = Callable()) -> FxBakedEffect:
 	if not FileAccess.file_exists(path):
 		push_error("FX Forge: %s is missing" % path)
@@ -51,21 +54,35 @@ static func load_file(path: String, link: Callable = Callable()) -> FxBakedEffec
 ## errors.
 static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable = Callable(),
 		name: String = "the bundle") -> FxBakedEffect:
-	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "FXGD":
+	var version := bundle_version(bytes)
+	if version < 0:
 		push_error("FX Forge: %s is not a baked effect" % name)
+		return null
+	if version > BUNDLE_VERSION:
+		push_error("FX Forge: %s is bundle version %d, from a newer fxtool; this addon reads version %d: update the addon"
+				% [name, version, BUNDLE_VERSION])
+		return null
+	if version < BUNDLE_VERSION:
+		push_error("FX Forge: %s is bundle version %d, from an older fxtool; this addon reads version %d: export the effect again"
+				% [name, version, BUNDLE_VERSION])
 		return null
 	var json_size := bytes.decode_u32(8)
 	var block_size := bytes.decode_u32(12)
-	if bytes.decode_u32(4) != BUNDLE_VERSION or 16 + json_size + block_size > bytes.size():
-		push_error("FX Forge: %s is damaged, or from another version of fxtool" % name)
+	if 16 + json_size + block_size > bytes.size():
+		push_error("FX Forge: %s is damaged" % name)
 		return null
 	var parsed: Variant = JSON.parse_string(bytes.slice(16, 16 + json_size).get_string_from_utf8())
 	if not parsed is Dictionary or not parsed.has("tracks"):
 		push_error("FX Forge: %s has a damaged manifest" % name)
 		return null
 	var block := bytes.slice(16 + json_size, 16 + json_size + block_size)
-	if not link.is_valid():
+	# a link of the game's own finds files where FileAccess may not see them
+	# (a pack, a virtual file system): only the default one is checked first
+	var checked := not link.is_valid()
+	if checked:
 		link = load_linked
+	elif link == lazy:
+		link = Callable()
 
 	# new() and not FxBakedEffect.new(): a project the editor never opened
 	# has no list of global names yet
@@ -81,16 +98,33 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 					data = _data_texture(track.data, block)
 				for key: String in ["texture", "mesh"]:
 					if track.has(key):
-						baked._link(track[key], link)
+						baked._link(track[key], link, checked)
 			"mesh":
 				numbers = _floats(block, track.samples, int(track.samples.stride))
-				baked._link(track.scene, link)
+				baked._link(track.scene, link, checked)
 			"sound":
 				numbers = _floats(block, track.volume, 1)
-				baked._link(track.file, link)
+				baked._link(track.file, link, checked)
 		baked.particle_data.append(data)
 		baked.floats.append(numbers)
 	return baked
+
+
+## The version of the bundle in [param bytes], or -1 when they are not a
+## bundle. A game can compare it with [constant BUNDLE_VERSION] to say which
+## side is out of date.
+static func bundle_version(bytes: PackedByteArray) -> int:
+	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "FXGD":
+		return -1
+	return bytes.decode_u32(4)
+
+
+## Pass as the [param link] of [method load_file] or [method from_bytes] to
+## load none of the files a bundle names when reading it: [method resource_for]
+## loads each through Godot's [ResourceLoader] the first time a player needs
+## it. Reading is quicker; the first play may stall while files load.
+static func lazy(_path: String) -> Resource:
+	return null
 
 
 ## Loads a file a bundle names: through Godot's import when the file has
@@ -131,12 +165,12 @@ static func load_linked(path: String) -> Resource:
 	return null
 
 
-func _link(file: String, link: Callable) -> void:
-	if files.has(file):
+func _link(file: String, link: Callable, checked: bool) -> void:
+	if files.has(file) or not link.is_valid():
 		return
 	var path := base_dir.path_join(file)
 	# an exported game holds only the imported copy, not the file itself
-	if not FileAccess.file_exists(path) and not ResourceLoader.exists(path):
+	if checked and not FileAccess.file_exists(path) and not ResourceLoader.exists(path):
 		push_warning("FX Forge: %s is missing" % path)
 		return
 	var linked: Resource = link.call(path)

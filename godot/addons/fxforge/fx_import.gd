@@ -48,8 +48,9 @@ func _get_priority() -> float:
 	return 1.0
 
 
+## A new bundle version imports every bundle again.
 func _get_format_version() -> int:
-	return 1
+	return BakedEffect.BUNDLE_VERSION
 
 
 ## After textures, sounds and scenes, which the bundle links to.
@@ -74,5 +75,7 @@ func _import(source_file: String, save_path: String, _options: Dictionary,
 ## A file exported beside the bundle, imported first if Godot has not got to
 ## it yet.
 func _linked(path: String) -> Resource:
+	if not FileAccess.file_exists(path):
+		return null
 	append_import_external_resource(path)
 	return load(path)

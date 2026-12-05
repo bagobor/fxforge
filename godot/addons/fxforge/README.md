@@ -37,14 +37,21 @@ fx.effect = FxBakedEffect.load_file("user://mods/fireball.fxbaked")
 add_child(fx)
 ```
 
-`load_file` returns null and prints an error when the file is not a bundle this addon reads.
+`load_file` returns null and prints an error when the file is not a bundle this addon reads,
+saying whether the bundle or the addon is the older one. `FxBakedEffect.bundle_version(bytes)`
+against `FxBakedEffect.BUNDLE_VERSION` tells a game the same before it reads.
+
 It takes the textures, models and sounds beside the bundle from Godot's import when they have
 one, and from the files themselves when not: PNG, JPEG and WebP, WAV, MP3 and Ogg, glTF. To load
-them your own way, pass a `Callable` that gets a file's path and returns its `Resource`:
+them your own way, pass a `Callable` that gets a file's path and returns its `Resource`. It is
+asked for every file, whether or not `FileAccess` can see it:
 
 ```gdscript
 fx.effect = FxBakedEffect.load_file(path, func(file: String) -> Resource: return my_loader.load(file))
 ```
+
+Or pass `FxBakedEffect.lazy` to load none of them while reading: the player loads each through
+`ResourceLoader` the first time it draws or plays it, which can stall that first play.
 
 `FxBakedEffect.from_bytes(bytes, base_dir)` does the same for a bundle already in memory. From
 C#, call these on the script: `GD.Load<GDScript>("res://addons/fxforge/fx_baked_effect.gd").Call("load_file", path)`.
