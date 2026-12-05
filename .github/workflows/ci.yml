@@ -28,7 +28,7 @@ jobs:
           - name: Windows (MSVC)
             os: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Mesa's lavapipe is a software Vulkan driver, so the editor can draw
       # frames on the Linux runner under Xvfb.
@@ -92,7 +92,7 @@ jobs:
 
       - name: Upload screenshots
         if: always() && runner.os != 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots-${{ runner.os }}
           path: shots/
