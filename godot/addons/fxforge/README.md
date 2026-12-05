@@ -72,8 +72,10 @@ ResourceLoader.add_resource_format_loader(preload("res://addons/fxforge/fx_baked
 It reads a `.fxbaked` that is there as a file, and lists the bundle's textures, models and sounds
 as its dependencies; a bundle the editor imported, which an exported game holds only as its
 imported copy, still comes from the import. A project that exports bundles without importing
-them must ship the files: add `*.fxbaked` to the export preset's non-resource files. The addon
-does not add the loader itself, as in the editor the importer reads bundles.
+them must ship the files: add `*.fxbaked` to the export preset's non-resource files. The editor
+does not know what such a bundle uses, so export with "Export all resources", or also add the
+bundle's `textures/`, `models/` and `sounds/` folders to the resource filter. The addon does not
+add the loader itself, as in the editor the importer reads bundles.
 
 ## FxEffect
 
