@@ -84,7 +84,7 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 		push_error("FX Forge: %s is damaged" % name)
 		return null
 	var parsed: Variant = JSON.parse_string(bytes.slice(16, 16 + json_size).get_string_from_utf8())
-	if not parsed is Dictionary or not parsed.has("tracks"):
+	if not parsed is Dictionary or not parsed.get("tracks") is Array:
 		push_error("FX Forge: %s has a damaged manifest" % name)
 		return null
 	var block := bytes.slice(16 + json_size, 16 + json_size + block_size)
@@ -122,20 +122,32 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 ## The textures, models and sounds a bundle's manifest names, each once, as
 ## paths relative to the bundle's folder.
 static func named_files(manifest: Dictionary) -> PackedStringArray:
-	var names := PackedStringArray()
-	for track: Dictionary in manifest.get("tracks", []):
-		var keys: Array[String] = []
+	return PackedStringArray(named_file_types(manifest).keys())
+
+
+## The same files, in the same order, each with the class it loads as:
+## Texture2D, PackedScene or AudioStream. A damaged manifest names none.
+static func named_file_types(manifest: Dictionary) -> Dictionary:
+	var types := {}
+	var tracks: Variant = manifest.get("tracks", [])
+	if not tracks is Array:
+		return types
+	for track: Variant in tracks:
+		if not track is Dictionary:
+			continue
+		var keys := {}
 		match track.get("type", ""):
 			"particles":
-				keys = ["texture", "mesh"]
+				keys = {"texture": "Texture2D", "mesh": "PackedScene"}
 			"mesh":
-				keys = ["scene"]
+				keys = {"scene": "PackedScene"}
 			"sound":
-				keys = ["file"]
-		for key in keys:
-			if track.get(key, "") is String and track.get(key, "") != "" and not names.has(track[key]):
-				names.append(track[key])
-	return names
+				keys = {"file": "AudioStream"}
+		for key: String in keys:
+			var file: Variant = track.get(key, "")
+			if file is String and file != "" and not types.has(file):
+				types[file] = keys[key]
+	return types
 
 
 ## The version of the bundle in [param bytes], or -1 when they are not a
@@ -160,12 +172,14 @@ static func lazy(path: String) -> Resource:
 
 
 ## Loads a file a bundle names: through Godot's import when the file has
-## one, else from the file itself.
-static func load_linked(path: String) -> Resource:
+## one, else from the file itself. [param cache_mode] is the
+## [enum ResourceLoader.CacheMode] the import is loaded with; a file read
+## straight from disk is always read afresh.
+static func load_linked(path: String, cache_mode: int = ResourceLoader.CACHE_MODE_REUSE) -> Resource:
 	if ResourceLoader.exists(path):
 		# a .import beside a file the project never imported names nothing
 		# loadable: the file itself is read below then
-		var imported: Resource = load(path)
+		var imported: Resource = ResourceLoader.load(path, "", cache_mode)
 		if imported != null:
 			return imported
 	match path.get_extension().to_lower():
