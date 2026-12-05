@@ -396,13 +396,19 @@ void GuiHost::hideMenu()
 		exec("gui.menu:hide()");
 }
 
-void GuiHost::showMenu(const std::string& id, const std::vector<std::string>& items)
+void GuiHost::showCursor(bool on) { m_system->setShowCursor(on); }
+
+void GuiHost::showMenu(const std::string& id, const std::vector<std::string>& items, const Box* anchor)
 {
 	std::string list = "{";
 	for (size_t i = 0; i < items.size(); ++i)
 		list += (i ? "," : "") + luaQuote(items[i]);
 	list += "}";
-	exec("Editor.menu(" + luaQuote(id) + ", " + list + ")");
+	std::string at;
+	if (anchor)
+		at = ", { x = " + std::to_string(anchor->x0) + ", top = " + std::to_string(anchor->y0) + ", bottom = "
+			+ std::to_string(anchor->y1) + ", width = " + std::to_string(anchor->x1 - anchor->x0) + " }";
+	exec("Editor.menu(" + luaQuote(id) + ", " + list + at + ")");
 }
 
 bool GuiHost::exec(const std::string& lua, const std::string& chunkName)

@@ -30,7 +30,8 @@ void usage()
 		"  --play               start playing\n"
 		"  --select N           select track N (from 0)\n"
 		"  --curve ID           show property ID in the curve editor\n"
-		"  --cmd NAME           run an editor command (repeatable); see --list-commands\n"
+		"  --cmd NAME           run an editor command (repeatable); see --list-commands.\n"
+		"                       \"NAME ARGUMENT\" gives it one, as in \"export-godot FOLDER\"\n"
 		"  --camera \"X Y Z D YAW PITCH\"  look at X Y Z from D units away, angles in\n"
 		"                       degrees, instead of framing the effect\n"
 		"\n"
@@ -55,6 +56,8 @@ void usage()
 		"  --width W --height H window size (default 1440x900)\n"
 		"  --renderer NAME      viewport backend: vsd (the default) or classic\n"
 		"  --mute               no audio\n"
+		"  --no-dialogs         the editor's own menus in place of the system's file\n"
+		"                       dialogs (timed and headless runs never show one)\n"
 		"  --validation         enable the Vulkan validation layers\n"
 		"  --shader-dir DIR     reload the shaders from DIR/fx.slang when it changes\n"
 		"                       (default: the source tree's, in interactive runs;\n"
@@ -96,6 +99,7 @@ int main(int argc, char** argv)
 		else if (a == "--height") o.height = std::atoi(next());
 		else if (a == "--validation") o.validation = true;
 		else if (a == "--headless") o.headless = true;
+		else if (a == "--no-dialogs") o.noDialogs = true;
 		else if (a == "--scale") o.scale = float(std::atof(next()));
 		else if (a == "--record") o.record = next();
 		else if (a == "--fps") o.fps = std::atoi(next());

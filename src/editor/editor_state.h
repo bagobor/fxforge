@@ -10,6 +10,7 @@
 #include "core/effect.h"
 #include "core/properties.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,12 @@ public:
 
 	/// Records an undo step if the effect changed since the last commit.
 	void commit();
+	/// Applies `change` to the effect and to every state undo and redo can
+	/// go back to, with no undo step of its own. For changes that must hold
+	/// for the whole history, such as file names rewritten for a new folder.
+	void rewrite(const std::function<void(Effect&)>& change);
+	/// The effect as it is now was written to `file`.
+	void markSaved(const std::string& file);
 	bool undo();
 	bool redo();
 	bool canUndo() const { return !m_undo.empty(); }

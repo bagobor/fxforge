@@ -10,6 +10,7 @@
 #include "core/player.h"
 #include "editor/curve_view.h"
 #include "editor/editor_state.h"
+#include "editor/file_dialog.h"
 #include "editor/gui_host.h"
 #include "editor/inspector.h"
 #include "editor/timeline_view.h"
@@ -65,6 +66,9 @@ struct EditorOptions {
 	/// Shader hot reload (FXFORGE_HOT_RELOAD builds): the folder with
 	/// fx.slang. Empty: the source tree's, and only in interactive runs.
 	std::string shaderDir;
+	/// The editor's own menus in place of the system's file dialogs. Timed
+	/// and headless runs never show a dialog, with or without this.
+	bool noDialogs = false;
 };
 
 class EditorApp : public EditorServices {
@@ -85,9 +89,13 @@ public:
 	void seek(float t) override;
 	bool playing() const override { return m_player.playing(); }
 	void showMenu(const std::string& id, const std::vector<std::string>& items) override;
+	void showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor) override;
 	void status(const std::string& message, bool error = false) override;
 	void command(const std::string& name, const std::vector<std::string>& args = {}) override;
 	std::vector<std::string> listFiles(const std::vector<std::string>& extensions) override;
+	bool fileDialogs() const override { return m_dialogsOn && !m_scriptRunning; }
+	void browseFile(const std::string& kind, const std::vector<std::string>& extensions,
+		std::function<void(const std::string&)> chosen) override;
 
 	// input (from GLFW, or from EditorOptions::input)
 	void onCursor(double x, double y);
@@ -107,9 +115,29 @@ private:
 	void menuChosen(const std::string& id, int index);
 	View* viewFor(const std::string& window);
 	void openEffect(const std::string& path);
+	/// Saves to `path`. In a new folder the effect's files keep their places:
+	/// their names are rewritten to lead there from the new one.
+	void saveTo(const std::string& path);
+	// The system's dialogs. Each blocks until it is closed, so a command
+	// asks for one with later() and the frame loop opens it.
+	void later(std::function<void()> dialog) { m_dialog = std::move(dialog); }
+	void openDialog();
+	void saveDialog();
+	void exportDialog();
+	/// A dialog that could not open: says why and goes back to the menus
+	/// for the rest of the run.
+	void dialogFailed();
+	/// Where a dialog for effect files starts.
+	std::string effectsDir() const;
 	void afterLoad();
 	bool confirmDiscard(const std::string& action);
 	void bake();
+	/// Bakes the effect as it stands, saved or not, into `dir` for Godot.
+	void exportGodot(const std::string& dir);
+	/// Where an export for Godot can go, each with the line its menu shows:
+	/// the folder used last, the effects folder of Godot projects near the
+	/// effect and the working folder, and a folder next to the effect.
+	std::vector<std::pair<std::string, std::string>> godotFolders() const;
 	void updateTitle();
 	/// Runs one scripted input step; false when it is malformed or fails.
 	bool inputStep(const std::string& step, int& wait, std::string& shot);
@@ -162,7 +190,15 @@ private:
 	double m_statusTime = 0.0;
 	std::string m_pendingDiscard;
 
+	FileDialogs m_dialogs;
+	bool m_dialogsOn = false;			///< an interactive run on a real window
+	std::function<void()> m_dialog;		///< the dialog to open before the next frame
+	bool m_inDialog = false;			///< a dialog is up: the window takes no new presses
+	std::string m_fileDir;				///< the folder of the last effect opened or saved in a dialog
+
 	std::vector<std::string> m_openChoices;
+	std::vector<std::string> m_exportChoices;
+	std::string m_exportDir;	///< where the last export for Godot went
 	float m_fps = 0.f;
 	std::string m_title;
 

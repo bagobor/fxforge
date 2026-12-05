@@ -1,6 +1,7 @@
 #include "tool/tools.h"
 
 #include "core/assets.h"
+#include "core/godot_export.h"
 #include "core/inspect.h"
 #include "core/player.h"
 #include "core/process.h"
@@ -639,6 +640,51 @@ std::vector<Tool> build()
 				throw ToolError("baked, but could not save " + path + ": " + saveError);
 			return json{ { "saved", path }, { "track", t->name }, { "cache", directoryOf(path) + cacheName } };
 		} });
+
+	list.push_back({ "export_godot",
+		"Bakes the effect for the Godot engine: particles as float textures a shader plays back, mesh tracks as .glb "
+		"files with their clips baked into one animation, sounds, events and stages. Writes NAME.fxbaked and the files "
+		"it names (textures/, models/, sounds/) into a folder of a Godot project that has the fxforge addon "
+		"(godot/addons/fxforge). Nothing is simulated in Godot, so the effect plays there as it does here.",
+		schemaOf(object({ kPathProperty,
+			R"("out_dir": { "type": "string", "description": "The folder to write into, inside a Godot project." })",
+			R"("name": { "type": "string", "description": "The bundle's file name without .fxbaked (default: the effect file's name)." })",
+			R"("fps": { "type": "number", "description": "Frames kept per second (default 30; 60 for fast effects)." })",
+			R"("full_float": { "type": "boolean", "description": "32-bit floats instead of 16: twice the size, for effects many metres wide." })" })
+			.c_str(),
+			{ "path", "out_dir" }), false,
+		[](const json& args, const Context&) {
+			std::string source;
+			const Effect e = load(args, &source);
+			const std::string dir = text(args, "out_dir");
+			const std::string name = godotBundleName(opt<std::string>(args, "name", fs::path(source).stem().string()));
+			GodotExportOptions options;
+			options.fps = finite(args, "fps", options.fps);
+			options.fullFloat = opt<bool>(args, "full_float", false);
+			AssetCache assets;
+			assets.setBaseDir(directoryOf(source));
+			GodotBundle bundle;
+			std::string error;
+			if (!bakeForGodot(e, assets, name, options, bundle, error))
+				throw ToolError("export failed: " + error);
+			std::vector<std::string> written;
+			if (!writeGodotBundle(bundle, dir, name, written, error))
+				throw ToolError("export failed: " + error);
+			json tracks = json::array();
+			for (const json& t : bundle.manifest["tracks"]) {
+				json row = { { "name", t["name"] }, { "type", t["type"] } };
+				if (t.contains("slots")) row["slots"] = t["slots"];
+				if (t.contains("data")) row["texture"] = { t["data"]["width"], t["data"]["height"] };
+				if (t.contains("scene")) row["scene"] = t["scene"];
+				if (t.contains("file")) row["file"] = t["file"];
+				tracks.push_back(std::move(row));
+			}
+			std::error_code ec;
+			const auto bytes = fs::file_size(written.front(), ec);
+			return json{ { "bundle", written.front() }, { "bytes", ec ? 0 : bytes }, { "files", written },
+				{ "tracks", tracks }, { "loops", bundle.manifest["regions"].size() }, { "warnings", bundle.warnings } };
+		},
+		true });
 
 	list.push_back({ "get_schema",
 		"What effects are made of: the track types, every property each type has (id, kind, range, options), the "

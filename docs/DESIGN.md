@@ -208,14 +208,32 @@ frame's render pass before the GUI, so the overlay draws over it. The app routes
 itself: presses over a custom view go to that view until release, and everything else goes to
 gamegui.
 
-- **Toolbar**: new, open (menu of `.fxeffect` files), save, undo / redo, play / pause, stop,
-  add track (menu), duplicate, delete, bake, unbake. Status messages appear in the toolbar.
+- **Toolbar**: new, open, save, save as, undo / redo, play / pause, stop, add track (menu), duplicate,
+  delete, bake, unbake, Godot export. Status messages appear in the toolbar, in the place of
+  the program's name while they show.
+- **File dialogs**: open, save as, the Godot export's folder and the inspector's `Browse...`
+  use the system's dialogs through nativefiledialog-extended (`src/editor/file_dialog.*`).
+  - A dialog blocks until it is closed. A command only asks for one; the frame loop opens it
+    after `glfwPollEvents`, outside the input callback. While it is up the window takes no new
+    presses, so input queued behind the click cannot ask for a second dialog.
+  - Timed, headless and `--no-dialogs` runs show no dialog: open and the export fall back to a
+    menu in the window, and every file command takes its path as an argument. A dialog that
+    fails to open (a Linux desktop with no portal) switches the run to the menus.
+  - The dialog library starts with the window, before the sound: on Windows the first one to
+    start COM on a thread picks its mode, the sound library picks the multithreaded one, and a
+    file dialog opened on such a thread hangs.
+  - On macOS the Save panel is the editor's own (`file_dialog_mac.mm`): it reads the panel's
+    name field as well as its URL, after a panel answered with the suggested name when another
+    had been typed.
+  - Saving into another folder rewrites the relative names of the effect's files so they lead
+    to the same files from there.
 - **Timeline**: a row per track (type chip, name, enable, solo), clip bars you drag to move or
   trim (snapped to 1/60 s; shift disables), fade ramps, key ticks, event markers you drag
   (double-click adds one), a ruler you click or drag to scrub. Alt or middle drag pans, the
   wheel zooms. Right-click opens duplicate / delete / move / bake / unbake.
 - **Inspector**: the selected track's properties (or the effect's): numbers (drag to scrub, click
-  to type), text, toggles, enums and files (a `...` menu), vectors, colours. Animatable
+  to type), text (both typed into `TextEdit`, `src/editor/text_edit.*`: caret, selection, word
+  jumps, clipboard), toggles, enums and files (drop-down lists: gamegui's context menu placed under the field), vectors, colours. Animatable
   properties have a key diamond that keys the value at the playhead. Clicking the label opens the
   curve in the curve editor. Alt+wheel steps a value.
 - **Curve editor**: one polyline per component, keys you drag (cmd keeps the time), double-click
@@ -288,3 +306,53 @@ with no window, by a script or an AI agent, and still be seen.
   and back, so a new property shows up in the tools with no further work. Drawing tools run
   `fxplay --headless --json` as a child process, started without a shell, which keeps the GPU
   out of the server.
+
+## Godot export
+
+`fxtool export-godot` (`src/core/godot_export.*`) turns an effect into a recording that a game
+engine replays. A recording was chosen over porting the simulation: the engine side stays a
+texture lookup, results match the editor by construction, and forces, colliders and
+whatever the simulation gains later need no second implementation.
+
+- **What is recorded.** `bakeForGodot` drives the real `EffectPlayer` and reads its
+  `RenderList` at a fixed rate (30 a second by default). Each particle track becomes a float
+  texture: column 0 holds the emitter's up axis per frame, every other column is a slot, and a
+  frame is four texels down a slot (position and size; colour with the track's tint and
+  envelope multiplied in; velocity and rotation, or a quaternion for mesh particles; tile,
+  erosion, the particle's random number and a state). A particle keeps its slot for life, so
+  the shader can blend two frames of it. A slot stays empty for one frame between two
+  particles, or the blend would drag the old one to where the new one is born.
+- **Loops.** A baked loop has to repeat without a seam, and particles may live longer than a
+  lap. For each looping stage (and for an effect that loops with a crossfade) the bake plays
+  the loop as a game would, from its start, until every particle born before the end of one
+  whole lap has died. Two clips come out. The intro is what was seen before that lap: the
+  first laps as they played, ending in the tails of their particles. The loop is that one lap's
+  births followed to their deaths and wrapped round the lap's length, each sample tagged with
+  how many times it wrapped. Played back, lap `n` shows the samples that wrapped at most `n`
+  times, so the loop fills up as it did in the editor and then repeats. The crossfade's
+  hand-over between emitters is in the recording, as the player produced it.
+  An effect that loops with no crossfade needs none of this: its simulations restart at the
+  wrap, and the timeline's own clip repeats.
+- **Meshes.** A mesh track's model is rewritten at the JSON level: its animations are replaced
+  by one clip, `fx`, holding translation, rotation and scale per frame for every node the
+  track's clips move, with the blend between two clips already applied. Skins, meshes and
+  materials are untouched, so any glTF importer plays it. The track's own transform and tint
+  go into the bundle as fourteen floats a frame.
+- **The bundle.** `<name>.fxbaked`: the bytes `FXGD`, a version, the sizes of the two parts, a
+  JSON manifest (tracks, stages, loop regions, events, where each array sits) and one block
+  of half or full floats. Textures, models and sounds are files beside it. Times in the
+  manifest are rounded to microseconds: a float written as a double (0.6 as 0.60000002) sits
+  beside the times a game counts, and a clock between the two is in the wrong stage.
+- **The Godot side** (`godot/addons/fxforge`). An import plugin turns the bundle into a
+  resource with the textures built. `FxEffect` is a port of `EffectPlayer::advance`: the same
+  boundaries, crossfades, loop jumps and events. Particle tracks are a `MultiMesh` each, drawn
+  by ports of the particle shaders in `fx.slang`; mesh tracks use a port of `meshFS`, lighting
+  included, so an effect brings its look with it. Tracks sort by their order through
+  `sorting_offset` under one shared bounding box.
+- **Colour.** FX Forge blends display colours in an 8-bit target; Godot blends light and
+  encodes at the end. The shaders compute the display colour, clamp it as the 8-bit target
+  would, and raise it to 2.2 on the way out. One solid layer then matches exactly. Stacked
+  additive layers cannot (a sum of powers is not the power of the sum), so those tracks use a
+  lower power, `glow_gamma`, which is right for a glow over a dark grey and adjustable.
+- **Checking it.** `godot/demo/shot.gd` draws a baked effect at given times from fxplay's
+  camera, by seeking or by playing, so its sheet sits beside fxplay's.

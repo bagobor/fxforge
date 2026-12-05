@@ -80,7 +80,7 @@ Baking a particle track records it with the forces and colliders of the effect.
 
 ## Build
 
-You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, glm, nlohmann/json, cgltf, stb, miniaudio and doctest.
+You need CMake 3.24 or newer, Ninja, a C++20 compiler and the Vulkan SDK (on macOS, MoltenVK). All other dependencies are fetched by CMake: gamegui, slang-effects (which fetches the Slang compiler; its `sfxc` cooks the shaders), vsd-render, GLFW, nativefiledialog-extended, glm, nlohmann/json, cgltf, stb, miniaudio and doctest. On Linux the file dialogs also need the D-Bus headers (`libdbus-1-dev` on Debian and Ubuntu).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -104,7 +104,8 @@ ctest --test-dir build --output-on-failure
 
 ### Panels
 
-- **Toolbar**: icon buttons for New, Open (a menu of effects), Save, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake. Buttons that can't run now are dimmed.
+- **Toolbar**: icon buttons for New, Open, Save, Save as, Undo/Redo, Play/Pause, Stop, Next stage, Track (add one), Duplicate, Delete, Bake, Unbake and Godot (export the effect for Godot). Buttons that can't run now are dimmed.
+- **Files**: Open, Save as, the Godot export and the `Browse...` line of the inspector's file menus use the system's own file dialog. Save writes an effect back to its file and asks where only when it has none yet; Save as asks each time and suggests a file name made from the effect's name. Saved into another folder, an effect keeps its textures, models and sounds: their names are rewritten to lead there from the new folder.
 - **Viewport**:
   - Left drag orbits. Shift-drag, right drag or middle drag pans. The wheel zooms.
   - F frames the effect and G toggles the grid.
@@ -129,7 +130,8 @@ ctest --test-dir build --output-on-failure
   - Right-click a track for duplicate, delete, move, bake and unbake.
 - **Inspector**:
   - Drag a number to scrub it, or click it to type. Alt+wheel steps a value.
-  - The `...` button lists choices and files.
+  - A field you click starts with its whole value selected, so typing replaces it. The arrows, Home and End move the caret, with Ctrl or Alt a word at a time, and Shift selects. Click to place the caret, drag to select, double-click to select everything. Cut, copy, paste and select all have their usual keys. Enter keeps the value and Esc drops it.
+  - A choice (blend, shape, shading) is a drop-down list: click the field and pick from the list under it. A file field has the same list behind its chevron, with the files beside the effect and `Browse...`.
   - The ◇ diamond keys the value at the playhead; shift-click clears the keys.
   - Click a property's label to edit its curve.
 - **Curves**:
@@ -148,10 +150,12 @@ ctest --test-dir build --output-on-failure
 | Cmd+Z | Undo |
 | Shift+Cmd+Z | Redo |
 | Cmd+S | Save |
+| Shift+Cmd+S | Save as |
 | Cmd+O | Open |
 | Cmd+N | New |
 | Cmd+D | Duplicate |
 | Cmd+B | Bake |
+| Cmd+E | Export for Godot |
 | Delete | Remove the selected key, else the selected event, else the selected stage, else the selected track |
 | W / E / R | Gizmo: move / rotate / scale |
 | X | Gizmo: world / local axes |
@@ -182,10 +186,11 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--play` | Start playing |
 | `--select N` | Select track N |
 | `--curve ID` | Show property ID in the curve editor |
-| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). Repeatable. |
+| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`. Repeatable. |
 | `--frames N` | Quit after N frames |
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
+| `--no-dialogs` | The editor's own menus in place of the system's file dialogs. Timed and headless runs never show a dialog: Open and the Godot export show a menu there, and `save-as` needs its file. |
 | `--width W --height H` | Window size |
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
@@ -261,6 +266,7 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 | `add FILE TYPE [NAME]`, `remove FILE TRACK`, `duplicate FILE TRACK [NAME]` | Add, delete or copy a track |
 | `new FILE [NAME]` | A new, empty effect |
 | `bake FILE TRACK` | Bake a particle track into a cache |
+| `export-godot FILE DIR [FPS]` | Bake the whole effect for Godot (see [Effects in Godot](#effects-in-godot)) |
 | `validate FILE...` | Missing files, tracks that never play, events that cannot fire... Exit code 1 when there are errors. |
 | `simulate FILE` | Play it once with no renderer: particle counts over time, the peak, events fired |
 | `schema` | Every track type and property there is, as JSON |
@@ -282,7 +288,7 @@ Values are clamped to the property's range. `-o OUT` writes a copy instead of ch
 
 ### MCP server
 
-`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `get_schema`, `render_frame`, `render_sheet` and `render_video`. `render_frame` and `render_sheet` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
+`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `export_godot`, `get_schema`, `render_frame`, `render_sheet` and `render_video`. `render_frame` and `render_sheet` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
 
 The repository's `.mcp.json` registers it for Claude Code started in this folder (after a build). Anywhere else:
 
@@ -291,6 +297,60 @@ claude mcp add fxforge -- /path/to/fxforge/build/fxtool mcp
 ```
 
 For other clients the server is the command `/path/to/fxforge/build/fxtool` with the argument `mcp`.
+
+## Effects in Godot
+
+`fxtool export-godot` plays an effect once, offline, and writes what it saw: Godot then replays the recording. Nothing is simulated in the game, so an effect costs one draw call per particle track and looks the same on every run.
+
+```bash
+./build/fxtool export-godot samples/effects/fireball.fxeffect /path/to/project/effects
+```
+
+That writes `fireball.fxbaked` plus the textures, models and sounds it uses into the folder. The editor does the same from its Godot button (Cmd+E), with the effect as it stands on screen, unsaved edits included: it asks for the folder in the system's dialog, starting where the last export went or in the `effects` folder of a Godot project near the effect. Choose a Godot project's own folder and the files go to its `effects` folder. Copy [`godot/addons/fxforge`](godot/addons/fxforge) into the project's `addons`, enable the plugin "FX Forge" in Project Settings, and Godot imports the `.fxbaked` file as a resource. Then:
+
+```gdscript
+var fx := FxEffect.new()
+fx.effect = preload("res://effects/fireball.fxbaked")
+fx.event.connect(func(name, payload, time): print(name, " ", payload))
+add_child(fx)        # plays at once; fx.autoplay = false to wait for play()
+...
+fx.next_stage()      # leave a looping stage, as FX Forge's own player does
+```
+
+A game that gets its bundles without Godot's editor (a project never opened there, a download) reads one with `FxBakedEffect.load_file(path)`: see the [addon's README](godot/addons/fxforge/README.md#loading-without-the-editors-import).
+
+| In the effect | In the bundle | In Godot |
+|---|---|---|
+| Particle tracks, baked caches | A float texture per track: one column per particle, four texels per frame (position and size, colour, velocity and rotation, tile and erosion) | One `MultiMesh` and one shader per track; the shader blends two frames |
+| Mesh particles | The same texture, with a rotation instead of a velocity | The model's meshes, instanced |
+| Mesh tracks | The model with its clips (and the blend between two) baked into one animation; the track's transform and tint per frame | The model's scene, an `AnimationPlayer` held at the right time |
+| Sounds | The file, and its volume per frame | `AudioStreamPlayer3D` |
+| Events | Name, payload and time | The `event` signal |
+| Stages, loops, crossfades | Their times; for each loop, its first laps and one lap that repeats | `FxEffect` keeps time as FX Forge's player does: `stage_changed`, `next_stage()`, `finished` |
+
+A loop is recorded from the real player going round it, so particles that outlive a lap, and the hand-over of a crossfade, are in the recording: the lap repeats with no seam.
+
+The demo project in [`godot`](godot) plays the five samples:
+
+```bash
+ninja -C build fxtool
+```
+
+```bash
+godot/export_samples.sh
+```
+
+Then open `godot/project.godot`. [`godot/addons/fxforge/README.md`](godot/addons/fxforge/README.md) lists the node's properties and the bundle's format.
+
+Limits of the Godot export:
+
+- Sizes: 30 frames a second in half floats by default. The fireball (31 tracks, 5.2 s) is 6.4 MB, the fire fountain 0.4 MB. `FPS` trades size for smoothness between frames.
+- A baked loop repeats one lap. In FX Forge every lap draws new random numbers.
+- Colours: FX Forge blends display colours and Godot blends light. Solid and alpha-blended tracks match; stacked additive glows come out dimmer, and see-through alpha layers a little more solid. `FxEffect.glow_gamma` moves the additive tracks between the two.
+- Lit tracks use FX Forge's own simple lighting (`FxEffect.light_direction`), not the scene's lights, and cast no shadows. Glass is see-through with no refraction, as in the classic backend.
+- Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
+- Forces and colliders need no export: their work is in the recorded particles.
+- Tested with Godot 4.7.1 on macOS (Forward+).
 
 ## For scripts and AI agents
 
@@ -307,13 +367,14 @@ For other clients the server is the command `/path/to/fxforge/build/fxtool` with
 
 | Path | Contents |
 |---|---|
-| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), PNG, contact sheet and video writing (`video.h`) |
+| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), the Godot export (`godot_export.h`), PNG, contact sheet and video writing (`video.h`) |
 | `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
 | `tests` | doctest unit tests for `fxcore`, an MCP session test and an offscreen drawing test |
 | `docs/DESIGN.md` | Design notes |
 

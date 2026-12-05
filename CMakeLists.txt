@@ -70,6 +70,7 @@ add_library(fxcore STATIC
 	src/core/process.h src/core/process.cpp
 	src/core/version.h
 	src/core/video.h src/core/video.cpp
+	src/core/godot_export.h src/core/godot_export.cpp
 	src/core/third_party.cpp)
 target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
@@ -122,7 +123,10 @@ if(FXFORGE_BUILD_TESTS)
 		tests/player_test.cpp
 		tests/gizmo_test.cpp
 		tests/view_gizmo_test.cpp
-		tests/tools_test.cpp)
+		tests/tools_test.cpp
+		tests/godot_export_test.cpp
+		tests/text_edit_test.cpp
+		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
 	target_compile_definitions(fxcore_tests PRIVATE FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples")
@@ -157,7 +161,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
 	FetchContent_Declare(gamegui
 		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
-		GIT_TAG        322facb8b8d194269aaff62d310f60cd8f112f43)
+		GIT_TAG        10ad71e16035bd3f4e26897167e97c635bc79393)
 
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -167,7 +171,21 @@ if(FXFORGE_BUILD_EDITOR)
 		GIT_REPOSITORY https://github.com/glfw/glfw.git
 		GIT_TAG        3.4
 		GIT_SHALLOW    TRUE)
-	FetchContent_MakeAvailable(gamegui glfw)
+
+	# nativefiledialog-extended: the system's own file dialogs, for Open,
+	# Save as, the Godot export and the inspector's file fields. On Linux it
+	# asks the desktop's portal over D-Bus (it needs the dbus-1 headers), so
+	# GNOME and KDE each show their own dialog and GTK is not linked in.
+	set(NFD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	set(NFD_INSTALL OFF CACHE BOOL "" FORCE)
+	if(UNIX AND NOT APPLE)
+		set(NFD_PORTAL ON CACHE BOOL "" FORCE)
+	endif()
+	FetchContent_Declare(nfd
+		GIT_REPOSITORY https://github.com/btzy/nativefiledialog-extended.git
+		GIT_TAG        v1.4.1
+		GIT_SHALLOW    TRUE)
+	FetchContent_MakeAvailable(gamegui glfw nfd)
 
 	# slang-effects (bagobor/slang-effects): sfxc cooks src/render/shaders/*.slang
 	# into packages of SPIR-V, bindings, vertex inputs and render state, and
@@ -261,13 +279,25 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/view.h
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp
+		src/editor/file_dialog.h src/editor/file_dialog.cpp
+		src/editor/text_edit.h src/editor/text_edit.cpp
 		src/editor/timeline_view.h src/editor/timeline_view.cpp
 		src/editor/toolbar_view.h src/editor/toolbar_view.cpp
 		src/editor/curve_view.h src/editor/curve_view.cpp
 		src/editor/inspector.h src/editor/inspector.cpp
 		src/editor/viewport_view.h src/editor/viewport_view.cpp)
+	if(APPLE)
+		# the Save panel of macOS, see the file's head
+		target_sources(fxforge PRIVATE src/editor/file_dialog_mac.mm)
+		# Compiled by the C++ compiler as Objective-C++. Enabling the OBJCXX
+		# language instead would also change how the dependencies' .m files
+		# are built.
+		set_source_files_properties(src/editor/file_dialog_mac.mm PROPERTIES
+			LANGUAGE CXX COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc")
+		target_link_libraries(fxforge PRIVATE "-framework Cocoa" "-framework UniformTypeIdentifiers")
+	endif()
 	target_include_directories(fxforge PRIVATE src)
-	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw)
+	target_link_libraries(fxforge PRIVATE fxrender guilib guiplatform_vulkan glfw nfd)
 	target_compile_definitions(fxforge PRIVATE
 		FXFORGE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 		FXFORGE_SAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/samples"

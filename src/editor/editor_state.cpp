@@ -22,7 +22,8 @@ void Document::reset(Effect e, const std::string& file)
 	m_undo.clear();
 	m_redo.clear();
 	m_snapshot = saveEffectString(effect);
-	m_saved = file.empty() ? std::string() : m_snapshot;
+	// a new effect starts clean too: nothing is lost by leaving it untouched
+	m_saved = m_snapshot;
 	if (!effect.tracks.empty())
 		sel.track = effect.tracks.front().id;
 	refresh();
@@ -39,12 +40,38 @@ bool Document::load(const std::string& file, std::string& error)
 
 bool Document::save(const std::string& file, std::string& error)
 {
+	// settle first (stages edited out of order), so the file holds the state
+	// that is then marked saved
+	commit();
 	if (!saveEffect(file, effect, error))
 		return false;
+	markSaved(file);
+	return true;
+}
+
+void Document::markSaved(const std::string& file)
+{
 	path = file;
 	commit();
 	m_saved = m_snapshot;
-	return true;
+}
+
+void Document::rewrite(const std::function<void(Effect&)>& change)
+{
+	commit();
+	auto apply = [&](std::string& snapshot) {
+		Effect e;
+		std::string error;
+		if (!loadEffectString(snapshot, e, error))
+			return;
+		change(e);
+		snapshot = saveEffectString(e);
+	};
+	for (std::string& s : m_undo) apply(s);
+	for (std::string& s : m_redo) apply(s);
+	change(effect);
+	m_snapshot = saveEffectString(effect);
+	refresh();
 }
 
 void Document::commit()
