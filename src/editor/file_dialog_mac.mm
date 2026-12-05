@@ -46,9 +46,11 @@ Picked macSavePanel(void* parentWindow, const std::string& title, const std::str
 
 		NSURL* url = [panel URL];
 		NSString* typed = [panel nameFieldStringValue];
-		NSString* urlStem = [[url lastPathComponent] stringByDeletingPathExtension];
-		NSString* typedStem = [typed stringByDeletingPathExtension];
-		if ([typed length] > 0 && ![urlStem isEqualToString:typedStem] && ![[url lastPathComponent] isEqualToString:typed]) {
+		// the URL's name is the typed one, or that with the extension the
+		// panel added ("fire.v2" gives "fire.v2.fxeffect")
+		NSString* last = [url lastPathComponent];
+		const bool same = [last isEqualToString:typed] || [[last stringByDeletingPathExtension] isEqualToString:typed];
+		if ([typed length] > 0 && !same) {
 			// the name in the field is what the user saw when they pressed Save
 			std::cerr << "fxforge: the Save panel answered " << [[url path] UTF8String] << " with \""
 					  << [typed UTF8String] << "\" in its name field; the field wins\n";

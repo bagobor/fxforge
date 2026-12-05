@@ -42,10 +42,33 @@ bool Document::save(const std::string& file, std::string& error)
 {
 	if (!saveEffect(file, effect, error))
 		return false;
+	markSaved(file);
+	return true;
+}
+
+void Document::markSaved(const std::string& file)
+{
 	path = file;
 	commit();
 	m_saved = m_snapshot;
-	return true;
+}
+
+void Document::rewrite(const std::function<void(Effect&)>& change)
+{
+	commit();
+	auto apply = [&](std::string& snapshot) {
+		Effect e;
+		std::string error;
+		if (!loadEffectString(snapshot, e, error))
+			return;
+		change(e);
+		snapshot = saveEffectString(e);
+	};
+	for (std::string& s : m_undo) apply(s);
+	for (std::string& s : m_redo) apply(s);
+	change(effect);
+	m_snapshot = saveEffectString(effect);
+	refresh();
 }
 
 void Document::commit()

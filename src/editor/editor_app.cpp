@@ -68,7 +68,9 @@ void rebaseFiles(Effect& effect, const AssetCache& assets, const std::string& to
 	const fs::path to = fs::weakly_canonical(fs::path(toDir.empty() ? "." : toDir), ec);
 	auto rebased = [&](const std::string& file) {
 		if (file.empty() || fs::path(file).is_absolute()) return file;
-		const std::string at = assets.resolve(file);
+		// only names found from the effect's folder: one found through a
+		// search path (the samples) is found the same way from anywhere
+		const std::string at = assets.baseDir().empty() ? file : (fs::path(assets.baseDir()) / file).string();
 		if (!fileExists(at)) return file;
 		const fs::path there = fs::proximate(fs::weakly_canonical(fs::path(at), ec), to, ec);
 		return ec || there.empty() ? file : there.generic_string();
@@ -1045,22 +1047,26 @@ void EditorApp::saveTo(const std::string& path)
 	const std::string dir = directoryOf(path);
 	const fs::path from = fs::weakly_canonical(fs::path(m_assets.baseDir().empty() ? "." : m_assets.baseDir()), ec);
 	const bool moved = from != fs::weakly_canonical(fs::path(dir.empty() ? "." : dir), ec);
-	// the names as they were, in case the file cannot be written
-	const Effect before = m_doc.effect;
-	if (moved) rebaseFiles(m_doc.effect, m_assets, dir);
 	std::string error;
-	if (!m_doc.save(path, error)) {
-		if (moved) {
-			m_doc.effect = before;
-			m_doc.refresh();
-		}
+	if (!moved) {
+		if (!m_doc.save(path, error)) status("Save failed: " + error, true);
+		else status("Saved " + path);
+		return;
+	}
+	// Written from a copy first: the effect keeps its names if the file
+	// cannot be written.
+	Effect copy = m_doc.effect;
+	rebaseFiles(copy, m_assets, dir);
+	if (!saveEffect(path, copy, error)) {
 		status("Save failed: " + error, true);
 		return;
 	}
-	if (moved) {
-		m_assets.setBaseDir(dir);
-		m_doc.refresh();
-	}
+	// The names change for the whole history, so undo never brings back a
+	// name that leads from the old folder.
+	m_doc.rewrite([&](Effect& e) { rebaseFiles(e, m_assets, dir); });
+	m_doc.markSaved(path);
+	m_assets.setBaseDir(dir);
+	m_doc.refresh();
 	status("Saved " + path);
 }
 
@@ -1188,9 +1194,11 @@ std::vector<std::pair<std::string, std::string>> EditorApp::godotFolders() const
 			for (fs::directory_iterator it(at, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
 				it.increment(ec)) {
 				if (++looked > 256) break;
+				// its own error: one entry that cannot be read must not end the scan
+				std::error_code entry;
 				const std::string folder = it->path().filename().string();
-				if (folder.empty() || folder[0] == '.' || !it->is_directory(ec)) continue;
-				if (fs::exists(it->path() / "project.godot", ec)) add(it->path() / "effects", "Godot project " + folder);
+				if (folder.empty() || folder[0] == '.' || !it->is_directory(entry)) continue;
+				if (fs::exists(it->path() / "project.godot", entry)) add(it->path() / "effects", "Godot project " + folder);
 			}
 		}
 	}
@@ -1476,7 +1484,10 @@ void EditorApp::onKey(int key, int action, int mods)
 	case GLFW_KEY_F: command("frame"); break;
 	case GLFW_KEY_G: command("grid"); break;
 	case GLFW_KEY_W: if (!cmd) command("gizmo-move"); break;
-	case GLFW_KEY_E: command(cmd ? "export-godot" : "gizmo-rotate"); break;
+	case GLFW_KEY_E:
+		if (!cmd) command("gizmo-rotate");
+		else if (action != GLFW_REPEAT) command("export-godot");	// once a press, not on every repeat
+		break;
 	case GLFW_KEY_R: if (!cmd) command("gizmo-scale"); break;
 	case GLFW_KEY_X: if (!cmd && action != GLFW_REPEAT) command("gizmo-space"); break;	// a toggle: no repeats
 	// numpad-style views, as in Blender; shift looks from the other side
