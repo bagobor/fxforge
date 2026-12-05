@@ -40,11 +40,12 @@ function Editor.menu(id, items, anchor)
 		above = height > below and over > below
 		if above then bottom = anchor.top - 2 else top = anchor.bottom + 2 end
 	end
-	-- whole items only: the menu scrolls through the rest
-	local room = bottom - top
+	-- whole items only: the menu scrolls through the rest. A room shorter
+	-- than one item (a tiny window) gets the menu cut to it, not overrun.
+	local room = math.max(1, bottom - top)
 	if height > room then
 		local row = menu.rowHeight
-		height = math.max(row, math.floor(room / row) * row)
+		height = room >= row and math.floor(room / row) * row or room
 	end
 	if anchor then
 		y = above and bottom - height or top

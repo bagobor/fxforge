@@ -1452,11 +1452,13 @@ void EditorApp::onKey(int key, int action, int mods)
 		m_gui.key(key, action != GLFW_RELEASE);
 		return;
 	}
-	// An open list takes its own keys (arrows, Home, End, Enter, Esc), press
-	// and release: Enter chooses on the release, as a click does. Keys it
-	// leaves alone still reach the shortcuts below.
-	if (m_gui.menuVisible() && m_gui.key(key, action != GLFW_RELEASE))
+	// An open list takes the keyboard, press and release: Enter chooses on
+	// the release, as a click does. The keys it has no use for go nowhere,
+	// so Delete or an arrow cannot change the effect behind the list.
+	if (m_gui.menuVisible()) {
+		m_gui.key(key, action != GLFW_RELEASE);
 		return;
+	}
 	if (action == GLFW_RELEASE)
 		return;
 	if (m_inspector.wantsKeyboard()) {
@@ -1542,6 +1544,8 @@ void EditorApp::onChar(unsigned codepoint)
 		m_gui.character(codepoint);
 		return;
 	}
+	if (m_gui.menuVisible())
+		return;	// an open list takes the keyboard (onKey)
 	if (m_inspector.wantsKeyboard())
 		m_inspector.character(codepoint);
 }
