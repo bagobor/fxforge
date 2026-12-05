@@ -1452,6 +1452,11 @@ void EditorApp::onKey(int key, int action, int mods)
 		m_gui.key(key, action != GLFW_RELEASE);
 		return;
 	}
+	// An open list takes its own keys (arrows, Home, End, Enter, Esc), press
+	// and release: Enter chooses on the release, as a click does. Keys it
+	// leaves alone still reach the shortcuts below.
+	if (m_gui.menuVisible() && m_gui.key(key, action != GLFW_RELEASE))
+		return;
 	if (action == GLFW_RELEASE)
 		return;
 	if (m_inspector.wantsKeyboard()) {
