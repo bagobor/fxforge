@@ -196,7 +196,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 | `--shader-dir DIR` | Reload the shaders from `DIR/fx.slang` when it changes (see [Shader hot reload](#shader-hot-reload)) |
-| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `keydown NAME` and `keyup NAME` (a key held across steps), `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
+| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `keydown NAME`, `keyrepeat NAME` and `keyup NAME` (a key held across steps, and the system's repeat of it), `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
 | `--seconds S` | Quit after S seconds of frames |
 | `--headless` | No window: the editor draws to an offscreen image and needs no display. Always a timed run. |
 | `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |

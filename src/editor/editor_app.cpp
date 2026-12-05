@@ -1294,7 +1294,7 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		double d;
 		if (!(in >> d)) return false;
 		onScroll(d);
-	} else if (op == "key" || op == "keydown" || op == "keyup") {
+	} else if (op == "key" || op == "keydown" || op == "keyrepeat" || op == "keyup") {
 		std::string name;
 		if (!(in >> name)) return false;
 		static const std::pair<const char*, int> named[] = { { "space", GLFW_KEY_SPACE }, { "enter", GLFW_KEY_ENTER },
@@ -1308,10 +1308,13 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 			key = std::toupper(static_cast<unsigned char>(name[0]));	// GLFW letters and digits are ASCII
 		if (key < 0) return false;
 		const int m = modsFrom();
-		// keydown and keyup hold a key across other steps
-		if (op != "keyup")
+		// keydown and keyup hold a key across other steps; keyrepeat is the
+		// system's repeat of a held key
+		if (op == "keyrepeat")
+			onKey(key, GLFW_REPEAT, m);
+		if (op == "key" || op == "keydown")
 			onKey(key, GLFW_PRESS, m);
-		if (op != "keydown")
+		if (op == "key" || op == "keyup")
 			onKey(key, GLFW_RELEASE, m);
 	} else if (op == "type") {
 		std::string text;
@@ -1452,29 +1455,34 @@ void EditorApp::onKey(int key, int action, int mods)
 		m_gui.focusLost();
 		return;
 	}
+	// Keys pressed into an open list, until their release: whatever path
+	// the release takes, it ends the press here.
+	const auto held = std::find(m_menuKeys.begin(), m_menuKeys.end(), key);
+	const bool pressedHere = held != m_menuKeys.end();
+	if (action == GLFW_RELEASE && pressedHere)
+		m_menuKeys.erase(held);
 	if (m_gui.textInputActive()) {
 		m_gui.key(key, action != GLFW_RELEASE);
 		return;
 	}
 	// An open list takes the keyboard: Enter chooses on the release, as a
-	// click does. It gets a release only after its press: a key held since
-	// before the list opened (Space playing) would choose the item under the
-	// mouse when let go. The keys it has no use for go nowhere, so Delete or
-	// an arrow cannot change the effect behind the list.
-	const auto held = std::find(m_menuKeys.begin(), m_menuKeys.end(), key);
-	const bool pressedHere = held != m_menuKeys.end();
-	if (action == GLFW_RELEASE && pressedHere)
-		m_menuKeys.erase(held);
+	// click does. It gets only the keys pressed into it, with their repeats
+	// and release: a key held since before the list opened (Space playing)
+	// would choose the item under the mouse when let go, and the system
+	// repeats a held key, so a repeat starts nothing. The keys it has no use
+	// for go nowhere, so Delete or an arrow cannot change the effect behind
+	// the list.
 	if (m_gui.menuVisible()) {
-		if (action != GLFW_RELEASE) {
+		if (action == GLFW_PRESS) {
 			if (!pressedHere)
 				m_menuKeys.push_back(key);
 			m_gui.key(key, true);
 		} else if (pressedHere) {
-			m_gui.key(key, false);
+			m_gui.key(key, action != GLFW_RELEASE);
 		}
 		return;
 	}
+
 	if (action == GLFW_RELEASE)
 		return;
 	if (m_inspector.wantsKeyboard()) {

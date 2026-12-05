@@ -1,7 +1,8 @@
 # The inspector's drop-down list, end to end, in the editor offscreen: a list
 # longer than the window takes the keyboard (End, Enter); a key held since
-# before the list opened chooses nothing when let go; and while the list is
-# open a key it has no use for (Delete) leaves the effect alone.
+# before the list opened chooses nothing when let go, though the system
+# repeats it meanwhile; and while the list is open a key it has no use for
+# (Delete) leaves the effect alone.
 # Needs a Vulkan device.
 
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -41,7 +42,7 @@ endif()
 # to its end, where the texture field's chevron is at (1418, 540). The list
 # opens over the field, so (1300, 300) is on one of its items.
 set(open "move 1300 500; scroll -30; click 1418 540")
-run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyup space; key delete; key esc; key s ctrl")
+run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyrepeat space; keyup space; key delete; key esc; key s ctrl")
 
 file(READ "${effect}" after)
 # A track Delete took with the list open would take its texture too: say so
