@@ -40,6 +40,9 @@ struct ViewportFrame {
 	bool grid = true;					///< the ground grid
 	glm::vec3 background{ 0.f };		///< display colour behind the effect
 	VkRect2D rect{};					///< framebuffer pixels; empty = nothing to draw
+	/// Smooths jagged edges (meshes, lines, particles) in the finished picture:
+	/// FXAA in the vsd backend's blit. The classic backend ignores it.
+	bool fxaa = false;
 };
 
 class ViewportRenderer {
