@@ -182,7 +182,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(SFX_BUILD_RELOAD ${FXFORGE_HOT_RELOAD})
 	FetchContent_Declare(slang_effects
 		GIT_REPOSITORY https://github.com/bagobor/slang-effects.git
-		GIT_TAG        fff1433379434c62619e59813cb8b081e3fea030)  # main: sfx_reload
+		GIT_TAG        7824fc299b58b6d1a08aa4d4ea4e0f75be7c46a9)  # main: Windows Slang runtime (PR 1)
 	FetchContent_MakeAvailable(slang_effects)
 
 	# Shaders: Slang -> packages -> C headers in the build tree. fx_single is
@@ -283,29 +283,10 @@ if(FXFORGE_BUILD_EDITOR)
 			FXFORGE_HOT_RELOAD=1
 			FXFORGE_SHADER_DIR="${FX_SHADER_DIR}")
 		set_target_properties(fxforge PROPERTIES BUILD_RPATH "${SLANG_ROOT}/lib")
-		if(WIN32)
-			# Next to fxforge.exe, which Windows searches before PATH (a Vulkan
-			# SDK there has a Slang of its own): slang-compiler.dll and the
-			# libraries and modules it loads from its own folder.
-			file(GLOB fx_slang_dlls "${SLANG_ROOT}/bin/*.dll")
-			file(GLOB fx_slang_modules LIST_DIRECTORIES true
-				"${SLANG_ROOT}/bin/slang-standard-module-*" "${SLANG_ROOT}/lib/slang-standard-module-*")
-			if(fx_slang_dlls)
-				add_custom_command(TARGET fxforge POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different ${fx_slang_dlls} $<TARGET_FILE_DIR:fxforge>
-					VERBATIM)
-			else()
-				message(WARNING "No DLLs in ${SLANG_ROOT}/bin: put Slang's next to fxforge.exe for shader hot reload")
-			endif()
-			foreach(module ${fx_slang_modules})
-				if(IS_DIRECTORY "${module}")
-					get_filename_component(name "${module}" NAME)
-					add_custom_command(TARGET fxforge POST_BUILD
-						COMMAND ${CMAKE_COMMAND} -E copy_directory "${module}" "$<TARGET_FILE_DIR:fxforge>/${name}"
-						VERBATIM)
-				endif()
-			endforeach()
-		endif()
+		# On Windows, slang-compiler.dll and its modules go next to fxforge.exe,
+		# which Windows searches before PATH (a Vulkan SDK there has a Slang of
+		# its own).
+		sfx_copy_slang_runtime(fxforge)
 	endif()
 
 	# fxplay: the effect alone, in a window or offscreen, with stills, contact
