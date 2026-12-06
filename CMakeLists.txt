@@ -173,7 +173,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
 	FetchContent_Declare(gamegui
 		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
-		GIT_TAG        10ad71e16035bd3f4e26897167e97c635bc79393)
+		GIT_TAG        e981f8dcb8c542879ac56382d540c102207c4a25)
 
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -348,6 +348,9 @@ if(FXFORGE_BUILD_EDITOR)
 			COMMAND ${CMAKE_COMMAND} -DFXPLAY=$<TARGET_FILE:fxplay> -DFXFORGE=$<TARGET_FILE:fxforge>
 				-DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_test.cmake)
+		add_test(NAME editor_dropdown
+			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/dropdown_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/dropdown_test.cmake)
 		if(FXFORGE_HOT_RELOAD)
 			add_executable(image_diff tests/image_diff.cpp)
 			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})

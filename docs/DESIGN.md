@@ -237,7 +237,7 @@ gamegui.
   wheel zooms. Right-click opens duplicate / delete / move / bake / unbake.
 - **Inspector**: the selected track's properties (or the effect's): numbers (drag to scrub, click
   to type), text (both typed into `TextEdit`, `src/editor/text_edit.*`: caret, selection, word
-  jumps, clipboard), toggles, enums and files (drop-down lists: gamegui's context menu placed under the field), vectors, colours. Animatable
+  jumps, clipboard), toggles, enums and files (drop-down lists: gamegui's context menu placed under the field, or over it where there is more room; a list taller than that room scrolls), vectors, colours. Animatable
   properties have a key diamond that keys the value at the playhead. Clicking the label opens the
   curve in the curve editor. Alt+wheel steps a value.
 - **Curve editor**: one polyline per component, keys you drag (cmd keeps the time), double-click

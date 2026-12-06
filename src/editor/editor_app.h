@@ -178,6 +178,14 @@ private:
 	bool m_scriptRunning = false;	///< scripted input steps are left to run
 	glm::vec2 m_mouse{ 0.f };
 	Modifiers m_mods;
+	/// A key whose press went to an open list, and which list: the count of
+	/// lists shown when it was pressed.
+	struct MenuKey {
+		int key;
+		unsigned list;
+	};
+	std::vector<MenuKey> m_menuKeys;	///< held keys pressed into a list
+	unsigned m_menuShown = 0;	///< lists shown so far (showMenu, showDropdown)
 	View* m_capture = nullptr;
 	int m_captureButton = -1;
 	double m_lastClick = -1.0;

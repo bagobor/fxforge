@@ -712,11 +712,13 @@ void EditorApp::seek(float t)
 
 void EditorApp::showMenu(const std::string& id, const std::vector<std::string>& items)
 {
+	++m_menuShown;
 	m_gui.showMenu(id, items);
 }
 
 void EditorApp::showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor)
 {
+	++m_menuShown;
 	m_gui.showMenu(id, items, &anchor);
 }
 
@@ -1294,7 +1296,7 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 		double d;
 		if (!(in >> d)) return false;
 		onScroll(d);
-	} else if (op == "key") {
+	} else if (op == "key" || op == "keydown" || op == "keyrepeat" || op == "keyup") {
 		std::string name;
 		if (!(in >> name)) return false;
 		static const std::pair<const char*, int> named[] = { { "space", GLFW_KEY_SPACE }, { "enter", GLFW_KEY_ENTER },
@@ -1308,8 +1310,14 @@ bool EditorApp::inputStep(const std::string& step, int& wait, std::string& shot)
 			key = std::toupper(static_cast<unsigned char>(name[0]));	// GLFW letters and digits are ASCII
 		if (key < 0) return false;
 		const int m = modsFrom();
-		onKey(key, GLFW_PRESS, m);
-		onKey(key, GLFW_RELEASE, m);
+		// keydown and keyup hold a key across other steps; keyrepeat is the
+		// system's repeat of a held key
+		if (op == "keyrepeat")
+			onKey(key, GLFW_REPEAT, m);
+		if (op == "key" || op == "keydown")
+			onKey(key, GLFW_PRESS, m);
+		if (op == "key" || op == "keyup")
+			onKey(key, GLFW_RELEASE, m);
 	} else if (op == "type") {
 		std::string text;
 		std::getline(in, text);
@@ -1445,14 +1453,44 @@ void EditorApp::onKey(int key, int action, int mods)
 	if (key < 0) {
 		// focus lost
 		m_mods = {};
+		m_menuKeys.clear();
 		m_gui.focusLost();
 		return;
 	}
+	// Keys pressed into an open list, until their release: whatever path
+	// the release takes, it ends the press here.
+	const auto held = std::find_if(m_menuKeys.begin(), m_menuKeys.end(), [key](const MenuKey& k) { return k.key == key; });
+	const bool pressedHere = held != m_menuKeys.end();
+	// a list shown since the press is another list: it gets nothing of it
+	const bool pressedIntoThis = pressedHere && held->list == m_menuShown;
+	if (action == GLFW_RELEASE && pressedHere)
+		m_menuKeys.erase(held);
 	if (m_gui.textInputActive()) {
 		m_gui.key(key, action != GLFW_RELEASE);
 		return;
 	}
-	if (action == GLFW_RELEASE)
+	// An open list takes the keyboard: Enter chooses on the release, as a
+	// click does. It gets only the keys pressed into it, with their repeats
+	// and release: a key held since before the list opened (Space playing,
+	// or held on from an earlier list) would choose the item under the mouse
+	// when let go, and the system repeats a held key, so a repeat starts
+	// nothing. The keys it has no use for go nowhere, so Delete or an arrow
+	// cannot change the effect behind the list.
+	if (m_gui.menuVisible()) {
+		if (action == GLFW_PRESS) {
+			if (pressedHere)
+				held->list = m_menuShown;	// its release went missing
+			else
+				m_menuKeys.push_back({ key, m_menuShown });
+			m_gui.key(key, true);
+		} else if (pressedIntoThis) {
+			m_gui.key(key, action != GLFW_RELEASE);
+		}
+		return;
+	}
+	// A key still held from an open list that has since closed (a click
+	// chose, Esc closed it): its repeats belong to the list, not the effect.
+	if (action == GLFW_RELEASE || (action == GLFW_REPEAT && pressedHere))
 		return;
 	if (m_inspector.wantsKeyboard()) {
 		m_inspector.key(key, m_mods);
@@ -1537,6 +1575,8 @@ void EditorApp::onChar(unsigned codepoint)
 		m_gui.character(codepoint);
 		return;
 	}
+	if (m_gui.menuVisible())
+		return;	// an open list takes the keyboard (onKey)
 	if (m_inspector.wantsKeyboard())
 		m_inspector.character(codepoint);
 }

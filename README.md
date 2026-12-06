@@ -131,7 +131,7 @@ ctest --test-dir build --output-on-failure
 - **Inspector**:
   - Drag a number to scrub it, or click it to type. Alt+wheel steps a value.
   - A field you click starts with its whole value selected, so typing replaces it. The arrows, Home and End move the caret, with Ctrl or Alt a word at a time, and Shift selects. Click to place the caret, drag to select, double-click to select everything. Cut, copy, paste and select all have their usual keys. Enter keeps the value and Esc drops it.
-  - A choice (blend, shape, shading) is a drop-down list: click the field and pick from the list under it. A file field has the same list behind its chevron, with the files beside the effect and `Browse...`.
+  - A choice (blend, shape, shading) is a drop-down list: click the field and pick from the list under it. A file field has the same list behind its chevron, with the files beside the effect and `Browse...`. A list too long for the window scrolls: wheel, arrows, Home and End.
   - The ◇ diamond keys the value at the playhead; shift-click clears the keys.
   - Click a property's label to edit its curve.
 - **Curves**:
@@ -196,7 +196,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--renderer NAME` | Viewport backend: `vsd` (the default) or `classic`. If vsd-render cannot start, the editor says so and uses `classic`. |
 | `--validation` | Turn on the Vulkan validation layers. With Homebrew, also set `DYLD_LIBRARY_PATH=/opt/homebrew/lib`. |
 | `--shader-dir DIR` | Reload the shaders from `DIR/fx.slang` when it changes (see [Shader hot reload](#shader-hot-reload)) |
-| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
+| `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `keydown NAME`, `keyrepeat NAME` and `keyup NAME` (a key held across steps, and the system's repeat of it), `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
 | `--seconds S` | Quit after S seconds of frames |
 | `--headless` | No window: the editor draws to an offscreen image and needs no display. Always a timed run. |
 | `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |
