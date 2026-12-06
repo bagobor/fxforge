@@ -1,9 +1,9 @@
 # The inspector's drop-down list, end to end, in the editor offscreen: a list
 # longer than the window takes the keyboard (End, Enter); a key held since
 # before the list opened chooses nothing when let go, though the system
-# repeats it meanwhile, nor does one held on from an earlier list; and while the list is open a key it has no use for
-# (Delete) leaves the effect alone, as do its repeats once Esc has closed the
-# list.
+# repeats it meanwhile, nor does one held on from an earlier list; and while
+# the list is open a key it has no use for (Delete) leaves the effect alone,
+# as do its repeats once Esc has closed the list.
 # Needs a Vulkan device.
 
 file(REMOVE_RECURSE "${WORK_DIR}")

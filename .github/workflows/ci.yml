@@ -82,7 +82,7 @@ jobs:
           xvfb-run -a ./build/fxforge "$RUNNER_TEMP/samples/effects/fire_fountain.fxeffect" \
             --select 1 --cmd bake --mute --frames 3
           test -s "$RUNNER_TEMP/samples/effects/fire_fountain_flames.fxbake"
-          # the inspector's drop-down list: End, Enter, and Delete held back
+          # the inspector's drop-down list and the keys it takes
           xvfb-run -a cmake -DFXFORGE="$PWD/build/fxforge" -DSOURCE_DIR="$PWD" \
             -DWORK_DIR="$RUNNER_TEMP/dropdown_test" -P tests/dropdown_test.cmake
 

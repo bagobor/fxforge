@@ -1474,9 +1474,8 @@ void EditorApp::onKey(int key, int action, int mods)
 	// and release: a key held since before the list opened (Space playing,
 	// or held on from an earlier list) would choose the item under the mouse
 	// when let go, and the system repeats a held key, so a repeat starts
-	// nothing. The keys it has no use
-	// for go nowhere, so Delete or an arrow cannot change the effect behind
-	// the list.
+	// nothing. The keys it has no use for go nowhere, so Delete or an arrow
+	// cannot change the effect behind the list.
 	if (m_gui.menuVisible()) {
 		if (action == GLFW_PRESS) {
 			if (pressedHere)
