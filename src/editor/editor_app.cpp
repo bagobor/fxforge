@@ -712,11 +712,13 @@ void EditorApp::seek(float t)
 
 void EditorApp::showMenu(const std::string& id, const std::vector<std::string>& items)
 {
+	++m_menuShown;
 	m_gui.showMenu(id, items);
 }
 
 void EditorApp::showDropdown(const std::string& id, const std::vector<std::string>& items, const Box& anchor)
 {
+	++m_menuShown;
 	m_gui.showMenu(id, items, &anchor);
 }
 
@@ -1457,8 +1459,10 @@ void EditorApp::onKey(int key, int action, int mods)
 	}
 	// Keys pressed into an open list, until their release: whatever path
 	// the release takes, it ends the press here.
-	const auto held = std::find(m_menuKeys.begin(), m_menuKeys.end(), key);
+	const auto held = std::find_if(m_menuKeys.begin(), m_menuKeys.end(), [key](const MenuKey& k) { return k.key == key; });
 	const bool pressedHere = held != m_menuKeys.end();
+	// a list shown since the press is another list: it gets nothing of it
+	const bool pressedIntoThis = pressedHere && held->list == m_menuShown;
 	if (action == GLFW_RELEASE && pressedHere)
 		m_menuKeys.erase(held);
 	if (m_gui.textInputActive()) {
@@ -1467,17 +1471,20 @@ void EditorApp::onKey(int key, int action, int mods)
 	}
 	// An open list takes the keyboard: Enter chooses on the release, as a
 	// click does. It gets only the keys pressed into it, with their repeats
-	// and release: a key held since before the list opened (Space playing)
-	// would choose the item under the mouse when let go, and the system
-	// repeats a held key, so a repeat starts nothing. The keys it has no use
+	// and release: a key held since before the list opened (Space playing,
+	// or held on from an earlier list) would choose the item under the mouse
+	// when let go, and the system repeats a held key, so a repeat starts
+	// nothing. The keys it has no use
 	// for go nowhere, so Delete or an arrow cannot change the effect behind
 	// the list.
 	if (m_gui.menuVisible()) {
 		if (action == GLFW_PRESS) {
-			if (!pressedHere)
-				m_menuKeys.push_back(key);
+			if (pressedHere)
+				held->list = m_menuShown;	// its release went missing
+			else
+				m_menuKeys.push_back({ key, m_menuShown });
 			m_gui.key(key, true);
-		} else if (pressedHere) {
+		} else if (pressedIntoThis) {
 			m_gui.key(key, action != GLFW_RELEASE);
 		}
 		return;

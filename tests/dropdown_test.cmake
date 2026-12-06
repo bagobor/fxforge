@@ -1,7 +1,7 @@
 # The inspector's drop-down list, end to end, in the editor offscreen: a list
 # longer than the window takes the keyboard (End, Enter); a key held since
 # before the list opened chooses nothing when let go, though the system
-# repeats it meanwhile; and while the list is open a key it has no use for
+# repeats it meanwhile, nor does one held on from an earlier list; and while the list is open a key it has no use for
 # (Delete) leaves the effect alone, as do its repeats once Esc has closed the
 # list.
 # Needs a Vulkan device.
@@ -53,7 +53,7 @@ if(probe STREQUAL "\"texture\": \"smoke\"")
 		"has the list moved? Fit the coordinates in `open` and the held-Space steps again.")
 endif()
 file(COPY_FILE "${SOURCE_DIR}/samples/effects/fire_fountain.fxeffect" "${effect}")
-run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyrepeat space; keyup space; keydown delete; key esc; keyrepeat delete; keyup delete; key s ctrl")
+run("${open}; key end; key enter; keydown space; ${open}; move 1300 300; keyrepeat space; keyup space; key esc; ${open}; keydown enter; key esc; ${open}; move 1300 300; keyrepeat enter; keyup enter; keydown delete; key esc; keyrepeat delete; keyup delete; key s ctrl")
 
 file(READ "${effect}" after)
 # A track Delete took with the list open would take its texture too: say so
@@ -63,13 +63,14 @@ string(REGEX MATCHALL "\"type\":" tracks_after "${after}")
 list(LENGTH tracks_before tracks_before)
 list(LENGTH tracks_after tracks_after)
 if(NOT tracks_after EQUAL tracks_before)
-	message(FATAL_ERROR "Delete with the list open, or its repeat after Esc, changed the tracks: ${tracks_before} before, ${tracks_after} after")
+	message(FATAL_ERROR "Delete reached the effect and changed the tracks (${tracks_before} before, ${tracks_after} after): "
+		"with the list open, as a repeat after Esc, or once a key held from the earlier list closed this one")
 endif()
 string(FIND "${after}" "\"texture\": \"tex_40.png\"" found)
 if(found EQUAL -1)
 	string(REGEX MATCH "\"texture\": \"[^\"]*\"" texture "${after}")
 	message(FATAL_ERROR "the texture list did not end on tex_40.png (first texture now: ${texture}): "
-		"End and Enter chose another item, or letting go of Space chose the item under the mouse. "
+		"End and Enter chose another item, or letting go of Space, or of Enter held from the list Esc closed, chose the item under the mouse. "
 		"Has the inspector's layout moved the texture field? Fit the coordinates in `open` again.\n${out}")
 endif()
 # Everything else as it was: Delete with the list open removed no track,
