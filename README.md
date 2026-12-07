@@ -393,7 +393,7 @@ Limits of the Godot export:
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
-| `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
+| `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
 | `tests` | doctest unit tests for `fxcore` and the live session's requests, an MCP session test, offscreen drawing and editor tests |

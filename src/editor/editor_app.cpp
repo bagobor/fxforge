@@ -735,7 +735,8 @@ void EditorApp::noteInput(bool mayEdit)
 
 bool EditorApp::busy(double now) const
 {
-	if (m_player.playing() || m_capture || m_viewport.animating() || now - m_lastInput < kBusyAfterInput)
+	if (m_player.playing() || m_capture || m_viewport.animating() || m_gui.animating()
+		|| now - m_lastInput < kBusyAfterInput)
 		return true;
 	const double age = now - m_statusTime;
 	return !m_status.empty() && age >= kStatusShown && age <= kStatusShown + kStatusFade;

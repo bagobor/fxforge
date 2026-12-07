@@ -1,0 +1,10 @@
+<?xml version="1.0" ?>
+<!-- The editor's rules over gamegui's skin (docs/styles.md there), loaded by
+     layout.lua. The panels are drawn by the editor and take their colours from
+     theme:: in draw2d.h; the context menu is the library's own window. -->
+<Styles>
+	<!-- the skin's images are near white: the back colour tints them dark -->
+	<Style select="Menu">
+		<Backcolor>0.24 0.25 0.285 1</Backcolor>
+	</Style>
+</Styles>

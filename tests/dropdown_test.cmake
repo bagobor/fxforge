@@ -27,6 +27,10 @@ function(run steps)
 	if(NOT code EQUAL 0)
 		message(FATAL_ERROR "fxforge failed (${code}):\n${out}\n${err}")
 	endif()
+	# a style sheet or script the library refuses only logs
+	if("${out}${err}" MATCHES "\\[(gui|lua)\\]")
+		message(FATAL_ERROR "the GUI logged a problem:\n${out}\n${err}")
+	endif()
 	set(out "${out}\n${err}" PARENT_SCOPE)
 endfunction()
 

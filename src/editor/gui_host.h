@@ -90,6 +90,8 @@ public:
 	/// Whether a gamegui text box has the keyboard.
 	bool textInputActive() const;
 	bool menuVisible() const;
+	/// Whether a gamegui animation has frames left to draw.
+	bool animating() const;
 	void hideMenu();
 	/// Shows the context menu at the mouse; picking an item calls
 	/// fx.menu(id, index).
