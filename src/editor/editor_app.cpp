@@ -882,11 +882,15 @@ void EditorApp::serveLive()
 		const uint64_t before = m_doc.revision();
 		const nlohmann::json reply = handleLive(*this, m_session, request->body());
 		request->reply(reply);
-		m_lastInput = glfwGetTime();	// draw what it did
+		// Draw what it did. A client that only reads leaves an idle window
+		// asleep; a capture left it showing the bare view.
+		const nlohmann::json method = request->body().value("method", nlohmann::json());
+		if (method != "hello" && method != "state")
+			noteInput(false);
 		// "do it again to discard" was about the document as it was
 		if (m_doc.revision() != before)
 			m_pendingDiscard.clear();
-		if (reply.value("ok", false) && request->body().value("method", nlohmann::json()) == "apply")
+		if (reply.value("ok", false) && method == "apply")
 			status("MCP: " + request->body()["params"]["undoLabel"].get<std::string>());
 	}
 }
