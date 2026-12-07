@@ -214,14 +214,19 @@ TEST_CASE("closing a server takes its socket away")
 TEST_CASE("a server stops at once")
 {
 	const std::string dir = freshDir("st");
-	const auto began = std::chrono::steady_clock::now();
+	// the stops alone are timed: a short sleep can run long on a shared machine
+	std::chrono::steady_clock::duration stopping{};
 	for (int i = 0; i < 10; ++i) {
 		live::Server server;
 		std::string error;
 		REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
 		std::this_thread::sleep_for(std::chrono::milliseconds(20));	// its thread is waiting now
+		const auto began = std::chrono::steady_clock::now();
+		server.close();
+		stopping += std::chrono::steady_clock::now() - began;
 	}
-	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(1));
+	// waiting out the thread's own timeout would make it about 1.8 s
+	CHECK(stopping < std::chrono::seconds(1));
 }
 
 TEST_CASE("a runtime directory others can open is refused")
