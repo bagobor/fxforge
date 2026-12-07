@@ -77,6 +77,7 @@ add_library(fxcore STATIC
 	src/core/view_gizmo.h src/core/view_gizmo.cpp
 	src/core/inspect.h src/core/inspect.cpp
 	src/core/process.h src/core/process.cpp
+	src/core/live_ipc.h src/core/live_ipc.cpp
 	src/core/version.h
 	src/core/video.h src/core/video.cpp
 	src/core/godot_export.h src/core/godot_export.cpp
@@ -85,6 +86,9 @@ target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
 	${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})
 target_link_libraries(fxcore PUBLIC glm::glm nlohmann_json::nlohmann_json)
+if(WIN32)
+	target_link_libraries(fxcore PUBLIC ws2_32)	# live_ipc's sockets
+endif()
 target_compile_definitions(fxcore PUBLIC GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(APPLE)
 	target_link_libraries(fxcore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
@@ -138,6 +142,7 @@ if(FXFORGE_BUILD_TESTS)
 		tests/text_edit_test.cpp
 		tests/utf8_path_test.cpp
 		tests/live_commands_test.cpp
+		tests/live_ipc_test.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
