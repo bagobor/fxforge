@@ -41,6 +41,8 @@ private:
 	void drawTrack(Painter& p, const Track& t, int index);
 	void drawStages(Painter& p, const Box& r);
 	void stageMouseDown(const MouseEvent& e, float t);
+	Box groupsButton() const;	///< in the stage strip's header
+	void showGroupMenu();
 
 	Drag m_drag = Drag::None;
 	uint32_t m_dragTrack = 0;
@@ -55,6 +57,8 @@ private:
 	std::vector<std::string> m_stageMenu;	///< the commands of the open stage menu
 	int m_menuStage = -1;
 	float m_menuTime = 0.f;
+	/// The command and argument of each line of the open group menu.
+	std::vector<std::pair<std::string, std::string>> m_groupMenu;
 };
 
 } // namespace fx

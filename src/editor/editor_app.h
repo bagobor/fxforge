@@ -7,12 +7,14 @@
 
 #include "core/assets.h"
 #include "core/audio.h"
+#include "core/live_ipc.h"
 #include "core/player.h"
 #include "editor/curve_view.h"
 #include "editor/editor_state.h"
 #include "editor/file_dialog.h"
 #include "editor/gui_host.h"
 #include "editor/inspector.h"
+#include "editor/live_commands.h"
 #include "editor/timeline_view.h"
 #include "editor/toolbar_view.h"
 #include "editor/viewport_view.h"
@@ -22,6 +24,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -69,9 +72,12 @@ struct EditorOptions {
 	/// The editor's own menus in place of the system's file dialogs. Timed
 	/// and headless runs never show a dialog, with or without this.
 	bool noDialogs = false;
+	/// Whether local clients may talk to the window (core/live_ipc.h).
+	/// Unset: a window that stays open listens, timed and headless runs do not.
+	std::optional<bool> listen;
 };
 
-class EditorApp : public EditorServices {
+class EditorApp : public EditorServices, public LiveHost {
 public:
 	EditorApp();
 	~EditorApp() override;
@@ -82,7 +88,7 @@ public:
 	/// --cmd, --list-commands and anything that drives the editor.
 	static const std::vector<std::pair<std::string, std::string>>& commandList();
 
-	// EditorServices
+	// EditorServices and LiveHost
 	Document& doc() override { return m_doc; }
 	float time() const override { return m_player.time(); }
 	float crossfadeTime() const override { return m_player.crossfading() ? m_player.crossfadeTime() : -1.f; }
@@ -96,6 +102,17 @@ public:
 	bool fileDialogs() const override { return m_dialogsOn && !m_scriptRunning; }
 	void browseFile(const std::string& kind, const std::vector<std::string>& extensions,
 		std::function<void(const std::string&)> chosen) override;
+	bool soloed(uint32_t id) const override;
+	bool shown(const Track& t) const override { return m_player.shown(t); }
+
+	// LiveHost
+	std::string documentId() const override { return "D" + std::to_string(m_documentNo); }
+	void setPlaying(bool on) override;
+	std::vector<uint32_t> viewSolo() const override { return m_player.viewSolo(); }
+	void setViewSolo(std::vector<uint32_t> ids) override { m_player.setViewSolo(std::move(ids)); }
+	nlohmann::json camera() const override;
+	bool editing() const override { return m_capture != nullptr || m_inspector.wantsKeyboard(); }
+	bool save(std::string& error) override { return saveTo(m_doc.path, &error); }
 
 	// input (from GLFW, or from EditorOptions::input)
 	void onCursor(double x, double y);
@@ -117,7 +134,11 @@ private:
 	void openEffect(const std::string& path);
 	/// Saves to `path`. In a new folder the effect's files keep their places:
 	/// their names are rewritten to lead there from the new one.
-	void saveTo(const std::string& path);
+	bool saveTo(const std::string& path, std::string* why = nullptr);
+	void openLive();
+	/// Answers what local clients have asked since the last frame.
+	void serveLive();
+	void groupMarked();
 	// The system's dialogs. Each blocks until it is closed, so a command
 	// asks for one with later() and the frame loop opens it.
 	void later(std::function<void()> dialog) { m_dialog = std::move(dialog); }
@@ -220,6 +241,11 @@ private:
 	std::string m_exportDir;	///< where the last export for Godot went
 	float m_fps = 0.f;
 	std::string m_title;
+
+	// local clients
+	live::Server m_live;
+	std::string m_session;	///< empty while the window does not listen
+	int m_documentNo = 0;	///< counts the documents this window has held
 
 	// shader hot reload
 	std::future<std::unique_ptr<sfx::Reloader>> m_shaderStart;	///< its first cook, off the main thread
