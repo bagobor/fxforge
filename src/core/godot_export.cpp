@@ -1039,7 +1039,11 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			j["type"] = "decal";
 			j["textures"] = textures;
 			j["glow"] = glow;
-			j["normalFade"] = std::clamp(std::cos(glm::radians(std::clamp(d->maxSlope, 0.f, 90.f))), 0.f, 0.999f);
+			// Godot fades from normal_fade to 1 over (cos(tilt) + 1) / 2, so a wall
+			// is at 0.5: anything lower would smear a limited decal onto it. At 0
+			// Godot fades nothing, which is what no limit means.
+			j["normalFade"] = d->maxSlope >= 90.f ? 0.f
+				: std::clamp(std::cos(glm::radians(std::max(d->maxSlope, 0.f))), 0.5f, 0.999f);
 			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
 			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 15 } };
 			tracksJson.push_back(std::move(j));

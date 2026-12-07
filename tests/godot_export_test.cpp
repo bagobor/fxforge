@@ -565,3 +565,20 @@ TEST_CASE("every way a decal changes in Godot is warned about, and the right way
 	CHECK(warned("pre", "premultiplied"));
 	CHECK(warned("fine", "fewer pixels than"));
 }
+
+// Godot fades by (cos + 1) / 2, so 0.5 is where a wall stops taking the decal.
+TEST_CASE("a decal with a slope limit leaves walls clean in Godot")
+{
+	Effect e;
+	e.duration = 1.f;
+	for (float slope : { 0.f, 70.f, 89.f, 90.f })
+		e.addTrack(TrackType::Decal, std::to_string(int(slope))).as<DecalTrackData>()->maxSlope = slope;
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 4);
+	for (size_t i = 0; i < 3; ++i) {
+		const float fade = b.manifest["tracks"][i]["normalFade"];
+		CHECK(fade >= 0.5f);
+		CHECK(fade < 1.f);
+	}
+	CHECK(b.manifest["tracks"][3]["normalFade"] == 0.f);	// no limit: Godot fades nothing at 0
+}

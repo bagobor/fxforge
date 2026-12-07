@@ -384,7 +384,7 @@ Limits of the Godot export:
 - Lit tracks use FX Forge's own simple lighting (`FxEffect.light_direction`), not the scene's lights, and cast no shadows. Glass is see-through with no refraction, as in the classic backend.
 - Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
 - Forces and colliders need no export: their work is in the recorded particles.
-- Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded).
+- Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
 - Tested with Godot 4.7.1 on macOS (Forward+).
 
 ## For scripts and AI agents
