@@ -522,11 +522,11 @@ void ParticleSystem::absorb(ParticleSystem& other, int maxParticles)
 	m_particles.resize(w);
 }
 
-void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime)
+void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime, bool keepMotion)
 {
 	m_shift += m_time - trackTime;
 	m_time = trackTime;
-	m_haveLastXform = false;	// no emitter velocity across the jump
+	if (!keepMotion) m_haveLastXform = false;	// no emitter velocity across the jump
 	if (p.burstCount > 0) {
 		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, kParticleStep) : 0.f;
 		const float last = trackTime - 1e-6f;	// a burst at exactly trackTime fires on the next step

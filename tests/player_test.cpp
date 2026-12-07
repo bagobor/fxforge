@@ -743,3 +743,93 @@ TEST_CASE("drive moves the named track and the tracks named after it")
 	player.undrive("packet");
 	CHECK_FALSE(player.driven("packet trail"));
 }
+
+TEST_CASE("a drive that starts or stops mid-play leaves no streak across the jump")
+{
+	constexpr float kRate = 600.f;
+	constexpr float kFrameDt = 1.f / 30.f;
+	constexpr int kFrames = 6;
+	constexpr float kAway = 10.f;	// the driven place, along X at height 0
+	constexpr float kNear = 0.01f;	// how close to either place counts as at it
+
+	Effect e = trailEffect(kRate);
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.play();
+	RenderList list;
+	auto run = [&] {
+		for (int f = 0; f < kFrames; ++f) {
+			player.advance(kFrameDt);
+			list.clear();
+			player.collect(list);
+		}
+	};
+	// every particle at the authored place or the driven one, none between
+	auto between = [&] {
+		return std::count_if(list.particles.begin(), list.particles.end(), [&](const ParticleVisual& v) {
+			return v.pos.y > kNear && v.pos.y < kAuthoredHeight - kNear;
+		});
+	};
+	run();	// authored
+	player.drive("head", at(glm::vec3(kAway, 0.f, 0.f)));
+	run();
+	CHECK(between() == 0);
+	player.undrive("head");
+	run();
+	CHECK(between() == 0);
+}
+
+TEST_CASE("a driven emitter in a looping stage leaves an even trail across the wraps")
+{
+	constexpr float kRate = 600.f;
+	constexpr float kSpeed = 6.f;
+	constexpr float kFrameDt = 1.f / 30.f;
+	constexpr int kFrames = 30;	// a second: several laps
+	constexpr float kLap = 0.29f;	// not a whole number of frames: wraps fall inside them
+	constexpr float kMaxGap = 5.f * kSpeed / kRate;
+	// An even trail puts kRate / kSpeed particles on a unit of path, each on
+	// its own spot; a step emitted in one place stacks them.
+	constexpr float kWindow = kMaxGap;
+	constexpr float kMaxInWindow = 2.f * kWindow * kRate / kSpeed;
+	constexpr float kSameSpot = 1e-4f;
+	constexpr size_t kMaxOnSpot = 2;
+
+	for (const float crossfade : { 0.f, 0.1f }) {
+		CAPTURE(crossfade);
+		// a flight stage that loops until the game moves on; the effect ends after it
+		Effect e = trailEffect(kRate);
+		e.loop = false;
+		e.stages = { { "fly", 0.f, true, crossfade }, { "hit", kLap, false } };
+		EffectPlayer player;
+		player.bind(&e, nullptr);
+		player.play();
+		float time = 0.f;
+		RenderList list;
+		for (int f = 0; f < kFrames; ++f) {
+			if (f) player.advance(kFrameDt), time += kFrameDt;
+			player.drive("head", at(glm::vec3(kSpeed * time, 0.f, 0.f)));
+			list.clear();
+			player.collect(list);
+		}
+		std::vector<float> xs;
+		for (const ParticleVisual& v : list.particles) xs.push_back(v.pos.x);
+		REQUIRE(!xs.empty());
+		std::sort(xs.begin(), xs.end());
+		float gap = 0.f;
+		for (size_t k = 1; k < xs.size(); ++k) gap = std::max(gap, xs[k] - xs[k - 1]);
+		CHECK(gap < kMaxGap);
+		size_t crowd = 0;
+		for (size_t k = 0, j = 0; k < xs.size(); ++k) {
+			while (xs[k] - xs[j] > kWindow) ++j;
+			crowd = std::max(crowd, k - j + 1);
+		}
+		CHECK(float(crowd) <= kMaxInWindow);
+		size_t stack = 1;
+		for (size_t k = 1, run = 1; k < xs.size(); ++k) {
+			run = xs[k] - xs[k - 1] < kSameSpot ? run + 1 : 1;
+			stack = std::max(stack, run);
+		}
+		CHECK(stack <= kMaxOnSpot);
+		CHECK(xs.back() == doctest::Approx(kSpeed * time).epsilon(0.02));
+	}
+}

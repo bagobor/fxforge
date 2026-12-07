@@ -152,7 +152,19 @@ public:
 	/// without touching the particles: playback jumped (a looping stage went
 	/// round), and what is in the air carries on. Bursts already due by then
 	/// count as fired.
-	void jumpTo(const EmitterParams& p, float trackTime);
+	/// keepMotion: the emitter moves on through the jump (a driven one), so
+	/// the next step still sees its motion.
+	void jumpTo(const EmitterParams& p, float trackTime, bool keepMotion = false);
+	/// The emitter jumped elsewhere: the next step sees no emitter motion.
+	void forgetMotion() { m_haveLastXform = false; }
+	/// Where the emitter was before the next step, when the system has no
+	/// step of its own to tell: the motion into that step.
+	void seedMotion(const glm::mat4& previous)
+	{
+		if (m_haveLastXform) return;
+		m_lastXform = previous;
+		m_haveLastXform = true;
+	}
 	template <class EmitterXform>
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter)
 	{

@@ -135,8 +135,10 @@ A game can move tracks along paths it works out each frame, such as a projectile
 track called `name`, a space and more ("packet" moves "packet core" and "packet trail"). The
 authored keys stay as the preview the editor and fxplay show. The player keeps, per driven track,
 where the last `collect` left it and where the latest `drive` put it. While `collect` simulates the
-time advanced since the last one, a driven emitter moves between the two: the step at track time
-`tt` gets `w = 1 - (now - tt) / advanced`, which lerps the translation and the basis. Particle,
+time advanced since the last one, a driven emitter moves between the two by the share of that
+playback a step has done, counted across loop jumps and per lap in a crossfade; the weight lerps
+the translation and the basis. A driven emitter keeps its motion through a loop jump, and a drive
+that begins or ends cuts it, so no streak joins the authored and driven places. Particle,
 baked and mesh tracks follow the driven transform; forces and colliders keep their animation. A
 line emitter driven with an X scale spans that distance: a beam between two points. `undrive`
 gives a track its animation back, and `seek` lets a driven track jump without a streak. A game

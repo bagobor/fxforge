@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 namespace fx {
 
@@ -22,6 +23,7 @@ struct EffectPlayer::TrackState {
 	ParticleSystem head;
 	bool headLive = false;
 	uint64_t headFade = 0;
+	bool motionCut = false;	///< a drive began or ended: no trail across the jump
 	// sound, and the voice of the lap fading in
 	SoundId sound = 0, headSound = 0;
 	std::string soundPath, headSoundPath;
@@ -116,7 +118,10 @@ bool EffectPlayer::drive(const std::string& track, const glm::mat4& transform)
 	for (const Track& t : m_effect->tracks) {
 		if (!drivenBy(t.name, track)) continue;
 		auto [it, added] = m_drives.try_emplace(t.id);
-		if (added) it->second.from = transform;	// no streak from the authored place
+		if (added) {
+			it->second.from = transform;	// no streak from the authored place
+			state(t).motionCut = true;
+		}
 		it->second.to = transform;
 		any = true;
 	}
@@ -127,7 +132,7 @@ void EffectPlayer::undrive(const std::string& track)
 {
 	if (!m_effect) return;
 	for (const Track& t : m_effect->tracks)
-		if (drivenBy(t.name, track)) m_drives.erase(t.id);
+		if (drivenBy(t.name, track) && m_drives.erase(t.id)) state(t).motionCut = true;
 }
 
 bool EffectPlayer::driven(const std::string& track) const
@@ -498,6 +503,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	};
 
 	std::vector<ParticleVisual> scratch;
+	std::vector<float> afterJump;
 	for (const Track& t : m_effect->tracks) {
 		if (!m_effect->audible(t)) continue;
 		const bool mainOn = t.contains(m_time);
@@ -534,15 +540,34 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				s.jumpSerial = m_jumpSerial;
 				s.headLive = false;
 			}
-			// driven: from the last collect's place to now, over this collect's steps
+			if (s.motionCut) {
+				s.sim.forgetMotion();
+				s.head.forgetMotion();
+				s.motionCut = false;
+			}
+			// Driven: from the last collect's place to now, by the share of the
+			// playback since then a step has done. A step in a stretch that ends
+			// at track time `end` still has `end - tt` and then `after` to go.
 			const auto drv = m_drives.find(t.id);
 			const Drive* dr = drv != m_drives.end() ? &drv->second : nullptr;
-			const float nowLocal = t.localTime(m_time);
-			auto emitterAt = [&](float tt) {
-				if (!dr) return t.transform.eval(tt);
-				const float w = m_sinceCollect > 0.f ? std::clamp(1.f - (nowLocal - tt) / m_sinceCollect, 0.f, 1.f) : 1.f;
-				return dr->from * (1.f - w) + dr->to * w;
+			if (dr) s.sim.seedMotion(dr->from);	// a new simulation's first step moves on from there
+			auto emitterUntil = [&t, dr, since = m_sinceCollect](float end, float after) {
+				return [&t, dr, since, end, after](float tt) -> glm::mat4 {
+					if (!dr) return t.transform.eval(tt);
+					const float w = since > 0.f ? std::clamp(1.f - (end - tt + after) / since, 0.f, 1.f) : 1.f;
+					return dr->from * (1.f - w) + dr->to * w;
+				};
 			};
+			// the playback from each pending jump's landing to now
+			afterJump.clear();
+			for (float left = 0.f, next = m_time; const Jump& j : std::views::reverse(m_jumps)) {
+				if (j.serial <= s.jumpSerial) break;
+				left += next - j.to;
+				afterJump.push_back(left);
+				next = j.from;
+			}
+			std::reverse(afterJump.begin(), afterJump.end());
+			size_t pending = 0;
 			auto environmentAt = [&](float tt) -> const SimEnvironment* {
 				if (!affected) return nullptr;
 				buildEnvironment(*m_effect, t.start + tt, m_env);
@@ -574,16 +599,19 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			const float eps = 1e-5f;
 			for (const Jump& j : m_jumps) {
 				if (j.serial <= s.jumpSerial) continue;
+				const float after = afterJump[pending++];
 				if (j.overlap > 0.f) {
 					if (t.start > j.to + eps || t.end < j.to - eps) {
 						s.headLive = false;	// nothing of the new lap at the landing
 						continue;
 					}
 					if (!s.headLive || s.headFade != j.fade) startHead(j.head, j.fade);
-					s.head.simulateTo(p->emitter, j.to - t.start, emitterAt, environmentAt, fadeIn(j.head, j.overlap));
+					s.head.simulateTo(p->emitter, j.to - t.start, emitterUntil(j.to - t.start, after), environmentAt,
+						fadeIn(j.head, j.overlap));
 					const float from = j.from - t.start;
 					if (t.start <= j.from + eps && t.end >= j.from - eps && from >= s.sim.time() - 1e-4f) {
-						s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt, fadeOut(j.from - j.overlap, j.overlap));
+						s.sim.simulateTo(p->emitter, from, emitterUntil(from, after), environmentAt,
+							fadeOut(j.from - j.overlap, j.overlap));
 						s.head.absorb(s.sim, p->emitter.maxParticles);
 					}
 					s.sim = std::move(s.head);
@@ -594,8 +622,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				if (t.start > std::min(j.from, j.to) + eps || t.end < std::max(j.from, j.to) - eps) continue;
 				const float from = j.from - t.start;
 				if (from < s.sim.time() - 1e-4f) continue;
-				s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt);
-				s.sim.jumpTo(p->emitter, j.to - t.start);
+				s.sim.simulateTo(p->emitter, from, emitterUntil(from, after), environmentAt);
+				s.sim.jumpTo(p->emitter, j.to - t.start, dr != nullptr);
 			}
 			s.jumpSerial = m_jumpSerial;
 			// A crossfade cut short (nextStage): what its lap has in the air
@@ -622,14 +650,15 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			if (mainOn) {
 				const float local = t.localTime(m_time);
 				if (fading)
-					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt, fadeOut(m_fade.tail, m_fade.length));
+					s.sim.simulateTo(p->emitter, local, emitterUntil(local, 0.f), environmentAt,
+						fadeOut(m_fade.tail, m_fade.length));
 				else
-					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt);
+					s.sim.simulateTo(p->emitter, local, emitterUntil(local, 0.f), environmentAt);
 				draw(s.sim, m_time);
 			}
 			if (headOn) {
 				if (!s.headLive || s.headFade != m_fade.id) startHead(m_fade.head, m_fade.id);
-				s.head.simulateTo(p->emitter, t.localTime(headAt), emitterAt, environmentAt,
+				s.head.simulateTo(p->emitter, t.localTime(headAt), emitterUntil(t.localTime(headAt), 0.f), environmentAt,
 					fadeIn(m_fade.head, m_fade.length));
 				draw(s.head, headAt);
 			}
