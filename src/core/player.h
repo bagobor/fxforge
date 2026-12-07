@@ -132,9 +132,10 @@ public:
 	/// Replaces the authored transform (effect space) of `track` and of
 	/// tracks named "`track` ..." with the caller's, e.g. a projectile's
 	/// flight; call between advance() and collect(). Emitters sweep from the
-	/// last drive's place (an even trail); an X scale stretches a line
-	/// emitter into a beam. Forces and colliders keep their keys. False when
-	/// no track matches.
+	/// last drive's place (an even trail); a new drive, a seek, a stop or a
+	/// move with no playback since the last collect jumps instead. An X scale
+	/// stretches a line emitter into a beam. Forces and colliders keep their
+	/// keys. False when no track matches.
 	bool drive(const std::string& track, const glm::mat4& transform);
 	/// Back to the authored animation.
 	void undrive(const std::string& track);

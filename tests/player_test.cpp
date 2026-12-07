@@ -779,7 +779,7 @@ TEST_CASE("a drive that starts or stops mid-play leaves no streak across the jum
 	CHECK(between() == 0);
 }
 
-TEST_CASE("a driven emitter in a looping stage leaves an even trail across the wraps")
+TEST_CASE("a driven emitter in a loop leaves an even trail across the wraps")
 {
 	constexpr float kRate = 600.f;
 	constexpr float kSpeed = 6.f;
@@ -795,15 +795,16 @@ TEST_CASE("a driven emitter in a looping stage leaves an even trail across the w
 	constexpr size_t kMaxOnSpot = 2;
 
 	// a flight stage that loops until the game moves on (the effect ends
-	// after it), with and without a crossfade; and the effect's own loop
-	enum class Loop { Stage, StageCrossfade, Effect };
-	for (const Loop loop : { Loop::Stage, Loop::StageCrossfade, Loop::Effect }) {
+	// after it), and the effect's own loop, each with and without a crossfade
+	enum class Loop { Stage, StageCrossfade, Effect, EffectCrossfade };
+	for (const Loop loop : { Loop::Stage, Loop::StageCrossfade, Loop::Effect, Loop::EffectCrossfade }) {
 		CAPTURE(int(loop));
 		constexpr float kCrossfade = 0.1f;
 		Effect e = trailEffect(kRate);
-		if (loop == Loop::Effect) {
+		if (loop == Loop::Effect || loop == Loop::EffectCrossfade) {
 			e.loop = true;
 			e.duration = e.tracks[0].end = kLap;
+			e.loopCrossfade = loop == Loop::EffectCrossfade ? kCrossfade : 0.f;
 		} else {
 			e.loop = false;
 			e.stages = { { "fly", 0.f, true, loop == Loop::StageCrossfade ? kCrossfade : 0.f }, { "hit", kLap, false } };
