@@ -125,7 +125,7 @@ ctest --test-dir build --output-on-failure
   - While playing, a looping stage repeats until N or Next stage moves on.
   - Drag a clip to move it, or drag its edges to trim it. Edits snap to 1/60 s; hold shift to turn snapping off.
   - E enables or disables a track. S shows it alone. This solo is for looking: the effect does not change and the file does not keep it. The inspector's `solo` field is the saved one, and a track that has it shows an outlined S.
-  - Cmd-click track names to select several. **Groups**, in the stage strip's header, makes a group of them, shows a group alone and clears the solo. Groups are saved in the effect.
+  - Cmd-click track names to select several. **Groups**, in the stage strip's header, makes a group of them, shows a group alone and clears the solo. It also adds the selected tracks to a group, takes them out and deletes a group, each as one undo step. Groups are saved in the effect.
   - Drag event markers to move them, and double-click an event track to add one.
   - Alt-drag pans and the wheel zooms.
   - Right-click a track for duplicate, delete, move, bake and unbake.
@@ -187,7 +187,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--play` | Start playing |
 | `--select N` | Select track N |
 | `--curve ID` | Show property ID in the curve editor |
-| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`, `"solo ID"`, `"solo-group NAME"`, `"mark ID"`. Repeatable. |
+| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`, `"solo ID"`, `"solo-group NAME"`, `"mark ID"`, and `"group-add NAME"`, `"group-remove NAME"` (the selected tracks), `"delete-group NAME"`. Repeatable. |
 | `--frames N` | Quit after N frames |
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
@@ -200,7 +200,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--shader-dir DIR` | Reload the shaders from `DIR/fx.slang` when it changes (see [Shader hot reload](#shader-hot-reload)) |
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `keydown NAME`, `keyrepeat NAME` and `keyup NAME` (a key held across steps, and the system's repeat of it), `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
 | `--seconds S` | Quit after S seconds of frames |
-| `--headless` | No window: the editor draws to an offscreen image and needs no display. A timed run, unless `--listen` is given with no `--frames`: then it stays up until it is killed. |
+| `--headless` | No window: the editor draws to an offscreen image and needs no display. A timed run, unless `--listen` is given with no `--frames`: then it stays up until it is killed, or exits with 1 at once if it cannot listen. |
 | `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |
 | `--record OUT` | A video of the timed run, every frame of it: `OUT.mov` (written by fxforge itself, with sound), `.mp4` / `.webm` / `.gif` (through `ffmpeg`, if installed), a folder or `f_%04d.png` (PNG frames). Needs `--frames`, `--seconds` or `--input` to say how long. |
 | `--fps N` | Frame rate of the video (default 30) |
@@ -308,7 +308,7 @@ An editor window that stays open takes requests from `fxtool` on the same machin
 |---|---|
 | `editor_sessions` | The open windows: session, document, effect, file, unsaved changes, revision |
 | `editor_state` | Tracks, groups, selection, view solo, time, camera, revision |
-| `editor_view` | Seek, play or pause, select, solo tracks or a group. The effect and its file stay as they are |
+| `editor_view` | Seek, play or pause, select, solo tracks or a group, move the camera. The effect and its file stay as they are |
 | `editor_capture` | A picture of the 3D view, without the overlay |
 | `editor_apply` | Edit properties and groups, as one step of the window's undo history |
 | `editor_action` | Undo, redo or save |
@@ -401,7 +401,7 @@ Limits of the Godot export:
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
-- The `editor_*` tools cannot move the camera, and they take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
+- The `editor_*` tools take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
 - Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
