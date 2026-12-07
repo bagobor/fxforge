@@ -18,7 +18,7 @@ namespace fx {
 // track type is also the index of its data in the TrackData variant.
 /// Cutout draws opaque texels only (alpha test) and writes depth.
 enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied, Multiply, Screen, Subtract, Cutout };
-enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events, Force, Collider };
+enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal };
 /// Mesh emits from the surface of a model.
 enum class EmitterShape : uint8_t { Point, Sphere, Cone, Box, Ring, Hemisphere, Line, Torus, Mesh };
 /// Where new particles head: as the shape says, away from or towards the
@@ -67,7 +67,7 @@ template <class E> struct EnumNames;
 #define FX_ENUM_NAMES(E, ...) \
 	template <> struct EnumNames<E> { static constexpr const char* const names[] = { __VA_ARGS__ }; }
 FX_ENUM_NAMES(BlendMode, "alpha", "additive", "premultiplied", "multiply", "screen", "subtract", "cutout");
-FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force", "collider");
+FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force", "collider", "decal");
 FX_ENUM_NAMES(EmitterShape, "point", "sphere", "cone", "box", "ring", "hemisphere", "line", "torus", "mesh");
 FX_ENUM_NAMES(EmitDirection, "shape", "outward", "inward", "up", "random");
 FX_ENUM_NAMES(ParticleOrient, "camera", "velocity", "horizontal", "vertical");
@@ -244,8 +244,26 @@ struct ColliderTrackData {
 	bool operator==(const ColliderTrackData&) const = default;
 };
 
+/// A texture projected onto what is under it: the ground and, with `meshes`,
+/// the effect's solid meshes. The box is `size`, placed by the track's
+/// transform; it projects along its -Y, the texture lying in its XZ plane with
+/// the top towards -Z. The track's tint, weight, fades and blend mode apply.
+struct DecalTrackData {
+	std::string texture = "scorch";		///< builtin (as particles') or a file
+	glm::vec3 size{ 2.f, 1.f, 2.f };	///< width, projection depth, height of the picture
+	int tilesX = 1, tilesY = 1;			///< the texture is an atlas of this many tiles
+	FloatCurve frame{ 0.f };			///< atlas tile, over track time; wraps round
+	FloatCurve erosion{ 0.f };			///< dissolves from the faint parts, over track time; 0 none, 1 gone
+	float softEdge = 0.1f;				///< width of the dissolving edge
+	bool lit = false;					///< shaded by the key light, instead of showing its own colour
+	bool meshes = true;					///< land on meshes too, not on the ground alone
+	float maxSlope = 70.f;				///< degrees a surface may tilt from the box's up and still take it
+
+	bool operator==(const DecalTrackData&) const = default;
+};
+
 using TrackData = std::variant<ParticleTrackData, BakedParticleTrackData, MeshTrackData, SoundTrackData, EventTrackData,
-	ForceTrackData, ColliderTrackData>;
+	ForceTrackData, ColliderTrackData, DecalTrackData>;
 
 struct Track {
 	uint32_t id = 0;

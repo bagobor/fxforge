@@ -136,6 +136,7 @@ if(FXFORGE_BUILD_TESTS)
 		tests/particles_test.cpp
 		tests/model_test.cpp
 		tests/player_test.cpp
+		tests/decal_test.cpp
 		tests/gizmo_test.cpp
 		tests/view_gizmo_test.cpp
 		tests/tools_test.cpp

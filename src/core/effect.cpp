@@ -111,6 +111,7 @@ TrackData defaultTrackData(TrackType type)
 	}
 	case TrackType::Force: return ForceTrackData{};
 	case TrackType::Collider: return ColliderTrackData{};
+	case TrackType::Decal: return DecalTrackData{};
 	}
 	return ParticleTrackData{};
 }
@@ -123,7 +124,7 @@ Track& Effect::addTrack(TrackType type, const std::string& name)
 	t.start = 0.f;
 	t.end = duration;
 	t.data = defaultTrackData(type);
-	t.blend = type == TrackType::Mesh ? BlendMode::Alpha : BlendMode::Additive;
+	t.blend = type == TrackType::Mesh || type == TrackType::Decal ? BlendMode::Alpha : BlendMode::Additive;
 	tracks.push_back(std::move(t));
 	return tracks.back();
 }

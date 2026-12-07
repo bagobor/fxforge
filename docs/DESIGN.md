@@ -35,7 +35,7 @@ Stage  { name, start, loop, crossfade }
 Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
          weight: Curve<float>, tint: Curve<vec4>, blend: BlendMode,
          transform: { position, rotation (Euler degrees), scale : Curve<vec3> },
-         data: variant<Particles, BakedParticles, Mesh, Sound, Events, Force, Collider> }
+         data: variant<Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal> }
 ```
 
 Every curve is a list of keys (time, value, interpolation: step / linear / smooth). A curve with no
@@ -92,6 +92,13 @@ The file stores them as an optional `stages` array, so effects without stages ar
 - **Collider** — a plane (solid below its local XZ plane), sphere or box, placed by the track's
   transform, with bounce, friction, a lifetime cost per hit, and an inside mode that keeps
   particles in.
+- **Decal** — a texture, or a tile of an atlas, projected from a box along its -Y, with an erosion
+  curve, a lit switch and a slope limit. The player reports it as a `DecalDraw`: the box's matrix and
+  the look. Renderer3D draws each receiver again (the ground square under the box, then the solid
+  meshes) with a shader that works out where the point falls in the box and discards the rest. This
+  needs no scene depth texture, so it runs unchanged inside the window's pass of the classic backend
+  and after vsd's frame. The price is one draw per decal per receiver, which suits a preview; a game
+  with many decals would project them from its depth buffer.
 
 Force and collider tracks draw nothing. While their clip plays they act on the particles of every
 particle track, whatever is soloed. An emitter chooses how much it feels the forces (`forceScale`),
@@ -367,6 +374,9 @@ whatever the simulation gains later need no second implementation.
   track's clips move, with the blend between two clips already applied. Skins, meshes and
   materials are untouched, so any glTF importer plays it. The track's own transform and tint
   go into the bundle as fourteen floats a frame.
+- **Decals.** A decal track is fifteen floats a frame (position, rotation, size, colour, which
+  picture) driving a Godot `Decal`. Godot takes whole pictures, so each atlas tile the track shows
+  is cut out into its own file; a glow's is multiplied by its alpha, which Godot's emission ignores.
 - **The bundle.** `<name>.fxbaked`: the bytes `FXGD`, a version, the sizes of the two parts, a
   JSON manifest (tracks, stages, loop regions, events, where each array sits) and one block
   of half or full floats. Textures, models and sounds are files beside it. Times in the

@@ -953,6 +953,83 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
 			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 14 } };
 			tracksJson.push_back(std::move(j));
+		} else if (const auto* d = t.as<DecalTrackData>()) {
+			std::string why;
+			const auto image = assets.texture(d->texture, &why);
+			const int tilesX = std::clamp(d->tilesX, 1, 64), tilesY = std::clamp(d->tilesY, 1, 64);
+			if (!image || image->width < tilesX || image->height < tilesY) {
+				out.warnings.push_back(t.name + ": no texture " + d->texture + (why.empty() ? "" : " (" + why + ")"));
+				continue;
+			}
+			// Godot's decals mix paint or add light: the see-through-adding modes
+			// become light, the rest paint.
+			const bool glow = t.blend == BlendMode::Additive || t.blend == BlendMode::Screen;
+			if (t.blend == BlendMode::Multiply || t.blend == BlendMode::Subtract)
+				out.warnings.push_back(t.name + ": Godot's decals cannot " + toString(t.blend) + ": drawn as alpha");
+
+			const float length = std::max(0.f, t.length());
+			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
+			const int tiles = tilesX * tilesY;
+			std::vector<float> samples;
+			std::vector<int> shown;	// the atlas tiles used, in first-use order
+			bool erodes = false;
+			glm::vec3 lo(1e30f), hi(-1e30f);
+			for (int f = 0; f < frames; ++f) {
+				const float local = std::min(float(f) * dt, length);
+				const glm::mat4 box = t.transform.eval(local) * glm::scale(glm::mat4(1.f), d->size);
+				const glm::vec3 position(box[3]);
+				glm::mat3 axes(box);
+				glm::vec3 size(glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2]));
+				for (int a = 0; a < 3; ++a)
+					axes[a] = size[a] > 1e-9f ? axes[a] / size[a] : glm::mat3(1.f)[a];
+				if (glm::determinant(axes) < 0.f) axes[0] = -axes[0];	// a mirrored box has no rotation
+				const glm::quat turn = glm::normalize(glm::quat_cast(axes));
+				glm::vec4 color = t.tint.eval(local);
+				color.a *= t.envelope(local);
+				const float wanted = std::floor(d->frame.eval(local));
+				const int tile = std::isfinite(wanted) ? int(wanted - float(tiles) * std::floor(wanted / float(tiles))) : 0;
+				auto it = std::find(shown.begin(), shown.end(), tile);
+				if (it == shown.end()) it = shown.insert(shown.end(), tile);
+				erodes = erodes || d->erosion.eval(local) > 0.f;
+				for (float v : { position.x, position.y, position.z, turn.x, turn.y, turn.z, turn.w, size.x, size.y, size.z,
+						 color.r, color.g, color.b, color.a, float(it - shown.begin()) })
+					samples.push_back(finiteOr0(v));
+				const glm::vec3 reach(0.5f * glm::length(size));
+				lo = glm::min(lo, position - reach);
+				hi = glm::max(hi, position + reach);
+			}
+			if (erodes)
+				out.warnings.push_back(t.name + ": Godot's decals have no erosion: it is left out");
+
+			// Godot's decals take a whole picture, so each tile gets its own. A
+			// glow's is multiplied by its alpha, which Godot's emission ignores.
+			const int w = image->width / tilesX, h = image->height / tilesY;
+			const std::string source = isBuiltinParticleTexture(d->texture) ? "builtin:" + d->texture
+																	  : "texture:" + assets.resolve(d->texture);
+			json textures = json::array();
+			for (int tile : shown) {
+				std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
+				for (int y = 0; y < h; ++y)
+					std::memcpy(&rgba[size_t(y) * size_t(w) * 4],
+						&image->rgba[(size_t((tile / tilesX) * h + y) * size_t(image->width) + size_t((tile % tilesX) * w)) * 4],
+						size_t(w) * 4);
+				if (glow)
+					for (size_t px = 0; px < rgba.size(); px += 4)
+						for (int ch = 0; ch < 3; ++ch)
+							rgba[px + size_t(ch)] = uint8_t((int(rgba[px + size_t(ch)]) * int(rgba[px + 3]) + 127) / 255);
+				const std::string part = (tiles > 1 ? "_" + std::to_string(tile) + "of" + std::to_string(tilesX) + "x"
+												  + std::to_string(tilesY) : std::string()) + (glow ? "_glow" : "_decal");
+				const std::string file = "textures/" + slug(fs::path(d->texture).stem().string()) + part + ".png";
+				textures.push_back(files.add(file, source + part, {}, encodePng(rgba, uint32_t(w), uint32_t(h))));
+			}
+			grow(lo, hi);
+			j["type"] = "decal";
+			j["textures"] = textures;
+			j["glow"] = glow;
+			j["normalFade"] = std::clamp(std::cos(glm::radians(std::clamp(d->maxSlope, 0.f, 90.f))), 0.f, 0.999f);
+			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
+			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 15 } };
+			tracksJson.push_back(std::move(j));
 		} else if (const auto* snd = t.as<SoundTrackData>()) {
 			if (snd->file.empty()) continue;
 			const std::string path = assets.resolve(snd->file);

@@ -439,3 +439,66 @@ TEST_CASE("half floats are the default and halve the data")
 	options.fps = 0.f;
 	CHECK_FALSE(bakeForGodot(e, assets, "t", options, half, error));
 }
+
+TEST_CASE("a decal is baked as samples of its box, with a picture per tile it shows")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Decal, "mark");
+	t.end = 1.f;
+	t.tint = ColorCurve(glm::vec4(1.f, 0.5f, 0.25f, 0.8f));
+	t.transform.position = Vec3Curve(glm::vec3(1.f, 0.f, 2.f));
+	t.transform.scale = Vec3Curve(glm::vec3(2.f, 1.f, 1.f));
+	DecalTrackData& d = *t.as<DecalTrackData>();
+	d.size = { 2.f, 1.f, 3.f };
+	d.tilesX = 2;
+	d.tilesY = 2;
+	d.frame.keys = { { 0.f, 1.f, Interp::Step }, { 0.5f, 3.f, Interp::Step } };
+	d.erosion = FloatCurve(0.5f);
+
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 1);
+	const json& j = b.manifest["tracks"][0];
+	CHECK(j["type"] == "decal");
+	CHECK(j["glow"] == false);
+	REQUIRE(j["textures"].size() == 2);	// tiles 1 and 3, no others
+	for (const json& file : j["textures"])
+		CHECK(std::any_of(b.files.begin(), b.files.end(), [&](const GodotExportFile& f) { return f.name == file.get<std::string>(); }));
+
+	const int count = j["samples"]["count"], stride = j["samples"]["stride"];
+	CHECK(count == 31);
+	REQUIRE(stride == 15);
+	std::vector<float> first(static_cast<size_t>(stride)), last(static_cast<size_t>(stride));
+	const size_t at = j["samples"]["offset"];
+	std::memcpy(first.data(), b.block.data() + at, size_t(stride) * sizeof(float));
+	std::memcpy(last.data(), b.block.data() + at + size_t(stride * (count - 1)) * sizeof(float), size_t(stride) * sizeof(float));
+	CHECK(first[0] == doctest::Approx(1.f));	// position
+	CHECK(first[2] == doctest::Approx(2.f));
+	CHECK(first[6] == doctest::Approx(1.f));	// quaternion w
+	CHECK(first[7] == doctest::Approx(4.f));	// size times scale
+	CHECK(first[9] == doctest::Approx(3.f));
+	CHECK(first[13] == doctest::Approx(0.8f));	// alpha
+	CHECK(first[14] == 0.f);	// the first of the two pictures
+	CHECK(last[14] == 1.f);
+
+	// what Godot's decals cannot do is said, not dropped in silence
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("erosion") != std::string::npos; }));
+}
+
+TEST_CASE("an additive decal glows, and a multiplying one is warned about")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.addTrack(TrackType::Decal, "glow").blend = BlendMode::Additive;
+	e.addTrack(TrackType::Decal, "stain").blend = BlendMode::Multiply;
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 2);
+	CHECK(b.manifest["tracks"][0]["glow"] == true);
+	CHECK(b.manifest["tracks"][1]["glow"] == false);
+	// the same texture, but the glow's picture is premultiplied: its own file
+	CHECK(b.manifest["tracks"][0]["textures"][0] != b.manifest["tracks"][1]["textures"][0]);
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("multiply") != std::string::npos; }));
+}

@@ -162,6 +162,9 @@ json trackDetail(const Track& t)
 		d["radius"] = tidy(f->radius);
 	} else if (const auto* c = t.as<ColliderTrackData>()) {
 		d["shape"] = toString(c->shape);
+	} else if (const auto* dc = t.as<DecalTrackData>()) {
+		d["texture"] = dc->texture;
+		d["size"] = { tidy(dc->size.x), tidy(dc->size.y), tidy(dc->size.z) };
 	}
 	return d;
 }

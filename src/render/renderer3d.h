@@ -1,7 +1,8 @@
 #pragma once
 
 // Draws an effect's render list into a rectangle of the window: a ground
-// grid, glTF meshes (skinned on the GPU) and particles (sprites, or a model
+// grid, glTF meshes (skinned on the GPU), decals projected onto the ground and
+// the solid meshes, and particles (sprites, or a model
 // drawn per particle), each in the track's blend mode. Lines can be added
 // for gizmos.
 
@@ -131,9 +132,10 @@ private:
 		vk::Buffer joints;
 		vk::Buffer instances;
 		vk::Buffer lines;
+		vk::Buffer decals;	///< an instance per decal
 		vk::Buffer shadow;	///< the shadow shaders' faces and lights
 		VkDescriptorSet set = VK_NULL_HANDLE;
-		size_t jointsCapacity = 0, instancesCapacity = 0, linesCapacity = 0;
+		size_t jointsCapacity = 0, instancesCapacity = 0, linesCapacity = 0, decalsCapacity = 0;
 	};
 	struct MeshCmd {
 		GpuModel* model;
@@ -148,6 +150,14 @@ private:
 		bool depthOnly;	///< drawn by another renderer: depth, no colour
 		VkDescriptorSet texture;
 		float depth;
+		bool receivesDecals;	///< solid, so a decal can lie on it
+	};
+	struct DecalCmd {
+		VkDescriptorSet texture;
+		BlendMode blend;
+		glm::mat4 ground;	///< places the ground square under the decal
+		bool onGround, onMeshes;
+		uint32_t instance;	///< into FrameData::decals
 	};
 	/// One primitive of a mesh particle's model.
 	struct ParticlePart {
@@ -181,6 +191,7 @@ private:
 	GpuModel* model(const std::shared_ptr<const Model>& m);
 	void ensure(vk::Buffer& buf, size_t& capacity, size_t bytes, VkBufferUsageFlags usage);
 	void writeFrameSet(FrameData& f);
+	void prepareDecals(const Renderer3DFrame& frame, FrameData& f);
 
 	vk::Context* m_ctx = nullptr;
 	Renderer3DTarget m_target;
@@ -197,12 +208,14 @@ private:
 	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;	///< m_fx's
 	/// m_fxMain's, one per technique; every one has both sets and the push range.
 	VkPipelineLayout m_meshLayout = VK_NULL_HANDLE, m_particleLayout = VK_NULL_HANDLE, m_lineLayout = VK_NULL_HANDLE;
+	VkPipelineLayout m_decalLayout = VK_NULL_HANDLE;
 	VkPipelineLayout m_meshShadowLayout = VK_NULL_HANDLE, m_particleShadowLayout = VK_NULL_HANDLE;	///< m_fxShadow's
 	VkShaderStageFlags m_pushStages = 0;	///< the package's push range
 	VkPipeline m_linePipe = VK_NULL_HANDLE;
 	VkPipeline m_meshOpaque = VK_NULL_HANDLE;
 	VkPipeline m_meshPipe[kBlendModeCount]{};
 	VkPipeline m_particlePipe[kBlendModeCount]{};
+	VkPipeline m_decalPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
@@ -212,6 +225,7 @@ private:
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
 	std::unique_ptr<GpuTexture> m_white;
+	vk::Buffer m_quadVertices, m_quadIndices;	///< a unit square on XZ: the ground under a decal
 	std::map<std::string, std::unique_ptr<GpuTexture>> m_particleTextures;
 	std::map<const Model*, std::unique_ptr<GpuModel>> m_models;
 	uint64_t m_assetGeneration = 0;
@@ -219,6 +233,7 @@ private:
 
 	// this frame
 	std::vector<MeshCmd> m_meshCmds;
+	std::vector<DecalCmd> m_decalCmds;
 	std::vector<ParticleCmd> m_particleCmds;
 	std::vector<ParticlePart> m_particleParts;
 	uint32_t m_lineCount = 0;

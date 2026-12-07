@@ -1218,7 +1218,7 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		}
 		m_doc.refresh();
 	} else if (name == "add") {
-		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider" });
+		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider", "Decal" });
 	} else if (name == "duplicate") {
 		if (!track) { status("Select a track first", true); return; }
 		if (Track* copy = m_doc.effect.duplicate(track->id)) {
@@ -1542,7 +1542,7 @@ void EditorApp::menuChosen(const std::string& id, int index)
 			exportGodot(m_exportChoices[size_t(index)]);
 	} else if (id == "app.add") {
 		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events,
-			TrackType::Force, TrackType::Collider };
+			TrackType::Force, TrackType::Collider, TrackType::Decal };
 		if (index < 0 || index >= int(std::size(types))) return;
 		Track& t = m_doc.effect.addTrack(types[index]);
 		const uint32_t newId = t.id;

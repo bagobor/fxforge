@@ -132,6 +132,8 @@ a JSON manifest and a block of floats. The manifest's offsets count from the blo
     the emitter's up axis.
   - `mesh`: `scene`, `clip` (`fx` when the model is animated), `samples`: fourteen floats a
     frame (position, rotation as a quaternion, scale, tint).
+  - `decal`: `textures` (one per atlas tile shown), `glow`, `normalFade`, `samples`: fifteen
+    floats a frame (position, rotation as a quaternion, size, tint, index into `textures`).
   - `sound`: `file`, `pitch`, `loop`, `volume` (a float per frame).
 
 `src/core/godot_export.h` in the FX Forge repository is the reference.
