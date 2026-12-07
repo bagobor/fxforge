@@ -66,20 +66,16 @@ public:
 			[](float v, const Key<T>& k) { return v < k.time; });
 		const size_t i1 = size_t(it - keys.begin());
 		const size_t i0 = i1 - 1;
-		const Key<T>& a = keys[i0];
-		const Key<T>& b = keys[i1];
-		const float span = b.time - a.time;
-		const float s = span > 0.f ? (t - a.time) / span : 1.f;
-		switch (a.interp) {
-		case Interp::Step: return a.value;
-		case Interp::Linear: return detail::lerp(a.value, b.value, s);
-		case Interp::Smooth: {
-			const Key<T>& p = i0 > 0 ? keys[i0 - 1] : a;
-			const Key<T>& n = i1 + 1 < keys.size() ? keys[i1 + 1] : b;
-			return detail::hermite(p.value, a.value, b.value, n.value, p.time, a.time, b.time, n.time, s);
-		}
-		}
-		return a.value;
+		const float span = keys[i1].time - keys[i0].time;
+		return segment(i0, span > 0.f ? (t - keys[i0].time) / span : 1.f);
+	}
+
+	/// The area under the curve from time 0 to t: for a curve that is a rate,
+	/// how far it got. Exact, since a segment is at most a cubic.
+	T integral(float t) const
+	{
+		if (keys.empty()) return constant * t;
+		return area(t) - area(0.f);
 	}
 
 	/// Sets the value at time t: replaces a key within `epsilon` of t or adds
@@ -118,6 +114,43 @@ public:
 	}
 
 	bool operator==(const Curve&) const = default;
+
+private:
+	/// The value at s (0..1) of the way from key i0 to the next.
+	T segment(size_t i0, float s) const
+	{
+		const size_t i1 = i0 + 1;
+		const Key<T>& a = keys[i0];
+		const Key<T>& b = keys[i1];
+		switch (a.interp) {
+		case Interp::Step: return a.value;
+		case Interp::Linear: return detail::lerp(a.value, b.value, s);
+		case Interp::Smooth: {
+			const Key<T>& p = i0 > 0 ? keys[i0 - 1] : a;
+			const Key<T>& n = i1 + 1 < keys.size() ? keys[i1 + 1] : b;
+			return detail::hermite(p.value, a.value, b.value, n.value, p.time, a.time, b.time, n.time, s);
+		}
+		}
+		return a.value;
+	}
+
+	/// The area from the first key's time to t (negative before it).
+	T area(float t) const
+	{
+		const Key<T>& first = keys.front();
+		if (t <= first.time) return first.value * (t - first.time);
+		T sum = first.value * 0.f;
+		for (size_t i = 0; i + 1 < keys.size() && t > keys[i].time; ++i) {
+			const float span = keys[i + 1].time - keys[i].time;
+			if (span <= 0.f) continue;
+			const float width = std::min(t, keys[i + 1].time) - keys[i].time;
+			const float s = width / span;
+			// Simpson's rule
+			sum += (segment(i, 0.f) + segment(i, 0.5f * s) * 4.f + segment(i, s)) * (width / 6.f);
+		}
+		if (t > keys.back().time) sum += keys.back().value * (t - keys.back().time);
+		return sum;
+	}
 };
 
 using FloatCurve = Curve<float>;

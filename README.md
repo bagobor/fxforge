@@ -10,7 +10,7 @@ A game effects editor. An effect is a set of tracks on one timeline:
 
 - **Particles**: CPU emitters, described under [Particles](#particles) below.
 - **Baked particles**: a particle simulation recorded to a `.fxbake` cache and played back frame by frame.
-- **Meshes**: glTF 2.0 models with node animation and skinning, blending two clips.
+- **Meshes**: glTF 2.0 models with node animation and skinning, blending two clips, at a speed that can be keyed over time.
 - **Sounds**: WAV, MP3 or FLAC files with a volume curve.
 - **Events**: named keys with a payload string, reported to the game when playback crosses them.
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.

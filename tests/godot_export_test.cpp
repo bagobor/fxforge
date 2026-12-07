@@ -286,6 +286,10 @@ TEST_CASE("a mesh track's clips are baked into one animation the model still loa
 	Effect e;
 	std::string error;
 	REQUIRE(loadEffect(kSamples + "/effects/tentacle_summon.fxeffect", e, error));
+	// a speed that changes over the clip is baked into the animation
+	for (Track& t : e.tracks)
+		if (auto* m = t.as<MeshTrackData>())
+			m->speed.keys = { { 0.f, 0.2f, Interp::Linear }, { 1.f, 2.f, Interp::Linear } };
 	const GodotBundle b = bake(e, {}, kSamples + "/effects/");
 	const json* mesh = nullptr;
 	for (const json& t : b.manifest["tracks"])
@@ -319,7 +323,7 @@ TEST_CASE("a mesh track's clips are baked into one animation the model still loa
 	REQUIRE(a >= 0);
 	auto clipTime = [&](int clip) {
 		const float dur = source.animations[size_t(clip)].duration;
-		const float at = data->clipOffset + local * data->speed;
+		const float at = data->clipOffset + data->speed.integral(local);
 		return data->loop ? std::fmod(at, dur) : std::min(at, dur);
 	};
 	source.sample(a, clipTime(a), want);

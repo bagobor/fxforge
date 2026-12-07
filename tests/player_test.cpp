@@ -1012,3 +1012,56 @@ TEST_CASE("a renamed track no longer follows the name that drove it")
 	REQUIRE(newest != list.particles.end());
 	CHECK(newest->pos.y == doctest::Approx(kAuthoredHeight));
 }
+
+TEST_CASE("a mesh clip's position is the area under its speed curve")
+{
+	const std::string samples = FXFORGE_SAMPLES_DIR;
+	Effect e;
+	std::string error;
+	REQUIRE_MESSAGE(loadEffect(samples + "/effects/tentacle_summon.fxeffect", e, error), error);
+	AssetCache assets;
+	assets.setBaseDir(samples + "/effects");
+	EffectPlayer player;
+	player.bind(&e, &assets);
+
+	const auto meshTrack = std::find_if(e.tracks.begin(), e.tracks.end(),
+		[](const Track& t) { return t.type() == TrackType::Mesh; });
+	REQUIRE(meshTrack != e.tracks.end());
+	auto* mesh = meshTrack->as<MeshTrackData>();
+	meshTrack->start = 0.f;
+	mesh->clipOffset = 0.f;
+
+	auto pose = [&](float time) {
+		player.seek(time);
+		RenderList list;
+		player.collect(list);
+		for (const MeshDraw& md : list.meshes)
+			if (md.trackId == meshTrack->id)
+				return std::vector<glm::mat4>(list.joints.begin() + md.nodes[0].jointOffset,
+					list.joints.begin() + md.nodes[0].jointOffset + md.nodes[0].jointCount);
+		return std::vector<glm::mat4>();
+	};
+
+	// A ramp from 0 to 2 over a second is 0.25 s into the clip at 0.5 s,
+	// as half speed is.
+	mesh->speed = FloatCurve(0.5f);
+	const std::vector<glm::mat4> half = pose(0.5f);
+	mesh->speed = FloatCurve(1.f);
+	const std::vector<glm::mat4> full = pose(0.5f);
+	mesh->speed.keys = { { 0.f, 0.f, Interp::Linear }, { 1.f, 2.f, Interp::Linear } };
+	const std::vector<glm::mat4> ramped = pose(0.5f);
+	REQUIRE(!half.empty());
+	REQUIRE(ramped.size() == half.size());
+	CHECK(ramped == half);
+	CHECK(ramped != full);
+
+	// A key time or value too big for a float, as a damaged file can have,
+	// leaves the clip at its start.
+	mesh->speed = FloatCurve(0.f);
+	const std::vector<glm::mat4> start = pose(0.5f);
+	const float inf = std::numeric_limits<float>::infinity();
+	mesh->speed.keys = { { inf, 1.f, Interp::Linear } };
+	CHECK(pose(0.5f) == start);
+	mesh->speed.keys = { { 0.f, inf, Interp::Linear } };
+	CHECK(pose(0.5f) == start);
+}

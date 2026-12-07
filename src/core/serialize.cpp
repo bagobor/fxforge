@@ -133,7 +133,7 @@ namespace {
 	{
 		return {
 			{ "model", d.model }, { "clipA", d.clipA }, { "clipB", d.clipB }, { "clipBlend", curve(d.clipBlend) },
-			{ "speed", d.speed }, { "clipOffset", d.clipOffset }, { "loop", d.loop }, { "emissive", d.emissive },
+			{ "speed", curve(d.speed) }, { "clipOffset", d.clipOffset }, { "loop", d.loop }, { "emissive", d.emissive },
 			{ "unlit", d.unlit }, { "glass", d.glass }, { "frost", d.frost },
 		};
 	}
