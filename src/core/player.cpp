@@ -732,7 +732,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				auto clipTime = [&](int anim) {
 					const float dur = model->animations[size_t(anim)].duration;
 					float at = m->clipOffset + m->speed.integral(local);
-					if (dur <= 0.f) return 0.f;
+					// a damaged file's numbers can overflow: sample() needs a real time
+					if (dur <= 0.f || !std::isfinite(at)) return 0.f;
 					if (m->loop) {
 						at = std::fmod(at, dur);
 						if (at < 0.f) at += dur;

@@ -1054,4 +1054,14 @@ TEST_CASE("a mesh clip's position is the area under its speed curve")
 	REQUIRE(ramped.size() == half.size());
 	CHECK(ramped == half);
 	CHECK(ramped != full);
+
+	// A key time or value too big for a float, as a damaged file can have,
+	// leaves the clip at its start.
+	mesh->speed = FloatCurve(0.f);
+	const std::vector<glm::mat4> start = pose(0.5f);
+	const float inf = std::numeric_limits<float>::infinity();
+	mesh->speed.keys = { { inf, 1.f, Interp::Linear } };
+	CHECK(pose(0.5f) == start);
+	mesh->speed.keys = { { 0.f, inf, Interp::Linear } };
+	CHECK(pose(0.5f) == start);
 }
