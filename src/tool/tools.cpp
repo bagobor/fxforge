@@ -414,7 +414,7 @@ std::vector<Tool> build()
 				}
 				stagesTouched = stagesTouched || (!t && prop.rfind("stage", 0) == 0);
 			}
-			e.sortStages();
+			e.settle();
 			const std::string saved = save(e, args);
 			json out = { { "saved", saved }, { "applied", touched.size() }, { "values", after }, { "problems", problemsOf(e, saved) } };
 			// stages are kept in time order: where each one is now
@@ -519,7 +519,7 @@ std::vector<Tool> build()
 				stages.push_back(st);
 			}
 			e.stages = std::move(stages);
-			e.sortStages();
+			e.settle();
 			const std::string saved = save(e, args);
 			return json{ { "saved", saved }, { "stages", inspect::describeEffect(e)["stages"] }, { "problems", problemsOf(e, saved) } };
 		} });

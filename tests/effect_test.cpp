@@ -2,6 +2,7 @@
 
 #include "core/effect.h"
 #include "core/properties.h"
+#include "core/inspect.h"
 #include "core/serialize.h"
 
 #include <nlohmann/json.hpp>
@@ -339,4 +340,45 @@ TEST_CASE("the properties listed follow the emitter's and the collider's shape")
 	setShape(collider, "collider.shape", "plane");
 	CHECK_FALSE(has(collider, "collider.radius"));
 	CHECK(has(collider, "collider.bounce"));
+}
+
+TEST_CASE("groups survive a save and drop removed tracks")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	const uint32_t b = e.addTrack(TrackType::Mesh, "b").id;
+	std::string error;
+	REQUIRE(e.setGroup("Smoke", { a, b, a }, error));
+	CHECK_FALSE(e.setGroup("Bad", { a, 999 }, error));
+	CHECK(error.find("999") != std::string::npos);
+	CHECK(e.groups.size() == 1);
+
+	Effect back;
+	REQUIRE(loadEffectString(saveEffectString(e), back, error));
+	REQUIRE(back.findGroup("Smoke"));
+	CHECK(back.findGroup("Smoke")->tracks == std::vector<uint32_t>{ a, b });
+	back.remove(a);
+	CHECK(back.findGroup("Smoke")->tracks == std::vector<uint32_t>{ b });
+	back.remove(b);
+	CHECK(back.groups.empty());
+}
+
+TEST_CASE("an effect without groups is written as before")
+{
+	Effect e;
+	CHECK(saveEffectString(e).find("\"groups\"") == std::string::npos);
+}
+
+TEST_CASE("two groups never share a name")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	std::string error;
+	REQUIRE(e.setGroup("Smoke", { a }, error));
+	REQUIRE(e.setGroup("Fire", { a }, error));
+	REQUIRE(inspect::setProperty(e, nullptr, "group1.name", "Smoke", error));
+	CHECK_FALSE(e.settled());
+	e.settle();
+	CHECK(e.settled());
+	CHECK(e.groups[1].name == "Smoke 2");
 }

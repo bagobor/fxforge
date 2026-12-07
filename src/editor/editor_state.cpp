@@ -79,8 +79,8 @@ void Document::commit()
 	// Stage starts edited out of order (in the inspector) settle here, when
 	// no edit is in progress.
 	// So do stages left on top of each other or past a shortened effect.
-	if (!effect.stagesSettled()) {
-		effect.sortStages(&sel.stage);
+	if (!effect.settled()) {
+		effect.settle(&sel.stage);
 		refresh();
 	}
 	std::string now = saveEffectString(effect);

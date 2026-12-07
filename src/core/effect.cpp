@@ -142,7 +142,79 @@ bool Effect::remove(uint32_t id)
 	const int i = indexOf(id);
 	if (i < 0) return false;
 	tracks.erase(tracks.begin() + i);
+	for (TrackGroup& g : groups) std::erase(g.tracks, id);
+	std::erase_if(groups, [](const TrackGroup& g) { return g.tracks.empty(); });
 	return true;
+}
+
+const TrackGroup* Effect::findGroup(const std::string& name) const
+{
+	for (const TrackGroup& g : groups)
+		if (g.name == name) return &g;
+	return nullptr;
+}
+
+bool Effect::setGroup(const std::string& name, std::vector<uint32_t> ids, std::string& error)
+{
+	if (name.empty()) {
+		error = "a group needs a name";
+		return false;
+	}
+	TrackGroup group{ name, {} };
+	for (uint32_t id : ids) {
+		if (!find(id)) {
+			error = "no track with id " + std::to_string(id);
+			return false;
+		}
+		if (std::find(group.tracks.begin(), group.tracks.end(), id) == group.tracks.end())
+			group.tracks.push_back(id);
+	}
+	if (group.tracks.empty()) {
+		error = "a group needs at least one track";
+		return false;
+	}
+	for (TrackGroup& g : groups) {
+		if (g.name == name) {
+			g = std::move(group);
+			return true;
+		}
+	}
+	groups.push_back(std::move(group));
+	return true;
+}
+
+bool Effect::removeGroup(const std::string& name)
+{
+	return std::erase_if(groups, [&](const TrackGroup& g) { return g.name == name; }) > 0;
+}
+
+bool Effect::settled() const
+{
+	if (!stagesSettled()) return false;
+	for (size_t i = 0; i < groups.size(); ++i) {
+		if (groups[i].name.empty()) return false;
+		for (size_t k = 0; k < i; ++k)
+			if (groups[k].name == groups[i].name) return false;
+	}
+	return true;
+}
+
+void Effect::settle(int* followStage)
+{
+	sortStages(followStage);
+	// A rename in the inspector may collide: the later group takes a number,
+	// so a name always means one group.
+	for (size_t i = 0; i < groups.size(); ++i) {
+		const std::string base = groups[i].name.empty() ? "group" : groups[i].name;
+		auto taken = [&](const std::string& name) {
+			for (size_t k = 0; k < i; ++k)
+				if (groups[k].name == name) return true;
+			return false;
+		};
+		std::string name = base;
+		for (int n = 2; taken(name); ++n) name = base + " " + std::to_string(n);
+		groups[i].name = name;
+	}
 }
 
 int Effect::stageAt(float time) const
