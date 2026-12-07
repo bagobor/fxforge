@@ -108,6 +108,7 @@ endif()
 add_executable(fxtool
 	src/tool/main.cpp
 	src/tool/tools.h src/tool/tools.cpp
+	src/tool/live_tools.h src/tool/live_tools.cpp
 	src/tool/mcp.cpp)
 target_link_libraries(fxtool PRIVATE fxcore)
 fx_utf8_paths(fxtool)
@@ -143,6 +144,9 @@ if(FXFORGE_BUILD_TESTS)
 		tests/utf8_path_test.cpp
 		tests/live_commands_test.cpp
 		tests/live_ipc_test.cpp
+		tests/live_tools_test.cpp
+		src/tool/tools.h src/tool/tools.cpp
+		src/tool/live_tools.h src/tool/live_tools.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
 		src/editor/live_commands.h src/editor/live_commands.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)

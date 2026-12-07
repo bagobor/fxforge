@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -59,11 +60,21 @@ std::string textOf(const json& object, const char* key, const std::string& where
 	return it->get<std::string>();
 }
 
+/// A client runs in a folder of its own: a path as the editor was given it
+/// could lead elsewhere from there.
+std::string fullPath(const std::string& path)
+{
+	if (path.empty()) return path;
+	std::error_code ec;
+	const std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec);
+	return ec ? path : full.string();
+}
+
 json summary(LiveHost& host, const std::string& session)
 {
 	const Document& doc = host.doc();
 	return { { "session", session }, { "document", host.documentId() }, { "name", doc.effect.name },
-		{ "path", doc.path }, { "dirty", doc.dirty() }, { "revision", doc.revision() } };
+		{ "path", fullPath(doc.path) }, { "dirty", doc.dirty() }, { "revision", doc.revision() } };
 }
 
 json stateOf(LiveHost& host, const std::string& session)

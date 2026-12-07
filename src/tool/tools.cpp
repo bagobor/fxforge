@@ -7,6 +7,7 @@
 #include "core/process.h"
 #include "core/serialize.h"
 #include "core/video.h"
+#include "tool/live_tools.h"
 
 #include <algorithm>
 #include <atomic>
@@ -791,8 +792,18 @@ const std::vector<Tool>& tools()
 {
 	static const std::vector<Tool> list = [] {
 		std::vector<Tool> all = build();
+		// an effect written while a window has it open: the result says so
+		for (Tool& t : all) {
+			if (t.readOnly) continue;
+			t.run = [run = std::move(t.run)](const json& args, const Context& ctx) {
+				json out = run(args, ctx);
+				noteOpenInEditor(out);
+				return out;
+			};
+		}
+		addLiveTools(all);
 		// every tool that writes takes the path to write to, and replaces
-		// what is there
+		// what is there; so does an edit in an open window
 		for (Tool& t : all) t.overwrites = !t.readOnly;
 		return all;
 	}();

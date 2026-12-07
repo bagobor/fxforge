@@ -6,6 +6,8 @@
 #include "editor/editor_state.h"
 #include "editor/live_commands.h"
 
+#include <filesystem>
+
 using namespace fx;
 using nlohmann::json;
 
@@ -219,6 +221,17 @@ TEST_CASE("apply, undo and redo through the same history")
 	CHECK(h.d.effect.find(h.a)->start == 0.5f);
 	CHECK(code(h.ask("action", { { "action", "redo" } })) == "invalid_op");
 	CHECK(code(h.ask("action", { { "action", "undo" }, { "expectedRevision", 1 } })) == "revision_conflict");
+}
+
+TEST_CASE("hello gives the file's full path, whatever folder the editor started in")
+{
+	FakeHost h;
+	CHECK(h.ask("hello")["result"]["path"] == "");
+	h.d.markSaved("some/effect.fxeffect");
+	const std::filesystem::path path = h.ask("hello")["result"]["path"].get<std::string>();
+	CHECK(path.is_absolute());
+	CHECK(path.filename() == "effect.fxeffect");
+	CHECK(path.parent_path().filename() == "some");
 }
 
 TEST_CASE("save goes to the document's own file, only when asked")

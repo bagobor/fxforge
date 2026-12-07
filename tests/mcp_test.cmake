@@ -22,8 +22,12 @@ send([[this is not JSON]])
 send([[{"jsonrpc":"2.0","id":8,"method":"no/such/method"}]])
 send("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"simulate_effect\",\"arguments\":{\"path\":\"${effect}\"}}}")
 send([[{"jsonrpc":"2.0","id":10,"method":"ping"}]])
+send([[{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"editor_sessions","arguments":{}}}]])
+send([[{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"editor_state","arguments":{"session":"nosuch","document":"D1"}}}]])
 file(WRITE "${WORK_DIR}/session.jsonl" "${session}")
 
+# away from any editor open on this machine
+set(ENV{FXFORGE_RUNTIME_DIR} "${WORK_DIR}/run")
 execute_process(COMMAND "${FXTOOL}" mcp
 	INPUT_FILE "${WORK_DIR}/session.jsonl"
 	OUTPUT_VARIABLE out
@@ -32,11 +36,11 @@ if(NOT code EQUAL 0)
 	message(FATAL_ERROR "fxtool mcp exited with ${code}")
 endif()
 
-# one reply a line: ten requests and the parse error, nothing for the notification
+# one reply a line: twelve requests and the parse error, nothing for the notification
 string(REGEX MATCHALL "\n" newlines "${out}")
 list(LENGTH newlines count)
-if(NOT count EQUAL 11)
-	message(FATAL_ERROR "expected 11 replies, got ${count}:\n${out}")
+if(NOT count EQUAL 13)
+	message(FATAL_ERROR "expected 13 replies, got ${count}:\n${out}")
 endif()
 
 function(expect what)
@@ -58,6 +62,9 @@ expect([["code":-32700]])
 expect([["code":-32601]])
 expect("maxParticles")
 expect([["id":10,"jsonrpc":"2.0","result":{}]])
+expect([["name":"editor_apply"]])
+expect([=[\"sessions\": []]=])
+expect("session_closed")
 
 # the failed edit (id 6) must not have saved its first half
 execute_process(COMMAND "${FXTOOL}" get "${effect}" sparks emitter.rate OUTPUT_VARIABLE rate)
