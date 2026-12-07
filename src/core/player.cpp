@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 namespace fx {
 
@@ -22,6 +23,7 @@ struct EffectPlayer::TrackState {
 	ParticleSystem head;
 	bool headLive = false;
 	uint64_t headFade = 0;
+	bool motionCut = false;	///< a drive ended: no trail across the jump
 	// sound, and the voice of the lap fading in
 	SoundId sound = 0, headSound = 0;
 	std::string soundPath, headSoundPath;
@@ -50,6 +52,8 @@ void EffectPlayer::reset()
 	m_jumps.clear();
 	m_fade = {};
 	m_time = std::max(0.f, m_time);
+	m_drives.clear();
+	m_sinceCollect = 0.f;
 }
 
 EffectPlayer::TrackState& EffectPlayer::state(const Track& t)
@@ -84,6 +88,7 @@ void EffectPlayer::stop()
 	m_jumps.clear();
 	dropHeads();
 	m_time = 0.f;
+	jumpDrives();
 }
 
 void EffectPlayer::seek(float t)
@@ -93,7 +98,62 @@ void EffectPlayer::seek(float t)
 	dropHeads();
 	const float d = m_effect ? m_effect->duration : 0.f;
 	m_time = std::clamp(t, 0.f, std::max(0.f, d));
+	jumpDrives();
 	if (m_playing) updateSounds();
+}
+
+void EffectPlayer::jumpDrives()
+{
+	m_sinceCollect = 0.f;
+	for (auto& [id, dr] : m_drives) {
+		dr.from = dr.to;
+		dr.jump = true;
+	}
+}
+
+namespace {
+	/// `name` itself, or `name`, a space and more.
+	bool drivenBy(const std::string& track, const std::string& name)
+	{
+		return track.size() >= name.size() && track.compare(0, name.size(), name) == 0
+			&& (track.size() == name.size() || track[name.size()] == ' ');
+	}
+}
+
+bool EffectPlayer::drive(const std::string& track, const glm::mat4& transform)
+{
+	if (!m_effect) return false;
+	bool any = false;
+	for (const Track& t : m_effect->tracks) {
+		if (!drivenBy(t.name, track)) continue;
+		auto [it, added] = m_drives.try_emplace(t.id);
+		if (it->second.jump) it->second.from = transform;	// new (no streak from the authored place) or seeked
+		it->second.to = transform;
+		it->second.name = track;
+		any = true;
+	}
+	return any;
+}
+
+void EffectPlayer::undrive(const std::string& track)
+{
+	if (!m_effect) return;
+	for (const Track& t : m_effect->tracks)
+		if (drivenBy(t.name, track) && m_drives.erase(t.id)) state(t).motionCut = true;
+}
+
+bool EffectPlayer::driven(const std::string& track) const
+{
+	if (!m_effect) return false;
+	for (const Track& t : m_effect->tracks)
+		if (drivenBy(t.name, track) && m_drives.count(t.id)) return true;
+	return false;
+}
+
+glm::mat4 EffectPlayer::transformAt(const Track& t, float local) const
+{
+	auto it = m_drives.find(t.id);
+	return it != m_drives.end() ? it->second.to : t.transform.eval(local);
 }
 
 bool soundRunsThroughLoop(const Track& t, float loopStart, float loopEnd)
@@ -203,6 +263,7 @@ void EffectPlayer::advanceOnce(float dt)
 void EffectPlayer::advance(float dt)
 {
 	if (!m_playing || !m_effect || dt <= 0.f) return;
+	m_sinceCollect += dt;
 	const float d = std::max(1e-3f, m_effect->duration);
 	float left = dt;
 	// Each round reaches the next boundary: where a crossfade starts, a
@@ -249,6 +310,7 @@ void EffectPlayer::advance(float dt)
 		if (to < boundary) {
 			fireLap(m_time, to);
 			m_time = to;
+			left = 0.f;
 			break;
 		}
 		fireLap(m_time, boundary);
@@ -272,6 +334,7 @@ void EffectPlayer::advance(float dt)
 		}
 		if (!m_effect->loop) {
 			m_time = d;
+			m_sinceCollect -= left;	// playback stopped here
 			m_playing = false;
 			stopSounds();
 			return;
@@ -280,6 +343,7 @@ void EffectPlayer::advance(float dt)
 		m_jumps.clear();	// the simulations start over anyway
 		m_time = 0.f;
 	}
+	m_sinceCollect -= left;	// what the guard left unplayed
 	updateSounds();
 }
 
@@ -425,6 +489,13 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	m_problems.clear();
 	// A deleted track leaves the view solo; the last one going ends it.
 	std::erase_if(m_viewSolo, [&](uint32_t id) { return !m_effect->find(id); });
+	// drives of tracks gone or renamed away from the driving name end
+	for (auto it = m_drives.begin(); it != m_drives.end();) {
+		const Track* t = m_effect->find(it->first);
+		if (t && drivenBy(t->name, it->second.name)) { ++it; continue; }
+		if (t) state(*t).motionCut = true;
+		it = m_drives.erase(it);
+	}
 
 	// Simulations depend on the force and collider tracks: start them over
 	// when one of those changes.
@@ -456,6 +527,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	};
 
 	std::vector<ParticleVisual> scratch;
+	std::vector<float> afterJump;
 	for (const Track& t : m_effect->tracks) {
 		if (!shown(t)) continue;
 		const bool mainOn = t.contains(m_time);
@@ -492,12 +564,48 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				s.jumpSerial = m_jumpSerial;
 				s.headLive = false;
 			}
-			auto emitterAt = [&](float tt) { return t.transform.eval(tt); };
+			if (s.motionCut) {
+				s.sim.forgetMotion();
+				s.head.forgetMotion();
+				s.motionCut = false;
+			}
+			// Driven: from the last collect's place to now, by the share of the
+			// playback since then a step has done. A step in a stretch that ends
+			// at track time `end` still has `end - tt` and then `after` to go.
+			const auto drv = m_drives.find(t.id);
+			const Drive* dr = drv != m_drives.end() ? &drv->second : nullptr;
+			if (dr && (dr->jump || m_sinceCollect <= 0.f)) {	// new, seeked, or moved while paused
+				s.sim.forgetMotion();
+				s.head.forgetMotion();
+			}
+			auto emitterUntil = [&t, dr, since = m_sinceCollect](float end, float after) {
+				return [&t, dr, since, end, after](float tt) -> glm::mat4 {
+					if (!dr) return t.transform.eval(tt);
+					const float w = since > 0.f ? std::clamp(1.f - (end - tt + after) / since, 0.f, 1.f) : 1.f;
+					return dr->from * (1.f - w) + dr->to * w;
+				};
+			};
+			// the playback from each pending jump's landing to now
+			afterJump.clear();
+			for (float left = 0.f, next = m_time; const Jump& j : std::views::reverse(m_jumps)) {
+				if (j.serial <= s.jumpSerial) break;
+				left += next - j.to;
+				afterJump.push_back(left);
+				next = j.from;
+			}
+			std::reverse(afterJump.begin(), afterJump.end());
+			size_t pending = 0;
 			auto environmentAt = [&](float tt) -> const SimEnvironment* {
 				if (!affected) return nullptr;
 				buildEnvironment(*m_effect, t.start + tt, m_env);
 				return &m_env;
 			};
+			// A driven emitter with no motion of its own yet moves on along its path.
+			auto simulate = [&](ParticleSystem& sim, float to, auto&& emitter, auto&& emission) {
+				if (dr) sim.seedMotion(p->emitter, to, emitter);
+				sim.simulateTo(p->emitter, to, emitter, environmentAt, emission);
+			};
+			const auto fullRate = [](float) { return 1.f; };
 			// Emission through a crossfade: the ending lap's fades out from
 			// `tail`, the new lap's fades in from its start.
 			auto fadeOut = [&t](float tail, float length) {
@@ -524,16 +632,17 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			const float eps = 1e-5f;
 			for (const Jump& j : m_jumps) {
 				if (j.serial <= s.jumpSerial) continue;
+				const float after = afterJump[pending++];
 				if (j.overlap > 0.f) {
 					if (t.start > j.to + eps || t.end < j.to - eps) {
 						s.headLive = false;	// nothing of the new lap at the landing
 						continue;
 					}
 					if (!s.headLive || s.headFade != j.fade) startHead(j.head, j.fade);
-					s.head.simulateTo(p->emitter, j.to - t.start, emitterAt, environmentAt, fadeIn(j.head, j.overlap));
+					simulate(s.head, j.to - t.start, emitterUntil(j.to - t.start, after), fadeIn(j.head, j.overlap));
 					const float from = j.from - t.start;
 					if (t.start <= j.from + eps && t.end >= j.from - eps && from >= s.sim.time() - 1e-4f) {
-						s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt, fadeOut(j.from - j.overlap, j.overlap));
+						simulate(s.sim, from, emitterUntil(from, after), fadeOut(j.from - j.overlap, j.overlap));
 						s.head.absorb(s.sim, p->emitter.maxParticles);
 					}
 					s.sim = std::move(s.head);
@@ -544,8 +653,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				if (t.start > std::min(j.from, j.to) + eps || t.end < std::max(j.from, j.to) - eps) continue;
 				const float from = j.from - t.start;
 				if (from < s.sim.time() - 1e-4f) continue;
-				s.sim.simulateTo(p->emitter, from, emitterAt, environmentAt);
-				s.sim.jumpTo(p->emitter, j.to - t.start);
+				simulate(s.sim, from, emitterUntil(from, after), fullRate);
+				s.sim.jumpTo(p->emitter, j.to - t.start, dr != nullptr);
 			}
 			s.jumpSerial = m_jumpSerial;
 			// A crossfade cut short (nextStage): what its lap has in the air
@@ -558,7 +667,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			auto draw = [&](ParticleSystem& sim, float at) {
 				const float local = t.localTime(at);
 				scratch.clear();
-				sim.visuals(p->emitter, t.transform.eval(local), scratch);
+				sim.visuals(p->emitter, transformAt(t, local), scratch);
 				if (world != glm::mat4(1.f)) {
 					for (auto& v : scratch) {
 						v.pos = transformPoint(world, v.pos);
@@ -567,20 +676,19 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				}
 				m_particleCount += scratch.size();
 				addParticles(out, t, scratch, p->emitter, p->emitter.texture, p->emitter.stretch, tintAt(local),
-					upOf(world * t.transform.eval(local)));
+					upOf(world * transformAt(t, local)));
 			};
 			if (mainOn) {
 				const float local = t.localTime(m_time);
 				if (fading)
-					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt, fadeOut(m_fade.tail, m_fade.length));
+					simulate(s.sim, local, emitterUntil(local, 0.f), fadeOut(m_fade.tail, m_fade.length));
 				else
-					s.sim.simulateTo(p->emitter, local, emitterAt, environmentAt);
+					simulate(s.sim, local, emitterUntil(local, 0.f), fullRate);
 				draw(s.sim, m_time);
 			}
 			if (headOn) {
 				if (!s.headLive || s.headFade != m_fade.id) startHead(m_fade.head, m_fade.id);
-				s.head.simulateTo(p->emitter, t.localTime(headAt), emitterAt, environmentAt,
-					fadeIn(m_fade.head, m_fade.length));
+				simulate(s.head, t.localTime(headAt), emitterUntil(t.localTime(headAt), 0.f), fadeIn(m_fade.head, m_fade.length));
 				draw(s.head, headAt);
 			}
 		} else if (const auto* b = t.as<BakedParticleTrackData>()) {
@@ -593,7 +701,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			}
 			for (int vi = 0; vi < voiceCount; ++vi) {
 				const float local = t.localTime(voices[vi].time);
-				const glm::mat4 xform = world * t.transform.eval(local);
+				const glm::mat4 xform = world * transformAt(t, local);
 				glm::vec4 tint = tintAt(local);
 				tint.a *= voices[vi].weight;
 				scratch.clear();
@@ -617,7 +725,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			TrackState& s = state(t);
 			for (int vi = 0; vi < voiceCount; ++vi) {
 				const float local = t.localTime(voices[vi].time);
-				const glm::mat4 xform = world * t.transform.eval(local);
+				const glm::mat4 xform = world * transformAt(t, local);
 				glm::vec4 tint = tintAt(local);
 				tint.a *= voices[vi].weight;
 				s.pose = model->restPose();
@@ -676,6 +784,12 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			if (m_assets && !snd->file.empty() && !fileExists(m_assets->resolve(snd->file)))
 				m_problems[t.id] = "missing " + snd->file;
 		}
+	}
+	// driven tracks start their next stretch here
+	m_sinceCollect = 0.f;
+	for (auto& [id, dr] : m_drives) {
+		dr.from = dr.to;
+		dr.jump = false;
 	}
 }
 

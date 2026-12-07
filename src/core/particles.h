@@ -141,9 +141,9 @@ public:
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter, Environment&& environment,
 		Emission&& emission)
 	{
-		if (trackTime < m_time - 1e-6f) reset(p.seed);
-		while (float(m_steps + 1) * kParticleStep - m_shift <= trackTime + 1e-6f) {
-			const float t = float(m_steps + 1) * kParticleStep - m_shift;
+		if (goesBack(trackTime)) reset(p.seed);
+		while (nextStepTime() <= trackTime + 1e-6f) {
+			const float t = nextStepTime();
 			step(p, emitter(t), environment(t), emission(t));
 		}
 	}
@@ -152,7 +152,22 @@ public:
 	/// without touching the particles: playback jumped (a looping stage went
 	/// round), and what is in the air carries on. Bursts already due by then
 	/// count as fired.
-	void jumpTo(const EmitterParams& p, float trackTime);
+	/// keepMotion: the emitter moves on through the jump (a driven one), so
+	/// the next step still sees its motion.
+	void jumpTo(const EmitterParams& p, float trackTime, bool keepMotion = false);
+	/// The emitter jumped elsewhere: the next step sees no emitter motion.
+	void forgetMotion() { m_haveLastXform = false; }
+	/// With no step of its own to tell the emitter's motion, takes it from
+	/// `emitter` a step before the next one, after any restart simulating to
+	/// `trackTime` would make: the next step moves on along that path.
+	template <class EmitterXform>
+	void seedMotion(const EmitterParams& p, float trackTime, EmitterXform&& emitter)
+	{
+		if (goesBack(trackTime)) reset(p.seed);
+		if (m_haveLastXform) return;
+		m_lastXform = emitter(nextStepTime() - kParticleStep);
+		m_haveLastXform = true;
+	}
 	template <class EmitterXform>
 	void simulateTo(const EmitterParams& p, float trackTime, EmitterXform&& emitter)
 	{
@@ -175,6 +190,8 @@ public:
 
 private:
 	struct Now;	// the track-time curves at one step
+	bool goesBack(float trackTime) const { return trackTime < m_time - 1e-6f; }
+	float nextStepTime() const { return float(m_steps + 1) * kParticleStep - m_shift; }
 	void step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env, float emission);
 	void emit(const EmitterParams& p, const Now& now, const glm::mat4& emitter, const glm::vec3& emitterVel, float frac);
 

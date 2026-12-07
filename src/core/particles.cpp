@@ -369,12 +369,13 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 	const float speed = m_rng.range(now.speedMin, now.speedMax);
 	pt.life = std::max(0.01f, m_rng.range(now.lifeMin, now.lifeMax));
 	pt.sizeScale = 1.f + m_rng.range(-p.sizeRandom, p.sizeRandom);
-	pt.rotation = m_rng.range(0.f, 360.f);
+	pt.rotation = m_rng.range(p.rotationMin, p.rotationMax);
 	pt.spin = m_rng.range(p.spinMin, p.spinMax);
 
 	glm::vec3 vel = heading * speed;
 	if (p.worldSpace) {
-		pos = point(emitter, pos);
+		// where the emitter was frac of a step ago: an even trail, not clumps
+		pos = point(emitter, pos) - emitterVel * (frac * kParticleStep);
 		vel = dir(emitter, vel) + emitterVel * p.inheritVelocity;
 	}
 	pt.pos = pos;
@@ -521,11 +522,11 @@ void ParticleSystem::absorb(ParticleSystem& other, int maxParticles)
 	m_particles.resize(w);
 }
 
-void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime)
+void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime, bool keepMotion)
 {
 	m_shift += m_time - trackTime;
 	m_time = trackTime;
-	m_haveLastXform = false;	// no emitter velocity across the jump
+	if (!keepMotion) m_haveLastXform = false;	// no emitter velocity across the jump
 	if (p.burstCount > 0) {
 		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, kParticleStep) : 0.f;
 		const float last = trackTime - 1e-6f;	// a burst at exactly trackTime fires on the next step
