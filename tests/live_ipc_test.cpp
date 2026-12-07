@@ -79,6 +79,88 @@ TEST_CASE("a client that gave up is never served")
 	for (int i = 0; i < 5; ++i) CHECK_FALSE(server.poll());
 }
 
+TEST_CASE("a request nested too deeply is refused before the editor sees it")
+{
+	const std::string dir = freshDir("deep");
+	live::Server server;
+	std::string error;
+	REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
+	const auto found = live::findSessions(dir);
+	REQUIRE(found.size() == 1);
+	// copying a value recurses: tens of thousands of levels end the editor
+	json deep = 1;
+	for (int i = 0; i < 200; ++i) deep = json::array({ deep });
+
+	json reply;
+	live::CallStatus status = live::CallStatus::Failed;
+	std::thread client([&] { status = live::call(found[0], { { "params", deep } }, reply, 2000, error); });
+	bool seen = false;
+	for (int i = 0; i < 100; ++i) {
+		if (auto r = server.poll()) {
+			seen = true;
+			r->reply({ { "ok", true } });
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	client.join();
+	CHECK_FALSE(seen);
+	REQUIRE(status == live::CallStatus::Ok);
+	CHECK(reply["error"]["code"] == "bad_request");
+}
+
+TEST_CASE("a large request reaches an editor that looks only now and then")
+{
+	const std::string dir = freshDir("big");
+	live::Server server;
+	std::string error;
+	REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
+	const auto found = live::findSessions(dir);
+	REQUIRE(found.size() == 1);
+
+	json reply;
+	live::CallStatus status = live::CallStatus::Failed;
+	std::thread client([&] { status = live::call(found[0], { { "text", std::string(900000, 'x') } }, reply, 4000, error); });
+	size_t got = 0;
+	// an idle window looks four times a second
+	for (int i = 0; i < 20 && !got; ++i) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(250));
+		if (auto r = server.poll()) {
+			got = r->body()["text"].get<std::string>().size();
+			r->reply({ { "ok", true } });
+		}
+	}
+	client.join();
+	CHECK(got == 900000);
+	CHECK_MESSAGE(status == live::CallStatus::Ok, error);
+}
+
+TEST_CASE("calls abandoned while the editor was away do not shut out the next one")
+{
+	const std::string dir = freshDir("aw");
+	live::Server server;
+	std::string error;
+	REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
+	const auto found = live::findSessions(dir);
+	REQUIRE(found.size() == 1);
+	for (int i = 0; i < 100; ++i) {
+		json reply;
+		CHECK(live::call(found[0], { { "n", i } }, reply, 5, error) == live::CallStatus::Busy);
+	}
+	std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+	json reply;
+	live::CallStatus status = live::CallStatus::Failed;
+	std::thread client([&] { status = live::call(found[0], { { "n", "last" } }, reply, 3000, error); });
+	auto request = wait(server);
+	if (request) {
+		CHECK(request->body()["n"] == "last");
+		request->reply({ { "ok", true } });
+	}
+	client.join();
+	REQUIRE(request);
+	CHECK_MESSAGE(status == live::CallStatus::Ok, error);
+}
+
 TEST_CASE("an editor that does not answer is never taken for dead")
 {
 	const std::string dir = freshDir("bl");
@@ -129,6 +211,19 @@ TEST_CASE("closing a server takes its socket away")
 }
 
 #ifndef _WIN32
+TEST_CASE("a server stops at once")
+{
+	const std::string dir = freshDir("st");
+	const auto began = std::chrono::steady_clock::now();
+	for (int i = 0; i < 10; ++i) {
+		live::Server server;
+		std::string error;
+		REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));	// its thread is waiting now
+	}
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(1));
+}
+
 TEST_CASE("a runtime directory others can open is refused")
 {
 	const std::string dir = freshDir("pm");

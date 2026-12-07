@@ -29,8 +29,12 @@ struct LiveHost {
 	virtual std::vector<uint32_t> viewSolo() const = 0;
 	virtual void setViewSolo(std::vector<uint32_t> ids) = 0;
 	virtual nlohmann::json camera() const = 0;
-	/// A drag or a text field is in progress: nothing may change under it.
+	/// A drag, a text field or an open list: nothing may change under it.
 	virtual bool editing() const = 0;
+	/// The window has the keyboard, or is run by a script that stands for it.
+	virtual bool focused() const = 0;
+	/// Ends a text field, keeping its value, and closes a list. A drag goes on.
+	virtual void endField() = 0;
 	virtual bool save(std::string& error) = 0;
 	/// Draws the viewport as it stands, without its overlay, into a PNG file.
 	/// False, with `error`, when nothing can be drawn.

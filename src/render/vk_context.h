@@ -32,8 +32,10 @@ public:
 
 	/// Waits for the frame slot, acquires an image and begins the frame's
 	/// command buffer, outside any render pass: work that renders offscreen
-	/// goes here. False when nothing can be drawn (minimised).
-	bool beginFrame();
+	/// goes here. False when nothing can be drawn (minimised). A frame drawn
+	/// `aside` goes to an image of its own and is never presented, so the
+	/// window keeps what it shows; end it with `capture`.
+	bool beginFrame(bool aside = false);
 	/// Begins the window's render pass, cleared to `clear`.
 	void beginPass(const glm::vec4& clear);
 	/// Ends the pass (beginning it first if nobody did), submits and presents.
@@ -63,6 +65,10 @@ private:
 	bool start(bool validation, std::string& error);
 	bool createDevice(std::string& error);
 	bool createTargets();
+	bool createRenderPass(VkImageLayout finalLayout, VkRenderPass& out);
+	bool createColorImage(VkImage& image, VkDeviceMemory& memory);
+	VkFramebuffer createFramebuffer(VkImageView color);
+	bool createAside();
 	bool createSwapchain(std::string& error);
 	void destroySwapchain();
 	bool recreateSwapchain();
@@ -98,6 +104,15 @@ private:
 	VkImageView m_depthView = VK_NULL_HANDLE;
 	VkRenderPass m_renderPass = VK_NULL_HANDLE;
 	VkCommandPool m_pool = VK_NULL_HANDLE;
+
+	// A window's image for frames it does not show, made on the first one.
+	// Its pass differs in the final layout alone, so pipelines serve both.
+	VkImage m_aside = VK_NULL_HANDLE;
+	VkDeviceMemory m_asideMemory = VK_NULL_HANDLE;
+	VkImageView m_asideView = VK_NULL_HANDLE;
+	VkFramebuffer m_asideFramebuffer = VK_NULL_HANDLE;
+	VkRenderPass m_asidePass = VK_NULL_HANDLE;
+	bool m_drawingAside = false;
 
 	Frame m_frames[kFramesInFlight];
 	uint32_t m_frame = 0;

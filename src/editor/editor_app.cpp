@@ -517,10 +517,14 @@ int EditorApp::run(const EditorOptions& o)
 			if (!wasIdle) m_redraw = true;	// the last frame of a fade, say
 			m_audio.suspendWhenSilent();
 			const double wait = idleTimeout(glfwGetTime());
-			glfwWaitEventsTimeout(wait);
-			// the null platform's wait returns at once: sleep it out, or a
-			// headless run that stays up takes a whole core
-			if (o.headless) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+			// a client's request ends the wait (openLive), so one that is
+			// already in is not waited for
+			if (!m_live.wait(std::chrono::milliseconds(0))) {
+				glfwWaitEventsTimeout(wait);
+				// the null platform's wait returns at once: wait it out, or a
+				// headless run that stays up takes a whole core
+				if (o.headless) m_live.wait(std::chrono::ceil<std::chrono::milliseconds>(std::chrono::duration<double>(wait)));
+			}
 			// the wait is not effect time: the frame after it steps like any
 			// other (Space after a pause starts at the playhead)
 			last = glfwGetTime() - fixedDt;
@@ -683,7 +687,7 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 	}
 	updateTitle();
 
-	if (!m_ctx.beginFrame())
+	if (!m_ctx.beginFrame(bare))
 		return false;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
 	const Box vp = m_gui.area("Viewport");
@@ -866,7 +870,7 @@ void EditorApp::openLive()
 {
 	m_session = live::newSessionId();
 	std::string why;
-	if (!m_live.open(live::runtimeDir(), m_session, why)) {
+	if (!m_live.open(live::runtimeDir(), m_session, why, [] { glfwPostEmptyEvent(); })) {
 		m_session.clear();
 		status("The editor is not listening: " + why, true);
 	}
@@ -882,10 +886,10 @@ void EditorApp::serveLive()
 		const uint64_t before = m_doc.revision();
 		const nlohmann::json reply = handleLive(*this, m_session, request->body());
 		request->reply(reply);
-		// Draw what it did. A client that only reads leaves an idle window
-		// asleep; a capture left it showing the bare view.
+		// Draw what it did. A client that only looks leaves an idle window
+		// asleep: a capture is drawn aside.
 		const nlohmann::json method = request->body().value("method", nlohmann::json());
-		if (method != "hello" && method != "state")
+		if (method != "hello" && method != "state" && method != "capture")
 			noteInput(false);
 		// "do it again to discard" was about the document as it was
 		if (m_doc.revision() != before)
@@ -893,6 +897,11 @@ void EditorApp::serveLive()
 		if (reply.value("ok", false) && method == "apply")
 			status("MCP: " + request->body()["params"]["undoLabel"].get<std::string>());
 	}
+}
+
+bool EditorApp::focused() const
+{
+	return !m_liveInput || glfwGetWindowAttrib(m_window, GLFW_FOCUSED) != 0;
 }
 
 bool EditorApp::soloed(uint32_t id) const
@@ -913,8 +922,8 @@ void EditorApp::setPlaying(bool on)
 
 bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error)
 {
-	// a frame of its own, with no time passing: the window shows it for one
-	// refresh and the next one brings the overlay back
+	// a frame of its own, with no time passing, drawn aside: the window keeps
+	// showing what it did
 	std::vector<uint8_t> window;
 	uint32_t windowW = 0, windowH = 0;
 	if (!frame(0.f, true, true) || !m_ctx.readPixels(window, windowW, windowH)) {

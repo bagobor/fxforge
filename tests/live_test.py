@@ -144,11 +144,46 @@ def main(editors, logs):
     saved = call("editor_action", action="save", **a)
     check(saved["dirty"] is False and read(effects[0]) != on_disk, "save writes it")
 
+    # an idle window answers as requests arrive, not at its next look
+    # (b has had no message to fade, so nothing keeps it drawing)
+    time.sleep(1.0)
+    began = time.time()
+    for _ in range(20):
+        call("editor_state", **b)
+    spent = time.time() - began
+    check(spent < 2.5, "twenty questions to an idle window take %.2f s" % spent)
+
+    # a list open in a window: what it will change is the selected track
+    third = os.path.join(work, "c", "samples")
+    shutil.copytree(os.path.join(source, "samples"), third)
+    logs.append(os.path.join(work, "c.log"))
+    with open(logs[-1], "w") as log:
+        editors.append(subprocess.Popen(
+            [fxforge, os.path.join(third, "effects", "fire_fountain.fxeffect"), "--headless", "--listen", "--mute",
+             "--no-dialogs", "--select", "0",
+             # the inspector's texture list, as in dropdown_test.cmake
+             "--input", "move 1300 500; scroll -30; click 1418 540"], env=env, stdout=log, stderr=subprocess.STDOUT))
+    deadline = time.time() + 90
+    while True:
+        c = [s for s in call("editor_sessions")["sessions"] if s.get("name") and s["session"] not in
+             (a["session"], b["session"])]
+        if c:
+            break
+        if time.time() > deadline or editors[-1].poll() is not None:
+            raise AssertionError("the third window was not listed")
+        time.sleep(0.2)
+    c = {"session": c[0]["session"], "document": c[0]["document"]}
+    time.sleep(0.5)  # let the scripted clicks run
+    tracks = [t["id"] for t in call("editor_state", **c)["tracks"]]
+    check(refusal("editor_view", select=[tracks[1]], **c) == "editor_busy",
+          "an open list keeps a client from selecting another track")
+    check(call("editor_capture", **c)["width"] > 0, "but not from looking")
+
     # a window that dies
     editors[1].kill()
     editors[1].wait()
     left = call("editor_sessions")["sessions"]
-    check([s["session"] for s in left] == [a["session"]], "a closed window leaves the list")
+    check(sorted(s["session"] for s in left) == sorted([a["session"], c["session"]]), "a closed window leaves the list")
     check(refusal("editor_state", **b) == "session_closed", "and its tools say session_closed")
 
 

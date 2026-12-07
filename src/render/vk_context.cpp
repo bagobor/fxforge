@@ -192,6 +192,16 @@ bool Context::start(bool validation, std::string& error)
 			break;
 		}
 
+	// offscreen, a frame ends ready to be copied back
+	if (!createRenderPass(m_offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, m_renderPass)) {
+		error = "vkCreateRenderPass failed";
+		return false;
+	}
+	return createSwapchain(error);
+}
+
+bool Context::createRenderPass(VkImageLayout finalLayout, VkRenderPass& out)
+{
 	VkAttachmentDescription att[2]{};
 	att[0].format = m_format;
 	att[0].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -200,8 +210,7 @@ bool Context::start(bool validation, std::string& error)
 	att[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	// offscreen, a frame ends ready to be copied back
-	att[0].finalLayout = m_offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	att[0].finalLayout = finalLayout;
 	att[1].format = m_depthFormat;
 	att[1].samples = VK_SAMPLE_COUNT_1_BIT;
 	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -233,11 +242,7 @@ bool Context::start(bool validation, std::string& error)
 	rpci.pSubpasses = &sub;
 	rpci.dependencyCount = 1;
 	rpci.pDependencies = &dep;
-	if (vkCreateRenderPass(m_dev.device, &rpci, nullptr, &m_renderPass) != VK_SUCCESS) {
-		error = "vkCreateRenderPass failed";
-		return false;
-	}
-	return createSwapchain(error);
+	return vkCreateRenderPass(m_dev.device, &rpci, nullptr, &out) == VK_SUCCESS;
 }
 
 bool Context::createDevice(std::string& error)
@@ -360,31 +365,11 @@ bool Context::createDevice(std::string& error)
 bool Context::createSwapchain(std::string& error)
 {
 	if (m_offscreen) {
-		VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-		ici.imageType = VK_IMAGE_TYPE_2D;
-		ici.format = m_format;
-		ici.extent = { m_extent.width, m_extent.height, 1 };
-		ici.mipLevels = 1;
-		ici.arrayLayers = 1;
-		ici.samples = VK_SAMPLE_COUNT_1_BIT;
-		ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-		ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		VkImage image = VK_NULL_HANDLE;
-		if (vkCreateImage(m_dev.device, &ici, nullptr, &image) != VK_SUCCESS) {
+		if (!createColorImage(image, m_offscreenMemory)) {
 			error = "could not create the offscreen image";
 			return false;
 		}
-		VkMemoryRequirements req;
-		vkGetImageMemoryRequirements(m_dev.device, image, &req);
-		VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-		mai.allocationSize = req.size;
-		mai.memoryTypeIndex = findMemoryType(m_dev, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-		if (vkAllocateMemory(m_dev.device, &mai, nullptr, &m_offscreenMemory) != VK_SUCCESS) {
-			vkDestroyImage(m_dev.device, image, nullptr);
-			error = "could not allocate the offscreen image";
-			return false;
-		}
-		vkBindImageMemory(m_dev.device, image, m_offscreenMemory, 0);
 		m_images = { image };
 		return createTargets();
 	}
@@ -453,6 +438,66 @@ bool Context::createSwapchain(std::string& error)
 	return createTargets();
 }
 
+/// A colour image of the frame's size, to draw to and copy from.
+bool Context::createColorImage(VkImage& image, VkDeviceMemory& memory)
+{
+	VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+	ici.imageType = VK_IMAGE_TYPE_2D;
+	ici.format = m_format;
+	ici.extent = { m_extent.width, m_extent.height, 1 };
+	ici.mipLevels = 1;
+	ici.arrayLayers = 1;
+	ici.samples = VK_SAMPLE_COUNT_1_BIT;
+	ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+	ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+	if (vkCreateImage(m_dev.device, &ici, nullptr, &image) != VK_SUCCESS)
+		return false;
+	VkMemoryRequirements req;
+	vkGetImageMemoryRequirements(m_dev.device, image, &req);
+	VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+	mai.allocationSize = req.size;
+	mai.memoryTypeIndex = findMemoryType(m_dev, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+	if (vkAllocateMemory(m_dev.device, &mai, nullptr, &memory) != VK_SUCCESS) {
+		vkDestroyImage(m_dev.device, image, nullptr);
+		image = VK_NULL_HANDLE;
+		return false;
+	}
+	vkBindImageMemory(m_dev.device, image, memory, 0);
+	return true;
+}
+
+/// With the one depth image, which the passes' dependency keeps in order.
+VkFramebuffer Context::createFramebuffer(VkImageView color)
+{
+	VkImageView attachments[2] = { color, m_depthView };
+	VkFramebufferCreateInfo fci{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+	fci.renderPass = m_renderPass;
+	fci.attachmentCount = 2;
+	fci.pAttachments = attachments;
+	fci.width = m_extent.width;
+	fci.height = m_extent.height;
+	fci.layers = 1;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	vkCreateFramebuffer(m_dev.device, &fci, nullptr, &framebuffer);
+	return framebuffer;
+}
+
+bool Context::createAside()
+{
+	if (!m_asidePass && !createRenderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_asidePass))
+		return false;
+	if (!createColorImage(m_aside, m_asideMemory))
+		return false;
+	VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	vci.image = m_aside;
+	vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	vci.format = m_format;
+	vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	vkCreateImageView(m_dev.device, &vci, nullptr, &m_asideView);
+	m_asideFramebuffer = createFramebuffer(m_asideView);
+	return m_asideFramebuffer != VK_NULL_HANDLE;
+}
+
 /// The depth image and a framebuffer for each colour image.
 bool Context::createTargets()
 {
@@ -493,15 +538,7 @@ bool Context::createTargets()
 		vci.format = m_format;
 		vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 		vkCreateImageView(m_dev.device, &vci, nullptr, &m_views[i]);
-		VkImageView attachments[2] = { m_views[i], m_depthView };
-		VkFramebufferCreateInfo fci{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
-		fci.renderPass = m_renderPass;
-		fci.attachmentCount = 2;
-		fci.pAttachments = attachments;
-		fci.width = m_extent.width;
-		fci.height = m_extent.height;
-		fci.layers = 1;
-		vkCreateFramebuffer(m_dev.device, &fci, nullptr, &m_framebuffers[i]);
+		m_framebuffers[i] = createFramebuffer(m_views[i]);
 		VkSemaphoreCreateInfo semci{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 		vkCreateSemaphore(m_dev.device, &semci, nullptr, &m_renderFinished[i]);
 	}
@@ -516,6 +553,14 @@ void Context::destroySwapchain()
 	m_framebuffers.clear();
 	m_views.clear();
 	m_renderFinished.clear();
+	if (m_asideFramebuffer) vkDestroyFramebuffer(m_dev.device, m_asideFramebuffer, nullptr);
+	if (m_asideView) vkDestroyImageView(m_dev.device, m_asideView, nullptr);
+	if (m_aside) vkDestroyImage(m_dev.device, m_aside, nullptr);
+	if (m_asideMemory) vkFreeMemory(m_dev.device, m_asideMemory, nullptr);
+	m_asideFramebuffer = VK_NULL_HANDLE;
+	m_asideView = VK_NULL_HANDLE;
+	m_aside = VK_NULL_HANDLE;
+	m_asideMemory = VK_NULL_HANDLE;
 	if (m_offscreen) {
 		for (VkImage image : m_images) vkDestroyImage(m_dev.device, image, nullptr);
 		if (m_offscreenMemory) vkFreeMemory(m_dev.device, m_offscreenMemory, nullptr);
@@ -542,9 +587,10 @@ bool Context::recreateSwapchain()
 	return true;
 }
 
-bool Context::beginFrame()
+bool Context::beginFrame(bool aside)
 {
 	Frame& f = m_frames[m_frame];
+	m_drawingAside = aside && !m_offscreen;	// offscreen shows nothing anyway
 	if (m_offscreen) {
 		if (m_images.empty())
 			return false;
@@ -561,13 +607,18 @@ bool Context::beginFrame()
 		}
 
 		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
-		VkResult r = vkAcquireNextImageKHR(m_dev.device, m_swapchain, UINT64_MAX, f.imageAvailable, VK_NULL_HANDLE, &m_image);
-		if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-			recreateSwapchain();
-			return false;
+		if (m_drawingAside) {
+			if (!m_asideFramebuffer && !createAside())
+				return false;
+		} else {
+			VkResult r = vkAcquireNextImageKHR(m_dev.device, m_swapchain, UINT64_MAX, f.imageAvailable, VK_NULL_HANDLE, &m_image);
+			if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+				recreateSwapchain();
+				return false;
+			}
+			if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+				return false;
 		}
-		if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
-			return false;
 	}
 	vkResetFences(m_dev.device, 1, &f.fence);
 
@@ -588,8 +639,8 @@ void Context::beginPass(const glm::vec4& clear)
 	clears[0].color = { { clear.r, clear.g, clear.b, clear.a } };
 	clears[1].depthStencil = { 1.f, 0 };
 	VkRenderPassBeginInfo rbi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-	rbi.renderPass = m_renderPass;
-	rbi.framebuffer = m_framebuffers[m_image];
+	rbi.renderPass = m_drawingAside ? m_asidePass : m_renderPass;
+	rbi.framebuffer = m_drawingAside ? m_asideFramebuffer : m_framebuffers[m_image];
 	rbi.renderArea = { { 0, 0 }, m_extent };
 	rbi.clearValueCount = 2;
 	rbi.pClearValues = clears;
@@ -614,11 +665,13 @@ void Context::endFrame(bool capture)
 			m_readback.create(m_dev, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
 		VkImageMemoryBarrier b{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.image = m_images[m_image];
+		const VkImage drawn = m_drawingAside ? m_aside : m_images[m_image];
+		b.image = drawn;
 		b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 		// the offscreen image leaves its pass as a transfer source already;
 		// there the barrier only orders the copy after the drawing
-		const VkImageLayout shown = m_offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		const VkImageLayout shown = m_offscreen || m_drawingAside ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+			: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 		b.oldLayout = shown;
 		b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -628,7 +681,7 @@ void Context::endFrame(bool capture)
 		VkBufferImageCopy region{};
 		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
 		region.imageExtent = { m_extent.width, m_extent.height, 1 };
-		vkCmdCopyImageToBuffer(f.cmd, m_images[m_image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_readback.buffer, 1, &region);
+		vkCmdCopyImageToBuffer(f.cmd, drawn, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_readback.buffer, 1, &region);
 		b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		b.newLayout = shown;
 		b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -645,7 +698,7 @@ void Context::endFrame(bool capture)
 	si.commandBufferCount = 1;
 	si.pCommandBuffers = &f.cmd;
 	VkResult r = VK_SUCCESS;
-	if (m_offscreen) {
+	if (m_offscreen || m_drawingAside) {
 		// nothing to wait for and nothing to present: the queue keeps the
 		// frames, which share the one image, in order
 		vkQueueSubmit(m_dev.queue, 1, &si, f.fence);
@@ -717,6 +770,8 @@ void Context::shutdown()
 		if (m_pool) vkDestroyCommandPool(m_dev.device, m_pool, nullptr);
 		if (m_dev.uploadPool) vkDestroyCommandPool(m_dev.device, m_dev.uploadPool, nullptr);
 		if (m_renderPass) vkDestroyRenderPass(m_dev.device, m_renderPass, nullptr);
+		if (m_asidePass) vkDestroyRenderPass(m_dev.device, m_asidePass, nullptr);
+		m_asidePass = VK_NULL_HANDLE;
 		vkDestroyDevice(m_dev.device, nullptr);
 	}
 	if (m_surface) vkDestroySurfaceKHR(m_instance, m_surface, nullptr);

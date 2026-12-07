@@ -282,8 +282,13 @@ json answer(LiveHost& host, const std::string& session, const json& request)
 		return { { "image", image }, { "width", width }, { "height", height }, { "timeS", host.time() },
 			{ "revision", doc.revision() }, { "camera", host.camera() } };
 	}
+	// a field or a list left open in a window the user has left would keep the
+	// client out until they came back
+	if (host.editing() && !host.focused())
+		host.endField();
 	if (host.editing())
-		throw Refused{ "editor_busy", "the editor is in the middle of a drag or a text field; finish that there, then retry" };
+		throw Refused{ "editor_busy",
+			"the editor is in the middle of a drag, a text field or an open list; finish that there, then retry" };
 	doc.commit();	// so the revision stands for what is on screen
 	if (method == "view") return view(host, session, params);
 	if (method == "apply") return apply(host, params);

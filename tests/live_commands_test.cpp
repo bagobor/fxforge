@@ -105,6 +105,8 @@ struct FakeHost : LiveHost {
 	int saves = 0, pictures = 0;
 	std::vector<uint32_t> soloed;
 	uint32_t a = 0, b = 0;
+	bool keyboard = true, dragging = false;
+	int ended = 0;
 
 	FakeHost()
 	{
@@ -122,7 +124,14 @@ struct FakeHost : LiveHost {
 	std::vector<uint32_t> viewSolo() const override { return soloed; }
 	void setViewSolo(std::vector<uint32_t> ids) override { soloed = std::move(ids); }
 	json camera() const override { return { { "yaw", 35 } }; }
-	bool editing() const override { return busy; }
+	bool editing() const override { return busy || dragging; }
+	bool focused() const override { return keyboard; }
+	void endField() override
+	{
+		++ended;
+		if (busy) d.effect.name = "typed";	// ending a field keeps its value
+		busy = false;
+	}
 	bool save(std::string& error) override
 	{
 		if (!canSave) {
@@ -335,6 +344,27 @@ TEST_CASE("a busy editor takes no edits")
 	CHECK(code(h.ask("view", { { "timeS", 1.0 } })) == "editor_busy");
 	CHECK(code(h.ask("state")) == "ok");
 	CHECK(h.d.revision() == r);
+}
+
+TEST_CASE("a field left open in a window the user has left is ended before a change")
+{
+	FakeHost h;
+	const uint64_t r = h.d.revision();
+	h.busy = true;
+	h.keyboard = false;	// the user typed, then went to talk to the agent
+	CHECK(code(h.ask("state")) == "ok");
+	CHECK(code(h.ask("capture")) == "ok");
+	CHECK(h.ended == 0);	// looking leaves it open
+
+	// the value they typed is theirs: an edit made before reading it conflicts
+	CHECK(code(h.apply(json::array({ setStart(h.a, 0.5f) }), r)) == "revision_conflict");
+	CHECK(h.ended == 1);
+	CHECK(h.d.effect.name == "typed");
+	CHECK(code(h.apply(json::array({ setStart(h.a, 0.5f) }))) == "ok");
+
+	// a drag does not end by being looked away from
+	h.dragging = true;
+	CHECK(code(h.ask("view", { { "timeS", 1.0 } })) == "editor_busy");
 }
 
 TEST_CASE("an old document id is unavailable")

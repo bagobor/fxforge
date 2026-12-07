@@ -2,12 +2,15 @@
 
 // The channel between an open editor and fxtool: a local (AF_UNIX) socket for
 // each editor window, in a directory only the user can open. One JSON line
-// each way, one request per connection. The editor polls it from its main
-// loop, so nothing here starts a thread or blocks the server.
+// each way, one request per connection. A thread of the server's own takes the
+// requests in as they come and wakes the editor, which answers them from its
+// main loop: that thread touches the sockets and nothing of the editor's.
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,7 +40,10 @@ public:
 	void reply(const nlohmann::json& message);
 
 private:
+	friend class Server;
 	void hangUp();
+	/// The client has hung up.
+	bool gone() const;
 
 	intptr_t m_socket;
 	nlohmann::json m_body;
@@ -52,10 +58,14 @@ public:
 
 	/// Listens at <dir>/<session>.<process id>.sock, making `dir` if needed.
 	/// False, with `error`, for a directory that is not the user's alone.
-	bool open(const std::string& dir, const std::string& session, std::string& error);
+	/// `wake` is called, on the server's thread, as each request comes in.
+	bool open(const std::string& dir, const std::string& session, std::string& error, std::function<void()> wake = {});
 	/// The next whole request, or none. Never blocks. A request whose client
 	/// has hung up meanwhile is dropped: it must not run late.
 	std::optional<Request> poll();
+	/// Waits until a request is in, at most `timeout`; true when one is. A
+	/// server that is not listening only waits.
+	bool wait(std::chrono::milliseconds timeout);
 	/// Stops listening and removes the socket.
 	void close();
 	/// Stops listening and leaves the socket file, as a crash would.

@@ -1,11 +1,15 @@
 #include "core/live_ipc.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
+#include <mutex>
 #include <random>
 #include <system_error>
 #include <thread>
@@ -44,6 +48,13 @@ constexpr size_t kMaxReply = 16 << 20;
 /// A client that has not finished its line by then is dropped.
 constexpr auto kLineTimeout = std::chrono::seconds(5);
 constexpr int kReplyTimeoutMs = 1000;
+/// A request nests a few levels. One nested tens of thousands deep ends the
+/// program that copies it, since copying recurses.
+constexpr int kMaxDepth = 64;
+/// Connections held at once; past this they wait in the system's queue.
+constexpr size_t kMaxClients = 64;
+/// How often the server's thread looks up from its sockets.
+constexpr int kListenWaitMs = 200;
 
 using Clock = std::chrono::steady_clock;
 
@@ -85,47 +96,37 @@ bool ready(Socket s, bool toWrite, int ms)
 }
 constexpr int kSendFlags = 0;
 
-/// Makes `dir` openable by this user and the system alone, if it is this
-/// user's to begin with.
-bool lockToUser(const std::string& dir)
-{
-	std::wstring path = fs::path(dir).wstring();
-	const DWORD attributes = GetFileAttributesW(path.c_str());
-	if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
-		|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-		return false;
-
-	HANDLE token = nullptr;
-	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
-		return false;
-	// the user, and the owner new files get (Administrators when elevated)
+/// This process's user, and the owner its new files get (Administrators when
+/// elevated).
+struct Me {
 	alignas(TOKEN_USER) unsigned char user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
 	alignas(TOKEN_OWNER) unsigned char creator[sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE];
-	DWORD size = 0;
-	const bool known = GetTokenInformation(token, TokenUser, user, sizeof(user), &size)
-		&& GetTokenInformation(token, TokenOwner, creator, sizeof(creator), &size);
-	CloseHandle(token);
-	if (!known)
-		return false;
-	const PSID userSid = reinterpret_cast<TOKEN_USER*>(user)->User.Sid;
-	const PSID creatorSid = reinterpret_cast<TOKEN_OWNER*>(creator)->Owner;
 
-	PSID owner = nullptr;
-	PSECURITY_DESCRIPTOR descriptor = nullptr;
-	if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
-			&descriptor) != ERROR_SUCCESS)
-		return false;
-	const bool ours = EqualSid(owner, userSid) || EqualSid(owner, creatorSid);
-	LocalFree(descriptor);
-	if (!ours)
-		return false;
+	bool load()
+	{
+		HANDLE token = nullptr;
+		if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+			return false;
+		DWORD size = 0;
+		const bool known = GetTokenInformation(token, TokenUser, user, sizeof(user), &size)
+			&& GetTokenInformation(token, TokenOwner, creator, sizeof(creator), &size);
+		CloseHandle(token);
+		return known;
+	}
+	PSID userSid() { return reinterpret_cast<TOKEN_USER*>(user)->User.Sid; }
+	PSID creatorSid() { return reinterpret_cast<TOKEN_OWNER*>(creator)->Owner; }
+};
 
+/// Leaves a folder just made to this user and the system alone.
+void lockToUser(std::wstring path)
+{
+	Me me;
 	unsigned char localSystem[SECURITY_MAX_SID_SIZE];
 	DWORD systemSize = sizeof(localSystem);
-	if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, localSystem, &systemSize))
-		return false;
+	if (!me.load() || !CreateWellKnownSid(WinLocalSystemSid, nullptr, localSystem, &systemSize))
+		return;
 	EXPLICIT_ACCESS_W access[2] = {};
-	const PSID who[2] = { userSid, localSystem };
+	const PSID who[2] = { me.userSid(), localSystem };
 	for (int i = 0; i < 2; ++i) {
 		access[i].grfAccessPermissions = GENERIC_ALL;
 		access[i].grfAccessMode = SET_ACCESS;
@@ -135,12 +136,55 @@ bool lockToUser(const std::string& dir)
 	}
 	PACL acl = nullptr;
 	if (SetEntriesInAclW(2, access, nullptr, &acl) != ERROR_SUCCESS)
-		return false;
+		return;
 	// protected: nothing inherited from the folders above
-	const bool set = SetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT,
-		DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
+	SetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+		nullptr, nullptr, acl, nullptr);
 	LocalFree(acl);
-	return set;
+}
+
+/// Whether `dir` is this user's and grants nothing to anyone else but the
+/// system and the administrators, who could take it anyway. Changes nothing:
+/// the folder may be one that is used for other things too.
+bool closedToOthers(const std::string& dir)
+{
+	const std::wstring path = fs::path(dir).wstring();
+	const DWORD attributes = GetFileAttributesW(path.c_str());
+	if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+		|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		return false;
+	Me me;
+	if (!me.load())
+		return false;
+
+	PSID owner = nullptr;
+	PACL dacl = nullptr;
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+			nullptr, &dacl, nullptr, &descriptor) != ERROR_SUCCESS)
+		return false;
+	// no list at all lets everyone in
+	bool closed = (EqualSid(owner, me.userSid()) || EqualSid(owner, me.creatorSid())) && dacl != nullptr;
+	for (DWORD i = 0; closed && i < dacl->AceCount; ++i) {
+		void* entry = nullptr;
+		if (!GetAce(dacl, i, &entry)) {
+			closed = false;
+			break;
+		}
+		const BYTE type = static_cast<ACE_HEADER*>(entry)->AceType;
+		if (type == ACCESS_DENIED_ACE_TYPE)
+			continue;
+		if (type != ACCESS_ALLOWED_ACE_TYPE) {
+			closed = false;
+			break;
+		}
+		const PSID who = &static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart;
+		closed = EqualSid(who, me.userSid()) || EqualSid(who, me.creatorSid()) || IsWellKnownSid(who, WinLocalSystemSid)
+			|| IsWellKnownSid(who, WinBuiltinAdministratorsSid) || IsWellKnownSid(who, WinCreatorOwnerSid)
+			|| IsWellKnownSid(who, WinCreatorOwnerRightsSid);
+	}
+	LocalFree(descriptor);
+	return closed;
 }
 
 #else
@@ -199,8 +243,8 @@ bool addressOf(const std::string& path, sockaddr_un& out, std::string& error)
 bool privateDir(const std::string& dir, std::string& error)
 {
 #ifdef _WIN32
-	if (lockToUser(dir)) return true;
-	error = dir + " must be a directory of yours that can be closed to other users";
+	if (closedToOthers(dir)) return true;
+	error = dir + " must be a directory of yours that no other user can open";
 	return false;
 #else
 	struct stat st{};
@@ -222,11 +266,52 @@ bool makePrivateDir(const std::string& dir, std::string& error)
 	const fs::path path(dir);
 	if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
 #ifdef _WIN32
-	fs::create_directory(path, ec);
+	// closed as it is made; one that is there already is left as it is
+	if (CreateDirectoryW(path.wstring().c_str(), nullptr))
+		lockToUser(path.wstring());
 #else
 	::mkdir(dir.c_str(), 0700);	// left as it is when it exists
 #endif
 	return privateDir(dir, error);
+}
+
+/// Waits until one of the sockets has something to read, at most `ms`.
+void waitForAny(const std::vector<Socket>& sockets, int ms)
+{
+	if (sockets.empty()) {	// WSAPoll refuses to wait for nothing
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+		return;
+	}
+#ifdef _WIN32
+	std::vector<WSAPOLLFD> fds;
+	for (const Socket s : sockets) fds.push_back({ s, POLLRDNORM, 0 });
+	WSAPoll(fds.data(), ULONG(fds.size()), ms);
+#else
+	std::vector<pollfd> fds;
+	for (const Socket s : sockets) fds.push_back({ s, POLLIN, 0 });
+	::poll(fds.data(), nfds_t(fds.size()), ms);
+#endif
+}
+
+/// Whether the brackets of a line of JSON nest deeper than a request needs.
+bool tooDeep(const std::string& line)
+{
+	int depth = 0;
+	bool quoted = false;
+	for (size_t i = 0; i < line.size(); ++i) {
+		const char c = line[i];
+		if (quoted) {
+			if (c == '\\') ++i;
+			else if (c == '"') quoted = false;
+		} else if (c == '"') {
+			quoted = true;
+		} else if (c == '[' || c == '{') {
+			if (++depth > kMaxDepth) return true;
+		} else if (c == ']' || c == '}') {
+			--depth;
+		}
+	}
+	return false;
 }
 
 /// The process id in "<session>.<pid>.sock", or 0.
@@ -326,6 +411,12 @@ void Request::hangUp()
 	m_socket = intptr_t(kNoSocket);
 }
 
+bool Request::gone() const
+{
+	std::string ignored;
+	return !drain(Socket(m_socket), ignored, kMaxRequest);
+}
+
 void Request::reply(const json& message)
 {
 	if (Socket(m_socket) == kNoSocket) return;
@@ -344,21 +435,94 @@ struct Server::Impl {
 	};
 	Socket listener = kNoSocket;
 	std::string path;
-	std::vector<Pending> pending;
+	std::function<void()> wake;
+	std::thread thread;
+	std::atomic<bool> stop{ false };
+	std::mutex mutex;
+	std::condition_variable arrived;
+	std::deque<Request> waiting;	///< whole requests, under `mutex`
+	std::vector<Pending> pending;	///< lines still coming in, the thread's own
+
+	/// The server's thread: accepts, reads, and queues what is whole.
+	void listen()
+	{
+		while (!stop) {
+			size_t held = pending.size();
+			{
+				const std::lock_guard<std::mutex> lock(mutex);
+				held += waiting.size();
+			}
+			std::vector<Socket> watched;
+			if (held < kMaxClients) watched.push_back(listener);
+			for (const Pending& p : pending) watched.push_back(p.socket);
+			waitForAny(watched, kListenWaitMs);
+
+			for (; held < kMaxClients; ++held) {
+				const Socket c = ::accept(listener, nullptr, nullptr);
+				if (c == kNoSocket) break;
+				setNonBlocking(c);
+				pending.push_back({ c, {}, Clock::now() });
+			}
+			for (size_t i = 0; i < pending.size();) {
+				if (take(pending[i])) pending.erase(pending.begin() + std::ptrdiff_t(i));
+				else ++i;
+			}
+		}
+	}
+
+	/// Reads what has come on one connection. True when done with it.
+	bool take(Pending& p)
+	{
+		const bool open = drain(p.socket, p.data, kMaxRequest);
+		const size_t end = p.data.find('\n');
+		if (!open || (end == std::string::npos && Clock::now() - p.since > kLineTimeout)) {
+			closeSocket(p.socket);
+			return true;
+		}
+		if (end == std::string::npos)
+			return false;
+		const std::string line = p.data.substr(0, end);
+		const bool deep = tooDeep(line);
+		Request request(intptr_t(p.socket), deep ? json() : json::parse(line, nullptr, false));
+		if (!request.body().is_object()) {
+			request.reply({ { "ok", false }, { "error", { { "code", "bad_request" },
+				{ "message", deep ? "nested too deeply" : "not a JSON object" } } } });
+			return true;
+		}
+		{
+			const std::lock_guard<std::mutex> lock(mutex);
+			waiting.push_back(std::move(request));
+		}
+		arrived.notify_all();
+		if (wake) wake();
+		return true;
+	}
 
 	void shut()
 	{
+		if (thread.joinable()) {
+			stop = true;
+			// a connection of our own ends the thread's wait at once
+			const Socket knock = newSocket();
+			sockaddr_un to;
+			std::string ignored;
+			if (knock != kNoSocket && addressOf(path, to, ignored))
+				::connect(knock, reinterpret_cast<const sockaddr*>(&to), int(sizeof(to)));
+			thread.join();
+			if (knock != kNoSocket) closeSocket(knock);
+		}
 		if (listener != kNoSocket) closeSocket(listener);
 		listener = kNoSocket;
 		for (const Pending& p : pending) closeSocket(p.socket);
 		pending.clear();
+		waiting.clear();
 	}
 };
 
 Server::Server() : m_impl(std::make_unique<Impl>()) {}
 Server::~Server() { close(); }
 
-bool Server::open(const std::string& dir, const std::string& session, std::string& error)
+bool Server::open(const std::string& dir, const std::string& session, std::string& error, std::function<void()> wake)
 {
 	close();
 	const std::string path = (fs::path(dir) / (session + "." + std::to_string(processId()) + ".sock")).string();
@@ -380,42 +544,34 @@ bool Server::open(const std::string& dir, const std::string& session, std::strin
 #endif
 	m_impl->listener = s;
 	m_impl->path = path;
+	m_impl->wake = std::move(wake);
+	m_impl->stop = false;
+	m_impl->thread = std::thread([impl = m_impl.get()] { impl->listen(); });
 	return true;
 }
 
 std::optional<Request> Server::poll()
 {
-	if (m_impl->listener == kNoSocket) return std::nullopt;
 	for (;;) {
-		const Socket c = ::accept(m_impl->listener, nullptr, nullptr);
-		if (c == kNoSocket) break;
-		setNonBlocking(c);
-		m_impl->pending.push_back({ c, {}, Clock::now() });
+		std::optional<Request> next;
+		{
+			const std::lock_guard<std::mutex> lock(m_impl->mutex);
+			if (m_impl->waiting.empty()) return std::nullopt;
+			next.emplace(std::move(m_impl->waiting.front()));
+			m_impl->waiting.pop_front();
+		}
+		if (!next->gone()) return next;
 	}
-	auto& pending = m_impl->pending;
-	for (size_t i = 0; i < pending.size();) {
-		Impl::Pending& p = pending[i];
-		const bool open = drain(p.socket, p.data, kMaxRequest);
-		const size_t end = p.data.find('\n');
-		if (!open || (end == std::string::npos && Clock::now() - p.since > kLineTimeout)) {
-			closeSocket(p.socket);
-			pending.erase(pending.begin() + i);
-			continue;
-		}
-		if (end == std::string::npos) {
-			++i;
-			continue;
-		}
-		json body = json::parse(p.data.substr(0, end), nullptr, false);
-		Request request(intptr_t(p.socket), std::move(body));
-		pending.erase(pending.begin() + i);
-		if (!request.body().is_object()) {
-			request.reply({ { "ok", false }, { "error", { { "code", "bad_request" }, { "message", "not a JSON object" } } } });
-			continue;
-		}
-		return request;
+}
+
+bool Server::wait(std::chrono::milliseconds timeout)
+{
+	if (!m_impl->thread.joinable()) {
+		std::this_thread::sleep_for(timeout);
+		return false;
 	}
-	return std::nullopt;
+	std::unique_lock<std::mutex> lock(m_impl->mutex);
+	return m_impl->arrived.wait_for(lock, timeout, [this] { return !m_impl->waiting.empty(); });
 }
 
 void Server::close()

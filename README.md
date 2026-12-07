@@ -313,7 +313,7 @@ An editor window that stays open takes requests from `fxtool` on the same machin
 | `editor_apply` | Edit properties and groups, as one step of the window's undo history |
 | `editor_action` | Undo, redo or save |
 
-`editor_apply` takes the revision you read. If the effect changed since, it changes nothing and the error carries the new revision. A window refuses edits while you drag or type in it. Only `editor_action` with `save` writes the file. The file tools still work on an open effect, but they change the file alone: their result then names the window, whose next save would overwrite the change.
+`editor_apply` takes the revision you read. If the effect changed since, it changes nothing and the error carries the new revision. A window refuses changes while you drag in it, type in a field or have a list open. If you switch to another program and leave a field or a list open, the next change from a client closes it first and keeps what you typed. Only `editor_action` with `save` writes the file. The file tools still work on an open effect, but they change the file alone: their result then names the window, whose next save would overwrite the change.
 
 Each window listens on a local socket in a folder only your user can open: `/tmp/fxforge-<uid>`, or `%LOCALAPPDATA%\fxforge\run` on Windows. `FXFORGE_RUNTIME_DIR` moves it; set it for both programs. Nothing listens on the network, and any program running as you can connect. `--no-listen` turns it off.
 

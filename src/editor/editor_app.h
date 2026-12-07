@@ -111,7 +111,14 @@ public:
 	std::vector<uint32_t> viewSolo() const override { return m_player.viewSolo(); }
 	void setViewSolo(std::vector<uint32_t> ids) override { m_player.setViewSolo(std::move(ids)); }
 	nlohmann::json camera() const override;
-	bool editing() const override { return m_capture != nullptr || m_inspector.wantsKeyboard(); }
+	// an open list will act on the selection or the playhead when picked from
+	bool editing() const override { return m_capture != nullptr || m_inspector.wantsKeyboard() || m_gui.menuVisible(); }
+	bool focused() const override;
+	void endField() override
+	{
+		m_inspector.commitEdit();
+		m_gui.hideMenu();
+	}
 	bool save(std::string& error) override { return saveTo(m_doc.path, &error); }
 	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error) override;
 
