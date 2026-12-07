@@ -260,6 +260,7 @@ json toJson(const EmitterParams& p)
 		{ "gravity", curve(p.gravity) }, { "drag", curve(p.drag) }, { "turbulence", curve(p.turbulence) },
 		{ "speedOverLife", curve(p.speedOverLife) },
 		{ "spinMin", p.spinMin }, { "spinMax", p.spinMax }, { "spinOverLife", curve(p.spinOverLife) },
+		{ "rotationMin", p.rotationMin }, { "rotationMax", p.rotationMax },
 		{ "worldSpace", p.worldSpace }, { "inheritVelocity", p.inheritVelocity },
 		{ "forceScale", p.forceScale }, { "collide", p.collide }, { "collisionRadius", p.collisionRadius },
 		{ "sizeOverLife", curve(p.sizeOverLife) }, { "sizeRandom", p.sizeRandom }, { "colorOverLife", curve(p.colorOverLife) },
@@ -302,6 +303,8 @@ void fromJson(const json& j, EmitterParams& p)
 	get(j, "speedOverLife", p.speedOverLife);
 	get(j, "spinMin", p.spinMin);
 	get(j, "spinMax", p.spinMax);
+	get(j, "rotationMin", p.rotationMin);
+	get(j, "rotationMax", p.rotationMax);
 	get(j, "spinOverLife", p.spinOverLife);
 	get(j, "worldSpace", p.worldSpace);
 	get(j, "inheritVelocity", p.inheritVelocity);

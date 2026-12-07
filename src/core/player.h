@@ -129,6 +129,18 @@ public:
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
 
+	/// Replaces the authored transform (effect space) of `track` and of
+	/// tracks named "`track` ..." with the caller's, e.g. a projectile's
+	/// flight; call between advance() and collect(). Emitters sweep from the
+	/// last drive's place (an even trail); a new drive, a seek, a stop or a
+	/// move with no playback since the last collect jumps instead. An X scale
+	/// stretches a line emitter into a beam. Forces and colliders keep their
+	/// keys. False when no track matches.
+	bool drive(const std::string& track, const glm::mat4& transform);
+	/// Back to the authored animation.
+	void undrive(const std::string& track);
+	bool driven(const std::string& track) const;
+
 	/// Every mesh node the effect's enabled mesh tracks can draw, whether or
 	/// not they play now: what a renderer can get ready before a track
 	/// starts. One MeshDraw per track, fully opaque, every node at the
@@ -162,6 +174,20 @@ private:
 	/// Stops the voices, except those of sounds that run through the loop
 	/// from keepStart to keepEnd (when keepEnd > keepStart).
 	void stopSounds(float keepStart = 0.f, float keepEnd = -1.f);
+
+	/// Playback jumped (seek, stop): no trail into the next stretch.
+	void jumpDrives();
+	/// Driven or authored transform at a track-local time.
+	glm::mat4 transformAt(const Track& t, float local) const;
+
+	/// A driven track's transform at the last collect and now.
+	struct Drive {
+		glm::mat4 from{ 1.f }, to{ 1.f };
+		std::string name;	///< the name it was driven by
+		bool jump = true;	///< new or seeked: no trail into the next stretch
+	};
+	std::map<uint32_t, Drive> m_drives;
+	float m_sinceCollect = 0.f;	///< seconds advanced since the last collect
 
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;

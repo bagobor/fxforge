@@ -61,7 +61,9 @@ The file stores them as an optional `stages` array, so effects without stages ar
     (`EmitSurface`: its triangles, picked in proportion to their area). Radius, cone angle, arc
     and box size are curves. A direction mode can replace the shape's own heading.
   - Motion: lifetime / speed ranges, gravity, drag and turbulence (curves), spin, speed and spin
-    over life, world or local space, a random seed.
+    over life, the start angle range (0 to 0 keeps square sprites square), world or local space, a
+    random seed. A moving emitter places each particle where it was when the particle was born
+    inside the step, so a fast one leaves an even trail instead of one clump per step.
   - Look: size, colour and erosion over life, a texture or a model per particle, an orientation
     (camera, velocity with stretch, horizontal, vertical), a shading mode (unlit, lit, rim), an
     emissive share and an atlas (tiles played over life, at random, or looped).
@@ -127,6 +129,20 @@ and the new lap fires those near its start. At `end` the player makes an overlap
 (`ParticleSystem::absorb`) and goes on as the track's simulation. Its sound voices take over too,
 and the ending lap's stop. A lap of a crossfaded loop is therefore `length - X` long.
 `nextStage()` during a fade stops it, and the particles of both laps carry on.
+
+A game can move tracks along paths it works out each frame, such as a projectile's flight:
+`drive(name, transform)` replaces the authored transform of the track called `name`, and of every
+track called `name`, a space and more ("packet" moves "packet core" and "packet trail"). The
+authored keys stay as the preview the editor and fxplay show. The player keeps, per driven track,
+where the last `collect` left it and where the latest `drive` put it. While `collect` simulates the
+time advanced since the last one, a driven emitter moves between the two by the share of that
+playback a step has done, counted across loop jumps and per lap in a crossfade; the weight lerps
+the translation and the basis. A driven emitter keeps its motion through a loop jump, and a drive
+that begins or ends cuts it, so no streak joins the authored and driven places. Particle,
+baked and mesh tracks follow the driven transform; forces and colliders keep their animation. A
+line emitter driven with an X scale spans that distance: a beam between two points. `undrive`
+gives a track its animation back. A seek, a stop, or a move while paused is a jump: no streak. A game
+holds a projectile in a looping flight stage and calls `nextStage()` when it lands.
 
 A looping sound track that spans a whole loop (`soundRunsThroughLoop`) is the exception: it keeps
 one voice through the seam, with or without a crossfade, and gets no second voice. Its file loops on
