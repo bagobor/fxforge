@@ -9,6 +9,7 @@ const EFFECTS_DIR := "res://effects"
 var _files: PackedStringArray = []
 var _index := 0
 var _fx: FxEffect
+var _floor: MeshInstance3D
 var _log: Array[String] = []
 var _yaw := deg_to_rad(35.0)
 var _pitch := deg_to_rad(22.0)
@@ -20,6 +21,18 @@ var _target := Vector3(0, 1, 0)
 
 
 func _ready() -> void:
+	# decals need something to land on
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(20, 20)
+	var grey := StandardMaterial3D.new()
+	grey.albedo_color = Color(0.16, 0.16, 0.18)
+	plane.material = grey
+	_floor = MeshInstance3D.new()
+	_floor.mesh = plane
+	add_child(_floor)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	add_child(sun)
 	for file in ResourceLoader.list_directory(EFFECTS_DIR):
 		if file.ends_with(".fxbaked"):
 			_files.append(file)
@@ -41,6 +54,9 @@ func _show(index: int) -> void:
 	_fx.stage_changed.connect(func(_stage: int, stage_name: String) -> void: _note("stage %s" % stage_name))
 	_fx.finished.connect(func() -> void: _note("finished"))
 	add_child(_fx)
+	# only under effects that have decals: the others look best on their own
+	_floor.visible = _fx.effect.manifest.get("tracks", []).any(
+			func(track: Dictionary) -> bool: return track.get("type", "") == "decal")
 	# frame it by the box the bake measured
 	var box: Array = _fx.effect.manifest.get("aabb", [-1, 0, -1, 1, 2, 1])
 	var low := Vector3(box[0], box[1], box[2])

@@ -657,7 +657,117 @@
           }
         ]
       }
+    },
+    {
+      "id": 9,
+      "name": "sigil (decal)",
+      "type": "decal",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 3.0,
+      "fadeIn": 0.3,
+      "fadeOut": 0.7,
+      "weight": 1.0,
+      "tint": [
+        0.3,
+        0.6,
+        1.0,
+        0.9
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": {
+          "value": [
+            0.3,
+            1,
+            0.3
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0.3,
+                1,
+                0.3
+              ],
+              "smooth"
+            ],
+            [
+              0.6,
+              [
+                1,
+                1,
+                1
+              ],
+              "linear"
+            ]
+          ]
+        }
+      },
+      "data": {
+        "texture": "ring",
+        "size": [
+          3.0,
+          1.0,
+          3.0
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "name": "scorch (decal)",
+      "type": "decal",
+      "enabled": true,
+      "solo": false,
+      "start": 0.45,
+      "end": 3.0,
+      "fadeIn": 0.05,
+      "fadeOut": 0.8,
+      "weight": 1.0,
+      "tint": [
+        0.02,
+        0.01,
+        0.05,
+        0.95
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "texture": "scorch",
+        "size": [
+          3.4,
+          1.0,
+          3.4
+        ]
+      }
     }
   ],
-  "nextId": 9
+  "nextId": 11
 }

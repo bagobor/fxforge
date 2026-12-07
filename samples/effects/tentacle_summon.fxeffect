@@ -571,7 +571,119 @@
           }
         ]
       }
+    },
+    {
+      "id": 8,
+      "name": "pool (decal)",
+      "type": "decal",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 4.0,
+      "fadeIn": 0.5,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        0.14,
+        0.02,
+        0.22,
+        1.0
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "texture": "scorch",
+        "size": [
+          3.6,
+          0.7,
+          3.6
+        ],
+        "maxSlope": 90
+      }
+    },
+    {
+      "id": 9,
+      "name": "circle (decal)",
+      "type": "decal",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 4.0,
+      "fadeIn": 0.2,
+      "fadeOut": 0.8,
+      "weight": 1.0,
+      "tint": [
+        0.65,
+        0.2,
+        1.0,
+        0.9
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": {
+          "value": [
+            0.2,
+            1,
+            0.2
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0.2,
+                1,
+                0.2
+              ],
+              "smooth"
+            ],
+            [
+              0.8,
+              [
+                1,
+                1,
+                1
+              ],
+              "linear"
+            ]
+          ]
+        }
+      },
+      "data": {
+        "texture": "ring",
+        "size": [
+          3.2,
+          1.0,
+          3.2
+        ],
+        "meshes": false
+      }
     }
   ],
-  "nextId": 8
+  "nextId": 10
 }

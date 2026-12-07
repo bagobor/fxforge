@@ -657,6 +657,13 @@ def effects(dirpath):
         {"time": 0.0, "name": "start", "payload": ""},
         {"time": 0.45, "name": "impact", "payload": "damage=40;radius=2.5"},
         {"time": 2.4, "name": "fade", "payload": ""}]})
+    # Decals on the ground: a sigil that opens under the crystals, and the
+    # mark the burst leaves.
+    e.track("decal", "sigil (decal)", 0.0, 3.0, {"texture": "ring", "size": [3.0, 1.0, 3.0]},
+            fade=(0.3, 0.7), tint=(0.3, 0.6, 1.0, 0.9),
+            scale=keys((0, (0.3, 1, 0.3), "smooth"), (0.6, (1, 1, 1))))
+    e.track("decal", "scorch (decal)", 0.45, 3.0, {"texture": "scorch", "size": [3.4, 1.0, 3.4]},
+            blend="alpha", fade=(0.05, 0.8), tint=(0.02, 0.01, 0.05, 0.95))
     e.save(os.path.join(dirpath, "arcane_burst.fxeffect"))
 
     # 2. Tentacle summon: a skinned mesh blending two clips, dust ring, whoosh.
@@ -686,6 +693,13 @@ def effects(dirpath):
     e.track("events", "gameplay", 0.0, 4.0, {"events": [
         {"time": 0.0, "name": "start", "payload": ""},
         {"time": 0.8, "name": "grab", "payload": "stun=1.5"}]})
+    # Decals: a pool of ooze that climbs the foot of each tentacle (a skinned
+    # mesh), and the summoning circle on top of it.
+    e.track("decal", "pool (decal)", 0.0, 4.0, {"texture": "scorch", "size": [3.6, 0.7, 3.6], "maxSlope": 90},
+            blend="alpha", fade=(0.5, 0.6), tint=(0.14, 0.02, 0.22, 1.0))
+    e.track("decal", "circle (decal)", 0.0, 4.0, {"texture": "ring", "size": [3.2, 1.0, 3.2], "meshes": False},
+            fade=(0.2, 0.8), tint=(0.65, 0.2, 1.0, 0.9),
+            scale=keys((0, (0.2, 1, 0.2), "smooth"), (0.8, (1, 1, 1))))
     e.save(os.path.join(dirpath, "tentacle_summon.fxeffect"))
 
     # 3. Fire fountain: dynamic flames next to their prebaked twin.
@@ -789,6 +803,11 @@ def effects(dirpath):
             position=centre)
     e.track("events", "gameplay", 0.0, 6.0, {"events": [{"time": 0.0, "name": "open", "payload": ""},
                                                         {"time": 4.2, "name": "close", "payload": ""}]})
+    # A lit decal playing an atlas: mist churning on the floor under the orb.
+    e.track("decal", "mist (atlas decal)", 0.0, 6.0,
+            {"texture": "billow", "size": [3.8, 1.0, 3.8], "tilesX": 4, "tilesY": 4, "lit": True,
+             "frame": keys((0, 0), (6, 7.9))},
+            blend="alpha", fade=(0.6, 0.6), tint=(0.35, 0.5, 0.9, 0.55))
     e.save(os.path.join(dirpath, "gravity_well.fxeffect"))
 
     # 5. Fireball: one effect in stages. The cast gathers, then holds (looping)
