@@ -143,6 +143,8 @@ private:
 	bool inputStep(const std::string& step, int& wait, std::string& shot);
 	/// True while the window changes without input (playing, a drag, a fade).
 	bool busy(double now) const;
+	/// How long an idle wait may last: kIdleWait, or less when a fade is due.
+	double idleTimeout(double now) const;
 	/// Records input for busy(); mayEdit also lets this frame commit an undo step.
 	void noteInput(bool mayEdit);
 	// shader hot reload (no-ops without FXFORGE_HOT_RELOAD)
@@ -182,7 +184,7 @@ private:
 	bool m_scriptRunning = false;	///< scripted input steps are left to run
 	uint64_t m_inputEvents = 1;	///< counts input handled; starts ahead so the first frame commits
 	uint64_t m_committedInput = 0;	///< m_inputEvents at the last commit
-	double m_lastCommit = 0.0;	///< glfwGetTime() of the last commit
+	bool m_redraw = true;	///< an idle wake has something to draw
 	double m_lastInput = 0.0;	///< glfwGetTime() of the last input
 	uint32_t m_buttonsHeld = 0;	///< mouse buttons down, one bit each
 	glm::vec2 m_mouse{ 0.f };

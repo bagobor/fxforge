@@ -37,6 +37,9 @@ public:
 	void setPitch(SoundId id, float pitch);
 	void stop(SoundId id);
 	void stopAll();
+	/// Stops the output device while no sound plays, so an idle program
+	/// costs the system no audio work; the next play() starts it again.
+	void suspendWhenSilent();
 	bool playing(SoundId id) const;
 	void setMasterVolume(float v);
 
