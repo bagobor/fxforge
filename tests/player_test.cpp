@@ -842,7 +842,7 @@ TEST_CASE("a driven emitter in a looping stage leaves an even trail across the w
 	}
 }
 
-TEST_CASE("a driven emitter moved while paused or across a seek leaves no streak")
+TEST_CASE("a driven emitter moved while paused, across a seek or on a replay leaves no streak")
 {
 	constexpr float kRate = 600.f;
 	constexpr float kFrameDt = 1.f / 30.f;
@@ -850,8 +850,8 @@ TEST_CASE("a driven emitter moved while paused or across a seek leaves no streak
 	constexpr float kAway = 10.f;	// the second place, along X
 	constexpr float kNear = 0.01f;	// how close to either place counts as at it
 
-	enum class Move { Paused, DriveThenSeek, SeekThenDrive };
-	for (const Move move : { Move::Paused, Move::DriveThenSeek, Move::SeekThenDrive }) {
+	enum class Move { Paused, DriveThenSeek, SeekThenDrive, Replay };
+	for (const Move move : { Move::Paused, Move::DriveThenSeek, Move::SeekThenDrive, Move::Replay }) {
 		CAPTURE(int(move));
 		Effect e = trailEffect(kRate);
 		EffectPlayer player;
@@ -886,6 +886,11 @@ TEST_CASE("a driven emitter moved while paused or across a seek leaves no streak
 		case Move::SeekThenDrive:
 			player.seek(now);
 			player.drive("head", away);
+			break;
+		case Move::Replay:	// the next shot from another place
+			player.stop();
+			player.drive("head", away);
+			player.play();
 			break;
 		}
 		run();

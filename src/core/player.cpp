@@ -88,6 +88,7 @@ void EffectPlayer::stop()
 	m_jumps.clear();
 	dropHeads();
 	m_time = 0.f;
+	jumpDrives();
 }
 
 void EffectPlayer::seek(float t)
@@ -97,12 +98,17 @@ void EffectPlayer::seek(float t)
 	dropHeads();
 	const float d = m_effect ? m_effect->duration : 0.f;
 	m_time = std::clamp(t, 0.f, std::max(0.f, d));
+	jumpDrives();
+	if (m_playing) updateSounds();
+}
+
+void EffectPlayer::jumpDrives()
+{
 	m_sinceCollect = 0.f;
-	for (auto& [id, dr] : m_drives) {	// a jump: no trail across it
+	for (auto& [id, dr] : m_drives) {
 		dr.from = dr.to;
 		dr.jump = true;
 	}
-	if (m_playing) updateSounds();
 }
 
 namespace {
@@ -297,6 +303,7 @@ void EffectPlayer::advance(float dt)
 		if (to < boundary) {
 			fireLap(m_time, to);
 			m_time = to;
+			left = 0.f;
 			break;
 		}
 		fireLap(m_time, boundary);
@@ -329,6 +336,7 @@ void EffectPlayer::advance(float dt)
 		m_jumps.clear();	// the simulations start over anyway
 		m_time = 0.f;
 	}
+	m_sinceCollect -= left;	// what the guard left unplayed
 	updateSounds();
 }
 

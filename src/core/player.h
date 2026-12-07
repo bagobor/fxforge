@@ -174,6 +174,8 @@ private:
 	/// from keepStart to keepEnd (when keepEnd > keepStart).
 	void stopSounds(float keepStart = 0.f, float keepEnd = -1.f);
 
+	/// Playback jumped (seek, stop): no trail into the next stretch.
+	void jumpDrives();
 	/// Driven or authored transform at a track-local time.
 	glm::mat4 transformAt(const Track& t, float local) const;
 

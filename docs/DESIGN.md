@@ -141,7 +141,7 @@ the translation and the basis. A driven emitter keeps its motion through a loop 
 that begins or ends cuts it, so no streak joins the authored and driven places. Particle,
 baked and mesh tracks follow the driven transform; forces and colliders keep their animation. A
 line emitter driven with an X scale spans that distance: a beam between two points. `undrive`
-gives a track its animation back, and `seek` lets a driven track jump without a streak. A game
+gives a track its animation back. A seek, a stop, or a move while paused is a jump: no streak. A game
 holds a projectile in a looping flight stage and calls `nextStage()` when it lands.
 
 A looping sound track that spans a whole loop (`soundRunsThroughLoop`) is the exception: it keeps
