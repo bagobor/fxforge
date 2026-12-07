@@ -603,3 +603,83 @@ TEST_CASE("a looping sound that spans a loop plays through its seam")
 	m.end = 3.f;
 	CHECK_FALSE(soundRunsThroughLoop(m, 0.5f, 1.5f));
 }
+
+TEST_CASE("view solo shows only its tracks and leaves the effect alone")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	const uint32_t b = e.addTrack(TrackType::Particles, "b").id;
+	const std::string before = saveEffectString(e);
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.setViewSolo({ a });
+	player.seek(0.5f);
+	RenderList list;
+	player.collect(list);
+	REQUIRE(list.batches.size() == 1);
+	CHECK(list.batches[0].trackId == a);
+	CHECK(saveEffectString(e) == before);
+	player.setViewSolo({});
+	list.clear();
+	player.collect(list);
+	CHECK(list.batches.size() == 2);
+	CHECK(e.find(b)->enabled);
+}
+
+TEST_CASE("view solo overrides a saved solo and keeps a disabled track hidden")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	const uint32_t b = e.addTrack(TrackType::Particles, "b").id;
+	e.find(a)->solo = true;
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.setViewSolo({ b });
+	CHECK(player.shown(*e.find(b)));
+	CHECK_FALSE(player.shown(*e.find(a)));
+	e.find(b)->enabled = false;
+	CHECK_FALSE(player.shown(*e.find(b)));
+}
+
+TEST_CASE("view solo forgets deleted tracks")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	const uint32_t b = e.addTrack(TrackType::Particles, "b").id;
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.setViewSolo({ a });
+	e.remove(a);
+	player.seek(0.5f);
+	RenderList list;
+	player.collect(list);
+	CHECK(player.viewSolo().empty());
+	REQUIRE(list.batches.size() == 1);
+	CHECK(list.batches[0].trackId == b);
+}
+
+TEST_CASE("solo and unsolo leaves particles as if never soloed")
+{
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	e.addTrack(TrackType::Particles, "b");
+	EffectPlayer soloed, plain;
+	soloed.bind(&e, nullptr);
+	plain.bind(&e, nullptr);
+	RenderList one, other;
+	soloed.setViewSolo({ a });
+	soloed.seek(0.3f);
+	soloed.collect(one);
+	soloed.setViewSolo({});
+	soloed.seek(0.8f);
+	one.clear();
+	soloed.collect(one);
+	plain.seek(0.3f);
+	plain.collect(other);
+	plain.seek(0.8f);
+	other.clear();
+	plain.collect(other);
+	REQUIRE(one.particles.size() == other.particles.size());
+	REQUIRE(one.particles.size() > 0);
+	for (size_t i = 0; i < one.particles.size(); ++i) CHECK(one.particles[i].pos == other.particles[i].pos);
+}

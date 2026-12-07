@@ -126,6 +126,15 @@ public:
 	/// Seeks to a stage's start.
 	void seekStage(int index);
 
+	/// View-only solo: while the list is not empty, only these tracks show,
+	/// over any solo saved in the effect, which stays as it is. A disabled
+	/// track stays hidden. Forces and colliders act as before, so soloing
+	/// never changes how particles move.
+	void setViewSolo(std::vector<uint32_t> ids) { m_viewSolo = std::move(ids); }
+	const std::vector<uint32_t>& viewSolo() const { return m_viewSolo; }
+	/// Whether a track plays here: the effect's flags, or the view solo.
+	bool shown(const Track& t) const;
+
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
 
@@ -166,6 +175,7 @@ private:
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;
 	AudioEngine* m_audio = nullptr;
+	std::vector<uint32_t> m_viewSolo;
 	EventHandler m_onEvent;
 	float m_time = 0.f;
 	bool m_playing = false;
