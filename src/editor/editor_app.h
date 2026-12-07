@@ -150,6 +150,8 @@ private:
 	/// Answers what local clients have asked since the last frame.
 	void serveLive();
 	void groupMarked();
+	/// "group-add", "group-remove" (the selected tracks) or "delete-group".
+	void changeGroup(const std::string& command, const std::string& name);
 	// The system's dialogs. Each blocks until it is closed, so a command
 	// asks for one with later() and the frame loop opens it.
 	void later(std::function<void()> dialog) { m_dialog = std::move(dialog); }

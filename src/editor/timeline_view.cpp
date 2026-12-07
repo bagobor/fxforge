@@ -185,6 +185,23 @@ void TimelineView::showGroupMenu()
 	m_groupMenu.push_back({ "group-marked", "" });
 	items.push_back("Clear solo");
 	m_groupMenu.push_back({ "solo-clear", "" });
+	// then what each group can take: a line only where it would change something
+	const std::vector<uint32_t> selected = m_app.doc().selected();
+	for (const TrackGroup& g : m_app.doc().effect.groups) {
+		const auto in = size_t(std::count_if(selected.begin(), selected.end(),
+			[&](uint32_t id) { return std::find(g.tracks.begin(), g.tracks.end(), id) != g.tracks.end(); }));
+		if (in < selected.size()) {
+			items.push_back("Add marked to " + g.name);
+			m_groupMenu.push_back({ "group-add", g.name });
+		}
+		// taking out every member would leave nothing: that is Delete
+		if (in > 0 && in < g.tracks.size()) {
+			items.push_back("Remove marked from " + g.name);
+			m_groupMenu.push_back({ "group-remove", g.name });
+		}
+		items.push_back("Delete " + g.name);
+		m_groupMenu.push_back({ "delete-group", g.name });
+	}
 	m_app.showMenu("timeline.groups", items);
 }
 

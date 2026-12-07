@@ -200,6 +200,42 @@ def main(editors, logs):
     call("editor_view", camera={k: home[k] for k in ("target", "distance", "yaw", "pitch")}, **a)
     check(picture(a) == front, "moving it back brings the same picture")
 
+    # groups: made, changed and deleted by the editor's own commands
+    grouped = os.path.join(work, "g", "samples")
+    shutil.copytree(os.path.join(source, "samples"), grouped)
+    grouped = os.path.join(grouped, "effects", "fire_fountain.fxeffect")
+
+    def groups_after(*commands):
+        # the first track is selected, and "mark" adds more to it
+        args = [fxforge, grouped, "--headless", "--mute", "--frames", "3", "--select", "0"]
+        for command in commands + ("save",):
+            args += ["--cmd", command]
+        subprocess.run(args, check=True, capture_output=True, timeout=90, env=env)
+        with open(grouped) as f:
+            return {g["name"]: sorted(g["tracks"]) for g in json.load(f).get("groups", [])}
+
+    check(groups_after("mark 2", "group-marked") == {"Group 1": [1, 2]}, "the selected tracks become a group")
+    check(groups_after("mark 3", "group-add Group 1") == {"Group 1": [1, 2, 3]}, "marked tracks join a group")
+    check(groups_after("mark 3", "group-remove Group 1") == {"Group 1": [2]}, "and leave it")
+    check(groups_after("mark 2", "group-remove Group 1") == {"Group 1": [2]},
+          "but not so as to leave it empty")
+    check(groups_after("group-marked", "undo") == {"Group 1": [2]}, "a group change is one undo step")
+    check(groups_after("delete-group Group 1") == {}, "a group is deleted")
+
+    # the same from the Groups button's menu. At 1440x900 the button is at
+    # (165, 551) and the menu's lines are 24 apart from y 561: the groups,
+    # "Group marked tracks", "Clear solo", then each group's changes
+    def groups_after_menu(track, line):
+        subprocess.run([fxforge, grouped, "--headless", "--mute", "--select", str(track), "--input",
+                        "click 165 551; click 240 %d; key s ctrl" % (561 + 24 * line)],
+                       check=True, capture_output=True, timeout=90, env=env)
+        return groups_after()
+
+    groups_after("group-marked")
+    check(groups_after_menu(1, 3) == {"Group 1": [1, 2]}, "the menu adds the selected track to a group")
+    check(groups_after_menu(1, 3) == {"Group 1": [1]}, "and takes it out again")
+    check(groups_after_menu(0, 3) == {}, "and deletes the group, with no line to empty it first")
+
     # a window that dies
     editors[1].kill()
     editors[1].wait()

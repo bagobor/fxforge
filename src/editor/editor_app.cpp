@@ -985,6 +985,37 @@ void EditorApp::groupMarked()
 		status("Grouped " + std::to_string(ids.size()) + (ids.size() == 1 ? " track as " : " tracks as ") + group);
 }
 
+void EditorApp::changeGroup(const std::string& command, const std::string& name)
+{
+	const TrackGroup* group = m_doc.effect.findGroup(name);
+	if (!group) {
+		status("No such group", true);
+		return;
+	}
+	std::string error;
+	if (command == "delete-group") {
+		if (m_doc.apply("Delete group", [&](Effect& e, std::string&) { return e.removeGroup(name); }, error))
+			status("Deleted " + name);
+		return;
+	}
+	const bool add = command == "group-add";
+	std::vector<uint32_t> ids = group->tracks;
+	for (const uint32_t id : m_doc.selected()) {
+		const auto it = std::find(ids.begin(), ids.end(), id);
+		if (add && it == ids.end()) ids.push_back(id);
+		else if (!add && it != ids.end()) ids.erase(it);
+	}
+	if (ids == group->tracks)
+		status(add ? "Already in " + name : "None of them is in " + name, true);
+	else if (ids.empty())
+		status("That would leave " + name + " empty: delete it instead", true);
+	else if (m_doc.apply(add ? "Add to group" : "Remove from group",
+			[&](Effect& e, std::string& why) { return e.setGroup(name, ids, why); }, error))
+		status((add ? "Added to " : "Removed from ") + name);
+	else
+		status(error, true);
+}
+
 // ---------------------------------------------------------------------------
 // documents and commands
 // ---------------------------------------------------------------------------
@@ -1067,6 +1098,9 @@ const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
 		{ "solo-clear", "show every track again" },
 		{ "mark", "add a track to the selection or take it out: \"mark ID\"" },
 		{ "group-marked", "make a group of the selected tracks" },
+		{ "group-add", "add the selected tracks to a group: \"group-add NAME\"" },
+		{ "group-remove", "take the selected tracks out of a group: \"group-remove NAME\"" },
+		{ "delete-group", "delete a group, not its tracks: \"delete-group NAME\"" },
 	};
 	return list;
 }
@@ -1151,6 +1185,8 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		setViewSolo({});
 	} else if (name == "group-marked") {
 		groupMarked();
+	} else if (name == "group-add" || name == "group-remove" || name == "delete-group") {
+		changeGroup(name, args.empty() ? std::string() : args[0]);
 	} else if (name == "play") {
 		setPlaying(!m_player.playing());
 	} else if (name == "stop") {
