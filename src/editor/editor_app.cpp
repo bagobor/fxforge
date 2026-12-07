@@ -477,8 +477,15 @@ int EditorApp::run(const EditorOptions& o)
 	std::vector<float> mix;
 	uint64_t mixed = 0;
 
+	m_lastInput = last;
 	while (!glfwWindowShouldClose(m_window)) {
-		glfwPollEvents();
+		// With nothing moving, wait for input instead of drawing the same
+		// frame at the display's rate; the timeout keeps background work
+		// (shader cooks, hot reload) coming in.
+		if (o.frames <= 0 && !recording && input.empty() && !m_dialog && !busy(glfwGetTime()))
+			glfwWaitEventsTimeout(0.1);
+		else
+			glfwPollEvents();
 		// A dialog blocks until it is closed. It opens here, outside the
 		// input callback that asked for it, so that callback has returned
 		// before the window loses the keyboard to the dialog.
@@ -640,9 +647,25 @@ void EditorApp::frame(float dt, bool capture)
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
 
-	// one undo step per finished gesture
-	if (!m_capture && !m_inspector.wantsKeyboard())
+	// One undo step per finished gesture. Edits come from input, so the
+	// effect is compared with its last snapshot (a whole save to JSON) only
+	// after input, and once a second to catch anything else.
+	const double now = glfwGetTime();
+	const bool quiet = m_inputEvents == m_committedInput && now - m_lastCommit < 1.0;
+	if (!m_capture && !m_inspector.wantsKeyboard() && !quiet) {
 		m_doc.commit();
+		m_committedInput = m_inputEvents;
+		m_lastCommit = now;
+	}
+}
+
+bool EditorApp::busy(double now) const
+{
+	if (m_player.playing() || m_capture || m_viewport.animating() || now - m_lastInput < 1.0)
+		return true;
+	// the status message fades out from 6 to 8 seconds (drawToolbar)
+	const double age = now - m_statusTime;
+	return !m_status.empty() && age > 5.9 && age < 8.1;
 }
 
 VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bottom) const
@@ -1380,6 +1403,8 @@ View* EditorApp::viewFor(const std::string& window)
 
 void EditorApp::onCursor(double x, double y)
 {
+	++m_inputEvents;
+	m_lastInput = glfwGetTime();
 	m_mouse = { float(x), float(y) };
 	m_toolbar.setMouse(m_mouse);
 	m_viewport.setMouse(m_mouse);
@@ -1395,6 +1420,8 @@ void EditorApp::onCursor(double x, double y)
 
 void EditorApp::onButton(int button, int action, int mods)
 {
+	++m_inputEvents;
+	m_lastInput = glfwGetTime();
 	m_mods = modsOf(mods);
 	MouseEvent e;
 	e.pos = m_mouse;
@@ -1439,6 +1466,8 @@ void EditorApp::onButton(int button, int action, int mods)
 
 void EditorApp::onScroll(double dy)
 {
+	++m_inputEvents;
+	m_lastInput = glfwGetTime();
 	const std::string w = m_gui.windowAt(m_mouse.x, m_mouse.y);
 	if (View* v = viewFor(w)) {
 		v->wheel(m_mouse, float(dy), m_mods);
@@ -1449,6 +1478,8 @@ void EditorApp::onScroll(double dy)
 
 void EditorApp::onKey(int key, int action, int mods)
 {
+	++m_inputEvents;
+	m_lastInput = glfwGetTime();
 	m_mods = modsOf(mods);
 	if (key < 0) {
 		// focus lost
@@ -1571,6 +1602,8 @@ void EditorApp::onKey(int key, int action, int mods)
 
 void EditorApp::onChar(unsigned codepoint)
 {
+	++m_inputEvents;
+	m_lastInput = glfwGetTime();
 	if (m_gui.textInputActive()) {
 		m_gui.character(codepoint);
 		return;

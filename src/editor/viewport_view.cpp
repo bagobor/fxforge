@@ -598,6 +598,16 @@ void ViewportView::turnTo(gizmo::OrbitAngles a)
 	m_tween.start(orbitAngles(), a);
 }
 
+bool ViewportView::animating() const
+{
+	if (m_tween.active())
+		return true;
+	for (const LoggedEvent& le : m_events)
+		if (m_now - le.wall < 3.0)	// the fade in drawViewGizmo
+			return true;
+	return false;
+}
+
 void ViewportView::lookFrom(gizmo::ViewAxis axis)
 {
 	turnTo(gizmo::axisView(axis, viewGoal()));

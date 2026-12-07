@@ -53,6 +53,9 @@ public:
 	bool snap = false;
 	gizmo::Snap snapSteps;
 
+	/// True while something here moves without input: a camera turn or a
+	/// fired event fading out.
+	bool animating() const;
 	void eventFired(const FiredEvent& e, double wallTime);
 	void setNow(double wallTime) { m_now = wallTime; }
 	/// 3D lines for the selected track's emitter shape at the current time.
