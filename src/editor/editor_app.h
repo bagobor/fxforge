@@ -143,6 +143,8 @@ private:
 	bool inputStep(const std::string& step, int& wait, std::string& shot);
 	/// True while the window changes without input (playing, a drag, a fade).
 	bool busy(double now) const;
+	/// Records input for busy(); mayEdit also lets this frame commit an undo step.
+	void noteInput(bool mayEdit);
 	// shader hot reload (no-ops without FXFORGE_HOT_RELOAD)
 	void startShaderReload(const EditorOptions& o);
 	/// Takes a finished cook of fx.slang, if there is one.
@@ -182,6 +184,7 @@ private:
 	uint64_t m_committedInput = 0;	///< m_inputEvents at the last commit
 	double m_lastCommit = 0.0;	///< glfwGetTime() of the last commit
 	double m_lastInput = 0.0;	///< glfwGetTime() of the last input
+	uint32_t m_buttonsHeld = 0;	///< mouse buttons down, one bit each
 	glm::vec2 m_mouse{ 0.f };
 	Modifiers m_mods;
 	/// A key whose press went to an open list, and which list: the count of

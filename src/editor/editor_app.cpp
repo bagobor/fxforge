@@ -494,10 +494,15 @@ int EditorApp::run(const EditorOptions& o)
 		// With nothing moving, wait for input instead of drawing the same
 		// frame at the display's rate; the timeout keeps background work
 		// (shader cooks, hot reload) coming in.
-		if (o.frames <= 0 && !recording && input.empty() && !m_dialog && !busy(glfwGetTime()))
+		const bool waited = o.frames <= 0 && !recording && input.empty() && !m_dialog && !busy(glfwGetTime());
+		if (waited) {
 			glfwWaitEventsTimeout(kIdleWait);
-		else
+			// the wait is not effect time: the frame after it steps like any
+			// other (Space after a pause starts at the playhead)
+			last = glfwGetTime() - fixedDt;
+		} else {
 			glfwPollEvents();
+		}
 		// A dialog blocks until it is closed. It opens here, outside the
 		// input callback that asked for it, so that callback has returned
 		// before the window loses the keyboard to the dialog.
@@ -513,6 +518,9 @@ int EditorApp::run(const EditorOptions& o)
 			m_inDialog = false;
 			m_dialog = nullptr;
 			last = glfwGetTime();	// the wait is not effect time
+			// What it chose (a Browse... path) edits the effect with no input
+			// of its own: count it, so the edit is committed this frame.
+			noteInput(true);
 		}
 		const double now = glfwGetTime();
 		float dt = float(now - last);
@@ -521,6 +529,12 @@ int EditorApp::run(const EditorOptions& o)
 		// 5 fps video steps 0.2 s); only real time is kept from jumping
 		if (o.frames > 0) dt = fixedDt;
 		else dt = std::min(dt, 0.1f);
+		// Idle frames come every kIdleWait and say nothing of the effect's
+		// cost: the readout keeps the last full-rate figure.
+		if (waited) {
+			fpsFrames = 0;
+			fpsTime = now;
+		}
 		++fpsFrames;
 		if (now - fpsTime >= 0.5) {
 			m_fps = float(fpsFrames / (now - fpsTime));
@@ -669,6 +683,13 @@ void EditorApp::frame(float dt, bool capture)
 		m_committedInput = m_inputEvents;
 		m_lastCommit = now;
 	}
+}
+
+void EditorApp::noteInput(bool mayEdit)
+{
+	m_lastInput = glfwGetTime();
+	if (mayEdit)
+		++m_inputEvents;
 }
 
 bool EditorApp::busy(double now) const
@@ -1414,8 +1435,8 @@ View* EditorApp::viewFor(const std::string& window)
 
 void EditorApp::onCursor(double x, double y)
 {
-	++m_inputEvents;
-	m_lastInput = glfwGetTime();
+	// a move edits only as part of a drag: hovering leaves the effect alone
+	noteInput(m_buttonsHeld != 0);
 	m_mouse = { float(x), float(y) };
 	m_toolbar.setMouse(m_mouse);
 	m_viewport.setMouse(m_mouse);
@@ -1431,8 +1452,11 @@ void EditorApp::onCursor(double x, double y)
 
 void EditorApp::onButton(int button, int action, int mods)
 {
-	++m_inputEvents;
-	m_lastInput = glfwGetTime();
+	noteInput(true);
+	if (button >= 0 && button < 32) {
+		const uint32_t bit = 1u << button;
+		m_buttonsHeld = action == GLFW_PRESS ? m_buttonsHeld | bit : m_buttonsHeld & ~bit;
+	}
 	m_mods = modsOf(mods);
 	MouseEvent e;
 	e.pos = m_mouse;
@@ -1477,8 +1501,7 @@ void EditorApp::onButton(int button, int action, int mods)
 
 void EditorApp::onScroll(double dy)
 {
-	++m_inputEvents;
-	m_lastInput = glfwGetTime();
+	noteInput(true);
 	const std::string w = m_gui.windowAt(m_mouse.x, m_mouse.y);
 	if (View* v = viewFor(w)) {
 		v->wheel(m_mouse, float(dy), m_mods);
@@ -1489,8 +1512,7 @@ void EditorApp::onScroll(double dy)
 
 void EditorApp::onKey(int key, int action, int mods)
 {
-	++m_inputEvents;
-	m_lastInput = glfwGetTime();
+	noteInput(true);
 	m_mods = modsOf(mods);
 	if (key < 0) {
 		// focus lost
@@ -1613,8 +1635,7 @@ void EditorApp::onKey(int key, int action, int mods)
 
 void EditorApp::onChar(unsigned codepoint)
 {
-	++m_inputEvents;
-	m_lastInput = glfwGetTime();
+	noteInput(true);
 	if (m_gui.textInputActive()) {
 		m_gui.character(codepoint);
 		return;
