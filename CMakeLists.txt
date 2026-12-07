@@ -351,6 +351,9 @@ if(FXFORGE_BUILD_EDITOR)
 		add_test(NAME editor_dropdown
 			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/dropdown_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/dropdown_test.cmake)
+		add_test(NAME editor_undo
+			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/undo_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/undo_test.cmake)
 		if(FXFORGE_HOT_RELOAD)
 			add_executable(image_diff tests/image_diff.cpp)
 			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})

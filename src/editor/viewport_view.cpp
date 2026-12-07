@@ -440,6 +440,9 @@ void ViewportView::pressButton(int i)
 namespace {
 
 constexpr float kViewButtonRadius = 11.f;
+// A fired event's label shows this long, then fades out over kEventFade.
+constexpr double kEventShown = 1.5;
+constexpr double kEventFade = 1.5;
 
 void strokeCircle(Painter& p, glm::vec2 c, float r, const glm::vec4& color, float width = 1.f)
 {
@@ -598,6 +601,16 @@ void ViewportView::turnTo(gizmo::OrbitAngles a)
 	m_tween.start(orbitAngles(), a);
 }
 
+bool ViewportView::animating() const
+{
+	if (m_tween.active())
+		return true;
+	for (const LoggedEvent& le : m_events)
+		if (m_now - le.wall <= kEventShown + kEventFade)
+			return true;
+	return false;
+}
+
 void ViewportView::lookFrom(gizmo::ViewAxis axis)
 {
 	turnTo(gizmo::axisView(axis, viewGoal()));
@@ -685,8 +698,8 @@ void ViewportView::draw(Painter& p, const Box& area)
 	// fired events under it, newest at the bottom, fading out
 	float y = viewButton(0).y + kViewButtonRadius + 8.f;
 	for (const LoggedEvent& le : m_events) {
-		const float age = float(m_now - le.wall);
-		const float a = std::clamp(1.f - (age - 1.5f) / 1.5f, 0.f, 1.f);
+		const double age = m_now - le.wall;
+		const float a = float(std::clamp(1.0 - (age - kEventShown) / kEventFade, 0.0, 1.0));
 		if (a <= 0.f) continue;
 		std::snprintf(buf, sizeof(buf), "%.2fs  %s%s%s", double(le.event.time), le.event.name.c_str(),
 			le.event.payload.empty() ? "" : "  ", le.event.payload.c_str());

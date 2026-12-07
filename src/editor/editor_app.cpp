@@ -113,6 +113,16 @@ Modifiers modsOf(int m)
 constexpr float kToolbarHeight = 36.f;
 constexpr float kInspectorWidth = 360.f;
 
+// A status message shows this long, then fades out over kStatusFade.
+constexpr double kStatusShown = 6.0;
+constexpr double kStatusFade = 2.0;
+// After input the window keeps drawing at full rate this long (hover and
+// other follow-ups), then waits for events.
+constexpr double kBusyAfterInput = 1.0;
+// The longest wait for events while idle: how late a finished shader cook
+// or hot reload may show.
+constexpr double kIdleWait = 0.25;
+
 } // namespace
 
 EditorApp::EditorApp() = default;
@@ -169,7 +179,12 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	glfwSetCharCallback(m_window, [](GLFWwindow* w, unsigned cp) {
 		if (appOf(w)->m_liveInput && !appOf(w)->m_inDialog) appOf(w)->onChar(cp);
 	});
+	// what the system changes about the window: draw it again
+	glfwSetWindowRefreshCallback(m_window, [](GLFWwindow* w) { appOf(w)->m_redraw = true; });
+	glfwSetFramebufferSizeCallback(m_window, [](GLFWwindow* w, int, int) { appOf(w)->m_redraw = true; });
+	glfwSetWindowContentScaleCallback(m_window, [](GLFWwindow* w, float, float) { appOf(w)->m_redraw = true; });
 	glfwSetWindowFocusCallback(m_window, [](GLFWwindow* w, int focused) {
+		appOf(w)->m_redraw = true;
 		if (!focused && appOf(w)->m_liveInput) appOf(w)->onKey(-1, GLFW_RELEASE, 0);
 	});
 
@@ -330,6 +345,7 @@ void EditorApp::adoptShaders(const std::function<std::unique_ptr<sfx::Reloader>(
 void EditorApp::applyShaders(bool ok, const std::vector<std::string>& errors, bool announce)
 {
 #if FXFORGE_HOT_RELOAD
+	m_redraw = true;
 	if (!ok) {
 		m_shaderErrors = errors;
 		for (const std::string& e : errors)
@@ -477,8 +493,25 @@ int EditorApp::run(const EditorOptions& o)
 	std::vector<float> mix;
 	uint64_t mixed = 0;
 
+	m_lastInput = last;
+	bool wasIdle = false;
 	while (!glfwWindowShouldClose(m_window)) {
-		glfwPollEvents();
+		// With nothing moving, wait for input instead of drawing the same
+		// frame at the display's rate; the timeout keeps background work
+		// (shader cooks, hot reload) coming in.
+		const bool idle = o.frames <= 0 && !recording && input.empty() && !m_dialog && !busy(glfwGetTime());
+		if (idle) {
+			if (!wasIdle) m_redraw = true;	// the last frame of a fade, say
+			m_audio.suspendWhenSilent();
+			glfwWaitEventsTimeout(idleTimeout(glfwGetTime()));
+			// the wait is not effect time: the frame after it steps like any
+			// other (Space after a pause starts at the playhead)
+			last = glfwGetTime() - fixedDt;
+			pollShaders();	// a finished cook or an edited shader file
+		} else {
+			glfwPollEvents();
+		}
+		wasIdle = idle;
 		// A dialog blocks until it is closed. It opens here, outside the
 		// input callback that asked for it, so that callback has returned
 		// before the window loses the keyboard to the dialog.
@@ -494,7 +527,15 @@ int EditorApp::run(const EditorOptions& o)
 			m_inDialog = false;
 			m_dialog = nullptr;
 			last = glfwGetTime();	// the wait is not effect time
+			// What it chose (a Browse... path) edits the effect with no input
+			// of its own: count it, so the edit is committed this frame.
+			noteInput(true);
 		}
+		// A wake that brought no input and no news leaves the window as it
+		// is: no frame.
+		if (idle && !m_redraw)
+			continue;
+		m_redraw = false;
 		const double now = glfwGetTime();
 		float dt = float(now - last);
 		last = now;
@@ -502,6 +543,12 @@ int EditorApp::run(const EditorOptions& o)
 		// 5 fps video steps 0.2 s); only real time is kept from jumping
 		if (o.frames > 0) dt = fixedDt;
 		else dt = std::min(dt, 0.1f);
+		// Idle frames come every kIdleWait and say nothing of the effect's
+		// cost: the readout keeps the last full-rate figure.
+		if (idle) {
+			fpsFrames = 0;
+			fpsTime = now;
+		}
 		++fpsFrames;
 		if (now - fpsTime >= 0.5) {
 			m_fps = float(fpsFrames / (now - fpsTime));
@@ -640,9 +687,37 @@ void EditorApp::frame(float dt, bool capture)
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
 
-	// one undo step per finished gesture
-	if (!m_capture && !m_inspector.wantsKeyboard())
+	// One undo step per finished gesture. Edits come only from input (the
+	// handlers and the dialogs it opens count it in noteInput), so the effect
+	// is compared with its last snapshot (a whole save to JSON) only after
+	// some.
+	if (!m_capture && !m_inspector.wantsKeyboard() && m_inputEvents != m_committedInput) {
 		m_doc.commit();
+		m_committedInput = m_inputEvents;
+	}
+}
+
+double EditorApp::idleTimeout(double now) const
+{
+	// wake in time for a status message's fade, which busy() then draws
+	const double toFade = kStatusShown - (now - m_statusTime);
+	return !m_status.empty() && toFade > 0.0 ? std::min(kIdleWait, toFade) : kIdleWait;
+}
+
+void EditorApp::noteInput(bool mayEdit)
+{
+	m_redraw = true;
+	m_lastInput = glfwGetTime();
+	if (mayEdit)
+		++m_inputEvents;
+}
+
+bool EditorApp::busy(double now) const
+{
+	if (m_player.playing() || m_capture || m_viewport.animating() || now - m_lastInput < kBusyAfterInput)
+		return true;
+	const double age = now - m_statusTime;
+	return !m_status.empty() && age >= kStatusShown && age <= kStatusShown + kStatusFade;
 }
 
 VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bottom) const
@@ -677,8 +752,8 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	// too little room beside the name.
 	float a = 0.f;
 	if (!m_status.empty()) {
-		const float age = float(glfwGetTime() - m_statusTime);
-		a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
+		const double age = glfwGetTime() - m_statusTime;
+		a = float(std::clamp(1.0 - (age - kStatusShown) / kStatusFade, 0.0, 1.0));
 	}
 	if (a > 0.f) {
 		const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
@@ -727,6 +802,7 @@ void EditorApp::status(const std::string& message, bool error)
 	m_status = message;
 	m_statusError = error;
 	m_statusTime = glfwGetTime();
+	m_redraw = true;
 	// flushed: scripts follow the editor's log while it runs
 	(error ? std::cerr : std::cout) << (error ? "error: " : "") << message << std::endl;
 }
@@ -1380,6 +1456,8 @@ View* EditorApp::viewFor(const std::string& window)
 
 void EditorApp::onCursor(double x, double y)
 {
+	// a move edits only as part of a drag: hovering leaves the effect alone
+	noteInput(m_buttonsHeld != 0);
 	m_mouse = { float(x), float(y) };
 	m_toolbar.setMouse(m_mouse);
 	m_viewport.setMouse(m_mouse);
@@ -1395,6 +1473,11 @@ void EditorApp::onCursor(double x, double y)
 
 void EditorApp::onButton(int button, int action, int mods)
 {
+	noteInput(true);
+	if (button >= 0 && button < 32) {
+		const uint32_t bit = 1u << button;
+		m_buttonsHeld = action == GLFW_PRESS ? m_buttonsHeld | bit : m_buttonsHeld & ~bit;
+	}
 	m_mods = modsOf(mods);
 	MouseEvent e;
 	e.pos = m_mouse;
@@ -1439,6 +1522,7 @@ void EditorApp::onButton(int button, int action, int mods)
 
 void EditorApp::onScroll(double dy)
 {
+	noteInput(true);
 	const std::string w = m_gui.windowAt(m_mouse.x, m_mouse.y);
 	if (View* v = viewFor(w)) {
 		v->wheel(m_mouse, float(dy), m_mods);
@@ -1449,6 +1533,7 @@ void EditorApp::onScroll(double dy)
 
 void EditorApp::onKey(int key, int action, int mods)
 {
+	noteInput(true);
 	m_mods = modsOf(mods);
 	if (key < 0) {
 		// focus lost
@@ -1571,6 +1656,7 @@ void EditorApp::onKey(int key, int action, int mods)
 
 void EditorApp::onChar(unsigned codepoint)
 {
+	noteInput(true);
 	if (m_gui.textInputActive()) {
 		m_gui.character(codepoint);
 		return;

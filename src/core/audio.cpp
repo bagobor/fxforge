@@ -10,6 +10,7 @@ struct AudioEngine::Impl {
 	ma_engine engine{};
 	bool ready = false;
 	bool offline = false;
+	bool suspended = false;	///< the output device stopped by suspendWhenSilent
 	SoundId nextId = 1;
 	std::map<SoundId, std::unique_ptr<ma_sound>> sounds;
 
@@ -72,6 +73,10 @@ SoundId AudioEngine::play(const std::string& path, float volume, float pitch, bo
 {
 	if (!m->ready || path.empty()) return 0;
 	m->reap();
+	if (m->suspended) {
+		if (ma_engine_start(&m->engine) != MA_SUCCESS) return 0;
+		m->suspended = false;
+	}
 	auto s = std::make_unique<ma_sound>();
 	if (ma_sound_init_from_file(&m->engine, path.c_str(), MA_SOUND_FLAG_DECODE, nullptr, nullptr, s.get()) != MA_SUCCESS)
 		return 0;
@@ -130,6 +135,14 @@ void AudioEngine::stopAll()
 		ma_sound_uninit(s.get());
 	}
 	m->sounds.clear();
+}
+
+void AudioEngine::suspendWhenSilent()
+{
+	if (!m->ready || m->offline || m->suspended) return;
+	m->reap();
+	if (m->sounds.empty() && ma_engine_stop(&m->engine) == MA_SUCCESS)
+		m->suspended = true;
 }
 
 bool AudioEngine::playing(SoundId id) const
