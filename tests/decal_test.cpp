@@ -170,3 +170,13 @@ TEST_CASE("a tile curve far outside the atlas still names a tile of it")
 	CHECK(atlasTile(10.5f, 9) == 1);
 	CHECK(atlasTile(std::numeric_limits<float>::quiet_NaN(), 9) == 0);
 }
+
+TEST_CASE("a simulation counts the decals showing at each time")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.addTrack(TrackType::Decal).end = 0.5f;
+	const nlohmann::json run = inspect::simulate(e, "", 10);
+	CHECK(run["timeline"].front()["decals"] == 1);
+	CHECK(run["timeline"].back()["decals"] == 0);
+}

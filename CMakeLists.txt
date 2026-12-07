@@ -359,9 +359,14 @@ if(FXFORGE_BUILD_EDITOR)
 	# player, a short video with sound, the editor offscreen, and a picture
 	# through fxtool.
 	if(FXFORGE_BUILD_TESTS AND FXFORGE_RENDER_TESTS)
+		add_executable(image_diff tests/image_diff.cpp)
+		target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})
+		target_link_libraries(image_diff PRIVATE fxcore)	# stb_image's implementation
+		fx_utf8_paths(image_diff)
 		add_test(NAME render_headless
 			COMMAND ${CMAKE_COMMAND} -DFXPLAY=$<TARGET_FILE:fxplay> -DFXFORGE=$<TARGET_FILE:fxforge>
 				-DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+				-DIMAGE_DIFF=$<TARGET_FILE:image_diff>
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/render_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/render_test.cmake)
 		add_test(NAME editor_dropdown
 			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -377,10 +382,6 @@ if(FXFORGE_BUILD_EDITOR)
 					$<TARGET_FILE:fxtool> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/live_test)
 		endif()
 		if(FXFORGE_HOT_RELOAD)
-			add_executable(image_diff tests/image_diff.cpp)
-			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})
-			target_link_libraries(image_diff PRIVATE fxcore)	# stb_image's implementation
-			fx_utf8_paths(image_diff)
 			add_test(NAME shader_reload
 				COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DIMAGE_DIFF=$<TARGET_FILE:image_diff>
 					-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/shader_reload_test

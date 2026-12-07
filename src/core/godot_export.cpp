@@ -957,21 +957,25 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			std::string why;
 			const auto image = assets.texture(d->texture, &why);
 			const int tilesX = std::clamp(d->tilesX, 1, 64), tilesY = std::clamp(d->tilesY, 1, 64);
-			if (!image || image->width < tilesX || image->height < tilesY) {
+			if (!image) {
 				out.warnings.push_back(t.name + ": no texture " + d->texture + (why.empty() ? "" : " (" + why + ")"));
+				continue;
+			}
+			if (image->width < tilesX || image->height < tilesY) {
+				out.warnings.push_back(t.name + ": " + d->texture + " has fewer pixels than the atlas has tiles");
 				continue;
 			}
 			// Godot's decals mix paint or add light: the see-through-adding modes
 			// become light, the rest paint.
 			const bool glow = t.blend == BlendMode::Additive || t.blend == BlendMode::Screen;
-			if (t.blend == BlendMode::Multiply || t.blend == BlendMode::Subtract)
+			if (!glow && t.blend != BlendMode::Alpha)
 				out.warnings.push_back(t.name + ": Godot's decals cannot " + toString(t.blend) + ": drawn as alpha");
 
 			const float length = std::max(0.f, t.length());
 			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
 			const int tiles = tilesX * tilesY;
 			std::vector<float> samples;
-			std::vector<int> shown;	// the atlas tiles used, in first-use order
+			std::vector<int> shown;	// the pictures used, in first-use order: tile * 2, + 1 mirrored
 			bool erodes = false;
 			glm::vec3 lo(1e30f), hi(-1e30f);
 			for (int f = 0; f < frames; ++f) {
@@ -982,13 +986,15 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 				glm::vec3 size(glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2]));
 				for (int a = 0; a < 3; ++a)
 					axes[a] = size[a] > 1e-9f ? axes[a] / size[a] : glm::mat3(1.f)[a];
-				if (glm::determinant(axes) < 0.f) axes[0] = -axes[0];	// a mirrored box has no rotation
+				// A mirrored box has no rotation: turn it, and mirror the picture.
+				const bool mirrored = glm::determinant(axes) < 0.f;
+				if (mirrored) axes[0] = -axes[0];
 				const glm::quat turn = glm::normalize(glm::quat_cast(axes));
 				glm::vec4 color = t.tint.eval(local);
 				color.a *= t.envelope(local);
-				const int tile = atlasTile(d->frame.eval(local), tiles);
-				auto it = std::find(shown.begin(), shown.end(), tile);
-				if (it == shown.end()) it = shown.insert(shown.end(), tile);
+				const int picture = atlasTile(d->frame.eval(local), tiles) * 2 + (mirrored ? 1 : 0);
+				auto it = std::find(shown.begin(), shown.end(), picture);
+				if (it == shown.end()) it = shown.insert(shown.end(), picture);
 				erodes = erodes || d->erosion.eval(local) > 0.f;
 				for (float v : { position.x, position.y, position.z, turn.x, turn.y, turn.z, turn.w, size.x, size.y, size.z,
 						 color.r, color.g, color.b, color.a, float(it - shown.begin()) })
@@ -1006,18 +1012,26 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			const std::string source = isBuiltinParticleTexture(d->texture) ? "builtin:" + d->texture
 																	  : "texture:" + assets.resolve(d->texture);
 			json textures = json::array();
-			for (int tile : shown) {
+			for (int picture : shown) {
+				const int tile = picture / 2;
+				const bool mirrored = (picture & 1) != 0;
 				std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
 				for (int y = 0; y < h; ++y)
 					std::memcpy(&rgba[size_t(y) * size_t(w) * 4],
 						&image->rgba[(size_t((tile / tilesX) * h + y) * size_t(image->width) + size_t((tile % tilesX) * w)) * 4],
 						size_t(w) * 4);
+				if (mirrored)
+					for (int y = 0; y < h; ++y)
+						for (int x = 0; x < w / 2; ++x)
+							std::swap_ranges(&rgba[(size_t(y) * size_t(w) + size_t(x)) * 4], &rgba[(size_t(y) * size_t(w) + size_t(x)) * 4] + 4,
+								&rgba[(size_t(y) * size_t(w) + size_t(w - 1 - x)) * 4]);
 				if (glow)
 					for (size_t px = 0; px < rgba.size(); px += 4)
 						for (int ch = 0; ch < 3; ++ch)
 							rgba[px + size_t(ch)] = uint8_t((int(rgba[px + size_t(ch)]) * int(rgba[px + 3]) + 127) / 255);
 				const std::string part = (tiles > 1 ? "_" + std::to_string(tile) + "of" + std::to_string(tilesX) + "x"
-												  + std::to_string(tilesY) : std::string()) + (glow ? "_glow" : "_decal");
+												  + std::to_string(tilesY) : std::string())
+					+ (mirrored ? "_mirrored" : "") + (glow ? "_glow" : "_decal");
 				const std::string file = "textures/" + slug(fs::path(d->texture).stem().string()) + part + ".png";
 				textures.push_back(files.add(file, source + part, {}, encodePng(rgba, uint32_t(w), uint32_t(h))));
 			}

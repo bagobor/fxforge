@@ -43,3 +43,25 @@ need_file("${WORK_DIR}/frames/frame_00006.png" 5000)
 
 run("${FXTOOL}" call render_frame "{\"path\": \"${effect}\", \"out\": \"${WORK_DIR}/tool.png\", \"width\": 200, \"height\": 120}")
 need_file("${WORK_DIR}/tool.png" 500)
+
+# A ground decal behind a glass mesh stays behind it. The vsd backend draws the
+# glass before Renderer3D draws the decals, so this goes wrong easily.
+foreach(on true false)
+	file(WRITE "${WORK_DIR}/glass_${on}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 3, \"tracks\": [
+		{\"id\": 1, \"name\": \"crystal\", \"type\": \"mesh\", \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"transform\": {\"position\": [0, 1, 0], \"rotation\": [0, 0, 0], \"scale\": [2, 2, 2]},
+		 \"data\": {\"model\": \"${SOURCE_DIR}/samples/models/crystal.glb\", \"glass\": 0.7}},
+		{\"id\": 2, \"name\": \"mark\", \"type\": \"decal\", \"enabled\": ${on}, \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"tint\": [1, 0, 0, 1], \"data\": {\"texture\": \"scorch\", \"size\": [8, 1, 8]}}]}")
+	run("${FXPLAY}" "${WORK_DIR}/glass_${on}.fxeffect" --headless --width 320 --height 180 --camera "0 0.8 0 6 35 35"
+		--time 0.5 --screenshot "${WORK_DIR}/glass_${on}.png")
+endforeach()
+run("${IMAGE_DIFF}" "${WORK_DIR}/glass_true.png" "${WORK_DIR}/glass_false.png")
+if(out LESS 1000)
+	message(FATAL_ERROR "the decal is not drawn: ${out} pixels differ")
+endif()
+# the foot of the middle crystal, in front of the marked ground
+run("${IMAGE_DIFF}" "${WORK_DIR}/glass_true.png" "${WORK_DIR}/glass_false.png" 0.45 0.38 0.55 0.52)
+if(out GREATER 40)
+	message(FATAL_ERROR "the decal is painted over the glass: ${out} pixels differ")
+endif()

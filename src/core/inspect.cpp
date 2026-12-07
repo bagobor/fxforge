@@ -555,7 +555,8 @@ json simulate(const Effect& effect, const std::string& effectPath, int fps)
 			peakTime = player.time();
 		}
 		if (i % every == 0 || i == steps - 1) {
-			json row = { { "time", tidy(player.time()) }, { "particles", n }, { "meshes", list.meshes.size() } };
+			json row = { { "time", tidy(player.time()) }, { "particles", n }, { "meshes", list.meshes.size() },
+				{ "decals", list.decals.size() } };
 			if (const int s = player.stage(); s >= 0) row["stage"] = effect.stages[size_t(s)].name;
 			timeline.push_back(std::move(row));
 		}

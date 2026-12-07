@@ -233,6 +233,9 @@ private:
 
 	// this frame
 	std::vector<MeshCmd> m_meshCmds;
+	/// Glass another renderer drew. Decals draw after it, so its depth keeps
+	/// them off it; nothing else is hidden by it.
+	std::vector<MeshCmd> m_glassCmds;
 	std::vector<DecalCmd> m_decalCmds;
 	std::vector<ParticleCmd> m_particleCmds;
 	std::vector<ParticlePart> m_particleParts;

@@ -673,6 +673,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	m_frame = m_ctx->frameIndex();
 	FrameData& f = m_frames[m_frame];
 	m_meshCmds.clear();
+	m_glassCmds.clear();
 	m_particleCmds.clear();
 	m_particleParts.clear();
 	m_drawCalls = 0;
@@ -744,8 +745,23 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 			if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()))
 				continue;
 			const bool depthOnly = frame.skipNode && frame.skipNode(mi, ni);
-			if (depthOnly && !(frame.depthOnlyNode && frame.depthOnlyNode(mi, ni)))
+			if (depthOnly && !(frame.depthOnlyNode && frame.depthOnlyNode(mi, ni))) {
+				// the other renderer's glass: only the decals need to know of it
+				if (!list.decals.empty())
+					for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
+						MeshCmd c{};
+						c.model = g;
+						c.prim = &p;
+						c.world = nd.world;
+						c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
+						c.jointCount = c.jointOffset >= 0 ? nd.jointCount : 0;
+						c.blend = BlendMode::Alpha;
+						c.depthOnly = true;
+						c.texture = m_white->set;
+						m_glassCmds.push_back(c);
+					}
 				continue;
+			}
 			for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
 				MeshCmd c{};
 				c.model = g;
@@ -1001,13 +1017,16 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	const VkDeviceSize zero = 0;
 
 	// what another renderer drew: depth only, so the effect is hidden behind it
-	if (m_groundCount) {
+	auto drawGroundDepth = [&] {
+		if (!m_groundCount)
+			return;
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_groundDepth);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
 		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
 		vkCmdDraw(cmd, m_groundCount, 1, m_lineCount, 0);
 		++m_drawCalls;
-	}
+	};
+	drawGroundDepth();
 
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
@@ -1053,6 +1072,12 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 			drawMesh(c);
 
 	// Decals go over the solid meshes and the grid, under everything see-through.
+	const bool maskGlass = !m_decalCmds.empty() && !m_glassCmds.empty();
+	if (maskGlass) {
+		bound = VK_NULL_HANDLE;
+		for (const MeshCmd& c : m_glassCmds)
+			drawMesh(c);
+	}
 	for (const DecalCmd& d : m_decalCmds) {
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalPipe[int(d.blend)]);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 0, 1, &f.set, 0, nullptr);
@@ -1074,6 +1099,27 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 				if (c.receivesDecals)
 					draw(c.model->vertices.buffer, c.model->indices.buffer, c.world, c.jointOffset, c.jointCount,
 						c.prim->indexCount, c.prim->firstIndex, c.prim->vertexOffset);
+	}
+
+	// The effects see through the other renderer's glass, as without decals:
+	// start the depth again, leaving the glass out. Cutouts come last, drawn
+	// whole, since only their own pipeline knows their holes.
+	if (maskGlass) {
+		VkClearAttachment depthClear{};
+		depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		depthClear.clearValue.depthStencil = { 1.f, 0 };
+		const VkClearRect clearRect{ rect, 0, 1 };
+		vkCmdClearAttachments(cmd, 1, &depthClear, 1, &clearRect);
+		drawGroundDepth();
+		bound = VK_NULL_HANDLE;
+		for (MeshCmd c : m_meshCmds)
+			if (c.depthOnly || (c.opaque && c.blend != BlendMode::Cutout)) {
+				c.depthOnly = true;
+				drawMesh(c);
+			}
+		for (const MeshCmd& c : m_meshCmds)
+			if (!c.depthOnly && c.blend == BlendMode::Cutout)
+				drawMesh(c);
 	}
 
 	bound = VK_NULL_HANDLE;

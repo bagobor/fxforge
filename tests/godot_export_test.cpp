@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include "core/video.h"
 #include "core/godot_export.h"
 #include "core/model.h"
 #include "core/player.h"
@@ -501,4 +502,49 @@ TEST_CASE("an additive decal glows, and a multiplying one is warned about")
 	CHECK(b.manifest["tracks"][0]["textures"][0] != b.manifest["tracks"][1]["textures"][0]);
 	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
 		[](const std::string& w) { return w.find("multiply") != std::string::npos; }));
+}
+
+// Godot's decals have no mirroring of their own: a mirrored box is a turned one
+// with a mirrored picture.
+TEST_CASE("a mirrored decal gets a mirrored picture")
+{
+	Effect e;
+	e.duration = 1.f;
+	Track& plain = e.addTrack(TrackType::Decal, "plain");
+	plain.as<DecalTrackData>()->texture = "billow";
+	Track& mirrored = e.addTrack(TrackType::Decal, "mirrored");
+	mirrored.as<DecalTrackData>()->texture = "billow";
+	mirrored.transform.scale = Vec3Curve(glm::vec3(-1.f, 1.f, 1.f));
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 2);
+	auto picture = [&](int track) {
+		const std::string name = b.manifest["tracks"][size_t(track)]["textures"][0];
+		const auto it = std::find_if(b.files.begin(), b.files.end(), [&](const GodotExportFile& f) { return f.name == name; });
+		REQUIRE(it != b.files.end());
+		return it->bytes;
+	};
+	CHECK(picture(0) != picture(1));
+}
+
+TEST_CASE("every way a decal changes in Godot is warned about, and the right way")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.addTrack(TrackType::Decal, "hard").blend = BlendMode::Cutout;
+	e.addTrack(TrackType::Decal, "pre").blend = BlendMode::Premultiplied;
+	const fs::path tiny = scratch("tiny_decal.png");
+	const std::vector<uint8_t> png = encodePng(std::vector<uint8_t>(2 * 2 * 4, 255), 2, 2);
+	std::ofstream(tiny, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+	DecalTrackData& d = *e.addTrack(TrackType::Decal, "fine").as<DecalTrackData>();
+	d.texture = tiny.string();
+	d.tilesX = 8;
+	const GodotBundle b = bake(e);
+	auto warned = [&](const char* track, const char* about) {
+		return std::any_of(b.warnings.begin(), b.warnings.end(), [&](const std::string& w) {
+			return w.rfind(std::string(track) + ":", 0) == 0 && w.find(about) != std::string::npos;
+		});
+	};
+	CHECK(warned("hard", "cutout"));
+	CHECK(warned("pre", "premultiplied"));
+	CHECK(warned("fine", "fewer pixels than"));
 }
