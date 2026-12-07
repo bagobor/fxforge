@@ -20,13 +20,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # jobs: the runner's core count
         include:
           - name: Linux (GCC)
             os: ubuntu-latest
+            jobs: 4
           - name: macOS (Clang)
             os: macos-latest
+            jobs: 3
           - name: Windows (MSVC)
             os: windows-latest
+            jobs: 4
     steps:
       - uses: actions/checkout@v7
 
@@ -58,8 +62,10 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
+      # Always with a number: a bare --parallel lets make start every compile
+      # at once, more than the macOS runner's 7 GB holds.
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel ${{ matrix.jobs }}
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
