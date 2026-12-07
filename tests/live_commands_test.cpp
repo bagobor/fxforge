@@ -367,6 +367,20 @@ TEST_CASE("a field left open in a window the user has left is ended before a cha
 	CHECK(code(h.ask("view", { { "timeS", 1.0 } })) == "editor_busy");
 }
 
+TEST_CASE("an undo label is a short line of text")
+{
+	FakeHost h;
+	const json ops = json::array({ setStart(h.a, 0.5f) });
+	CHECK(code(h.apply(ops, 0, std::string(101, 'x'))) == "bad_request");
+	CHECK(code(h.apply(ops, 0, "two\nlines")) == "bad_request");
+	CHECK(code(h.apply(ops, 0, std::string("\x1b[2J"))) == "bad_request");
+	CHECK(h.d.effect.find(h.a)->start == 0.f);
+	// a hundred characters, however many bytes they take
+	std::string cyrillic;
+	for (int i = 0; i < 100; ++i) cyrillic += "\u0434";
+	CHECK(code(h.apply(ops, 0, cyrillic)) == "ok");
+}
+
 TEST_CASE("an old document id is unavailable")
 {
 	FakeHost h;

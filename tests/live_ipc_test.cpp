@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -134,6 +135,25 @@ TEST_CASE("a large request reaches an editor that looks only now and then")
 	CHECK_MESSAGE(status == live::CallStatus::Ok, error);
 }
 
+TEST_CASE("a request too large to take says so")
+{
+	const std::string dir = freshDir("ovr");
+	live::Server server;
+	std::string error;
+	REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
+	const auto found = live::findSessions(dir);
+	REQUIRE(found.size() == 1);
+
+	json reply;
+	live::CallStatus status = live::CallStatus::Failed;
+	std::thread client([&] { status = live::call(found[0], { { "text", std::string(3 << 20, 'x') } }, reply, 4000, error); });
+	client.join();
+	CHECK_FALSE(server.poll());
+	REQUIRE_MESSAGE(status == live::CallStatus::Ok, error);
+	CHECK(reply["error"]["code"] == "bad_request");
+	CHECK(reply["error"]["message"].get<std::string>().find("1 MiB") != std::string::npos);
+}
+
 TEST_CASE("calls abandoned while the editor was away do not shut out the next one")
 {
 	const std::string dir = freshDir("aw");
@@ -186,14 +206,20 @@ TEST_CASE("a dead socket is not listed")
 	REQUIRE_MESSAGE(server.open(dir, "abc123", error), error);
 	auto found = live::findSessions(dir);
 	REQUIRE(found.size() == 1);
+	// the picture it took for a client lies beside the socket
+	const fs::path picture = server.picturePath();
+	std::ofstream(picture) << "png";
 	server.abandon();
 	// as left by a process that no longer runs
 	const fs::path left = fs::path(dir) / "abc123.2000000000.sock";
 	fs::rename(found[0].path, left);
+	const fs::path leftPicture = fs::path(left).replace_extension(".png");
+	fs::rename(picture, leftPicture);
 	json reply;
 	CHECK(live::call({ "abc123", left.string() }, { { "method", "ping" } }, reply, 200, error) == live::CallStatus::Gone);
 	CHECK(live::findSessions(dir).empty());
 	CHECK_FALSE(fs::exists(fs::symlink_status(left)));
+	CHECK_FALSE(fs::exists(leftPicture));
 }
 
 TEST_CASE("closing a server takes its socket away")

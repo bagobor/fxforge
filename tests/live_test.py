@@ -179,6 +179,17 @@ def main(editors, logs):
           "an open list keeps a client from selecting another track")
     check(call("editor_capture", **c)["width"] > 0, "but not from looking")
 
+    # asked to listen and nothing else to do: not being able to is a failure
+    open_to_all = tempfile.mkdtemp(prefix="fxo")
+    os.chmod(open_to_all, 0o755)
+    try:
+        deaf = subprocess.run([fxforge, effects[0], "--headless", "--listen", "--mute"], capture_output=True,
+                              encoding="utf-8", timeout=90, env=dict(os.environ, FXFORGE_RUNTIME_DIR=open_to_all))
+        check(deaf.returncode == 1 and "not listening" in deaf.stderr,
+              "a headless editor that cannot listen exits with the reason")
+    finally:
+        shutil.rmtree(open_to_all)
+
     # a window that dies
     editors[1].kill()
     editors[1].wait()

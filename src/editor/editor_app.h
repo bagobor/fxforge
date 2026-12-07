@@ -145,7 +145,7 @@ private:
 	/// Saves to `path`. In a new folder the effect's files keep their places:
 	/// their names are rewritten to lead there from the new one.
 	bool saveTo(const std::string& path, std::string* why = nullptr);
-	void openLive();
+	bool openLive();
 	/// Answers what local clients have asked since the last frame.
 	void serveLive();
 	void groupMarked();
@@ -256,7 +256,6 @@ private:
 	live::Server m_live;
 	std::string m_session;	///< empty while the window does not listen
 	int m_documentNo = 0;	///< counts the documents this window has held
-	std::string m_snapshotFile;	///< the last picture taken for a client
 
 	// shader hot reload
 	std::future<std::unique_ptr<sfx::Reloader>> m_shaderStart;	///< its first cook, off the main thread

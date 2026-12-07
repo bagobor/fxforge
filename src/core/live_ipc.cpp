@@ -340,19 +340,17 @@ bool sendAll(Socket s, const std::string& data, Clock::time_point deadline)
 	return true;
 }
 
-/// Reads what has arrived. False when the other end has hung up.
+/// Reads what has arrived, until `into` is past `limit`. False when the other
+/// end has hung up.
 bool drain(Socket s, std::string& into, size_t limit)
 {
 	char buf[16384];
-	for (;;) {
+	while (into.size() <= limit) {
 		const auto n = ::recv(s, buf, int(sizeof(buf)), 0);
-		if (n > 0) {
-			into.append(buf, size_t(n));
-			if (into.size() > limit) return false;
-			continue;
-		}
-		return n < 0 && wouldBlock();
+		if (n <= 0) return n < 0 && wouldBlock();
+		into.append(buf, size_t(n));
 	}
+	return true;
 }
 
 } // namespace
@@ -432,6 +430,7 @@ struct Server::Impl {
 		Socket socket;
 		std::string data;
 		Clock::time_point since;
+		bool tooLong = false;
 	};
 	Socket listener = kNoSocket;
 	std::string path;
@@ -479,8 +478,18 @@ struct Server::Impl {
 			closeSocket(p.socket);
 			return true;
 		}
-		if (end == std::string::npos)
+		// A line too long is read to its end all the same, and none of it
+		// kept, so that the client is still there to hear why.
+		p.tooLong = p.tooLong || std::min(end, p.data.size()) > kMaxRequest;
+		if (end == std::string::npos) {
+			if (p.tooLong) p.data.clear();
 			return false;
+		}
+		if (p.tooLong) {
+			Request(intptr_t(p.socket), {}).reply({ { "ok", false },
+				{ "error", { { "code", "bad_request" }, { "message", "a request is at most 1 MiB" } } } });
+			return true;
+		}
 		const std::string line = p.data.substr(0, end);
 		const bool deep = tooDeep(line);
 		Request request(intptr_t(p.socket), deep ? json() : json::parse(line, nullptr, false));
@@ -574,11 +583,17 @@ bool Server::wait(std::chrono::milliseconds timeout)
 	return m_impl->arrived.wait_for(lock, timeout, [this] { return !m_impl->waiting.empty(); });
 }
 
+std::string Server::picturePath() const
+{
+	return fs::path(m_impl->path).replace_extension(".png").string();
+}
+
 void Server::close()
 {
 	if (m_impl->listener == kNoSocket) return;
-	m_impl->shut();
 	std::error_code ec;
+	fs::remove(picturePath(), ec);
+	m_impl->shut();
 	fs::remove(m_impl->path, ec);
 }
 
@@ -604,7 +619,10 @@ std::vector<SessionAddress> findSessions(const std::string& dir)
 		if (!processRuns(pid)) dead.push_back(path);
 		else found.push_back({ stem.substr(0, stem.rfind('.')), path.string() });
 	}
-	for (const fs::path& path : dead) fs::remove(path, ec);
+	for (fs::path path : dead) {
+		fs::remove(path, ec);
+		fs::remove(path.replace_extension(".png"), ec);	// Server::picturePath
+	}
 	std::sort(found.begin(), found.end(), [](const SessionAddress& a, const SessionAddress& b) { return a.path < b.path; });
 	return found;
 }
@@ -655,6 +673,10 @@ CallStatus call(const SessionAddress& address, const json& request, json& reply,
 			reply = json::parse(data.substr(0, end), nullptr, false);
 			if (reply.is_object()) return CallStatus::Ok;
 			error = "the editor's reply is not JSON";
+			return CallStatus::Failed;
+		}
+		if (data.size() > kMaxReply) {
+			error = "the editor's reply is too large";
 			return CallStatus::Failed;
 		}
 		if (!open) {

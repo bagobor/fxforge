@@ -378,11 +378,6 @@ void EditorApp::shutdown()
 	if (!m_window)
 		return;
 	m_live.close();
-	if (!m_snapshotFile.empty()) {
-		std::error_code ec;
-		fs::remove(m_snapshotFile, ec);
-		m_snapshotFile.clear();
-	}
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
@@ -461,8 +456,9 @@ int EditorApp::run(const EditorOptions& o)
 		m_viewport.camera.pitch = o.cameraPitch;
 	}
 	// last, so a client never sees a document still being set up
-	if (o.listen.value_or(o.frames <= 0 && !o.headless))
-		openLive();
+	if (o.listen.value_or(o.frames <= 0 && !o.headless) && !openLive()
+		&& o.headless && o.listen && o.frames <= 0)
+		return 1;	// it would stay up with nothing able to reach it
 
 	double last = glfwGetTime();
 	double fpsTime = last;
@@ -866,14 +862,16 @@ std::vector<std::string> EditorApp::listFiles(const std::vector<std::string>& ex
 // local clients
 // ---------------------------------------------------------------------------
 
-void EditorApp::openLive()
+bool EditorApp::openLive()
 {
 	m_session = live::newSessionId();
 	std::string why;
 	if (!m_live.open(live::runtimeDir(), m_session, why, [] { glfwPostEmptyEvent(); })) {
 		m_session.clear();
 		status("The editor is not listening: " + why, true);
+		return false;
 	}
+	return true;
 }
 
 void EditorApp::serveLive()
@@ -944,12 +942,12 @@ bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, 
 		std::copy_n(window.begin() + std::ptrdiff_t(from), size_t(width) * 4, pixels.begin() + std::ptrdiff_t(size_t(row) * width * 4));
 	}
 	// beside the socket, in the folder only this user can open
-	m_snapshotFile = (fs::path(live::runtimeDir()) / (m_session + ".png")).string();
-	if (!writePng(m_snapshotFile, pixels, width, height)) {
-		error = "could not write " + m_snapshotFile;
+	const std::string file = m_live.picturePath();
+	if (!writePng(file, pixels, width, height)) {
+		error = "could not write " + file;
 		return false;
 	}
-	image = m_snapshotFile;
+	image = file;
 	return true;
 }
 

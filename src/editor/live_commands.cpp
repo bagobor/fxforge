@@ -184,14 +184,27 @@ void applyOp(Effect& effect, const json& op, const std::string& where, std::vect
 	}
 }
 
+/// The label is a line the user reads next to Undo, and it is printed.
+bool isLabel(const std::string& text)
+{
+	size_t characters = 0;
+	for (const unsigned char c : text) {
+		if (c < 0x20 || c == 0x7f) return false;
+		if ((c & 0xc0) != 0x80) ++characters;	// not a byte that continues one
+	}
+	return characters > 0 && characters <= 100;
+}
+
 json apply(LiveHost& host, const json& params)
 {
 	onlyKeys(params, { "document", "expectedRevision", "undoLabel", "ops" }, "bad_request", "");
 	const auto label = params.find("undoLabel");
 	const auto ops = params.find("ops");
 	if (!params.contains("expectedRevision") || label == params.end() || !label->is_string()
-		|| label->get_ref<const std::string&>().empty() || ops == params.end() || !ops->is_array() || ops->empty())
+		|| ops == params.end() || !ops->is_array() || ops->empty())
 		throw Refused{ "bad_request", "apply needs \"expectedRevision\", \"undoLabel\" and a list of \"ops\"" };
+	if (!isLabel(label->get_ref<const std::string&>()))
+		throw Refused{ "bad_request", "\"undoLabel\" is one line of 1 to 100 characters" };
 	Document& doc = host.doc();
 	checkRevision(doc, params);
 

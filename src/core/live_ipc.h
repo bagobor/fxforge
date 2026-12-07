@@ -66,6 +66,9 @@ public:
 	/// Waits until a request is in, at most `timeout`; true when one is. A
 	/// server that is not listening only waits.
 	bool wait(std::chrono::milliseconds timeout);
+	/// Where the editor puts a picture for a client: beside the socket, and
+	/// removed with it.
+	std::string picturePath() const;
 	/// Stops listening and removes the socket.
 	void close();
 	/// Stops listening and leaves the socket file, as a crash would.

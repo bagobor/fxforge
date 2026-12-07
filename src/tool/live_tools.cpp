@@ -146,7 +146,7 @@ void addLiveTools(std::vector<Tool>& list)
 		"properties); {op: \"group.set\", name, trackIds}; {op: \"group.remove\", name}. The file is written only "
 		"by editor_action save. Refused while the user drags or types there; try again.",
 		schema({ kSession, kDocument, kRevision,
-			R"("undoLabel": { "type": "string", "description": "What the user reads next to Undo." })",
+			R"("undoLabel": { "type": "string", "maxLength": 100, "description": "What the user reads next to Undo: one line." })",
 			R"("ops": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
 				"op": { "type": "string", "enum": ["set", "group.set", "group.remove"] },
 				"trackId": { "type": "integer" }, "id": { "type": "string" }, "value": {},
