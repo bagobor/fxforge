@@ -31,6 +31,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -122,6 +123,8 @@ constexpr double kBusyAfterInput = 1.0;
 // The longest wait for events while idle: how late a finished shader cook
 // or hot reload may show.
 constexpr double kIdleWait = 0.25;
+/// Requests of local clients answered between two frames, at most.
+constexpr int kRequestsPerFrame = 8;
 
 } // namespace
 
@@ -148,7 +151,8 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	// timed runs (screenshots, scripted input) neither take the keyboard focus
 	// nor listen to the real mouse and keyboard: keys typed into another app
 	// while one starts must not edit the effect
-	m_liveInput = o.frames <= 0;
+	// A headless run has no mouse or keyboard to listen to.
+	m_liveInput = o.frames <= 0 && !o.headless;
 	if (!m_liveInput) {
 		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
@@ -280,7 +284,7 @@ void EditorApp::startShaderReload(const EditorOptions& o)
 #if FXFORGE_HOT_RELOAD
 	// Timed runs (tests, captures) draw with the shaders built in, unless
 	// told where to reload them from.
-	if (o.shaderDir.empty() && o.frames > 0)
+	if (o.shaderDir.empty() && (o.frames > 0 || o.headless))
 		return;
 	const fs::path dir = o.shaderDir.empty() ? fs::path(FXFORGE_SHADER_DIR) : fs::path(o.shaderDir);
 	std::error_code ec;
@@ -299,7 +303,7 @@ void EditorApp::startShaderReload(const EditorOptions& o)
 	if (!m_ctx.multiviewEnabled())
 		co.defines.emplace_back("FX_NO_MULTIVIEW", "1");
 	auto make = [co] { return std::make_unique<sfx::Reloader>(co); };
-	if (o.frames > 0) {
+	if (o.frames > 0 || o.headless) {
 		// a timed run: the first cook now, so every frame sees the same shaders
 		adoptShaders(make);
 	} else {
@@ -373,6 +377,7 @@ void EditorApp::shutdown()
 {
 	if (!m_window)
 		return;
+	m_live.close();
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
@@ -450,6 +455,10 @@ int EditorApp::run(const EditorOptions& o)
 		m_viewport.camera.yaw = o.cameraYaw;
 		m_viewport.camera.pitch = o.cameraPitch;
 	}
+	// last, so a client never sees a document still being set up
+	if (o.listen.value_or(o.frames <= 0 && !o.headless) && !openLive()
+		&& o.headless && o.listen && o.frames <= 0)
+		return 1;	// it would stay up with nothing able to reach it
 
 	double last = glfwGetTime();
 	double fpsTime = last;
@@ -503,13 +512,23 @@ int EditorApp::run(const EditorOptions& o)
 		if (idle) {
 			if (!wasIdle) m_redraw = true;	// the last frame of a fade, say
 			m_audio.suspendWhenSilent();
-			glfwWaitEventsTimeout(idleTimeout(glfwGetTime()));
+			const double wait = idleTimeout(glfwGetTime());
+			// a client's request ends the wait (openLive), so one that is
+			// already in is not waited for
+			if (!m_live.wait(std::chrono::milliseconds(0))) {
+				glfwWaitEventsTimeout(wait);
+				// the null platform's wait returns at once: wait it out, or a
+				// headless run that stays up takes a whole core
+				if (o.headless) m_live.wait(std::chrono::ceil<std::chrono::milliseconds>(std::chrono::duration<double>(wait)));
+			}
 			// the wait is not effect time: the frame after it steps like any
 			// other (Space after a pause starts at the playhead)
 			last = glfwGetTime() - fixedDt;
 			pollShaders();	// a finished cook or an edited shader file
 		} else {
 			glfwPollEvents();
+			// no display paces a headless run's frames
+			if (o.headless && o.frames <= 0) std::this_thread::sleep_for(std::chrono::duration<double>(1.0 / 60.0));
 		}
 		wasIdle = idle;
 		// A dialog blocks until it is closed. It opens here, outside the
@@ -531,6 +550,7 @@ int EditorApp::run(const EditorOptions& o)
 			// of its own: count it, so the edit is committed this frame.
 			noteInput(true);
 		}
+		serveLive();
 		// A wake that brought no input and no news leaves the window as it
 		// is: no frame.
 		if (idle && !m_redraw)
@@ -630,7 +650,7 @@ int EditorApp::run(const EditorOptions& o)
 	return exitCode;
 }
 
-void EditorApp::frame(float dt, bool capture)
+bool EditorApp::frame(float dt, bool capture, bool bare)
 {
 	// window size changes
 	int w = 0, h = 0;
@@ -663,12 +683,12 @@ void EditorApp::frame(float dt, bool capture)
 	}
 	updateTitle();
 
-	if (!m_ctx.beginFrame())
-		return;
+	if (!m_ctx.beginFrame(bare))
+		return false;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
 	const Box vp = m_gui.area("Viewport");
 	m_viewport.update(dt);
-	m_gizmoLines = m_viewport.gizmos();
+	m_gizmoLines = bare ? std::vector<LineVertex>() : m_viewport.gizmos();
 	ViewportFrame vf;
 	vf.list = &m_list;
 	vf.assets = &m_assets;
@@ -683,7 +703,7 @@ void EditorApp::frame(float dt, bool capture)
 	m_ctx.beginPass(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f));
 	m_gui.update(dt);
 	m_renderer->record(m_ctx.cmd());
-	m_gui.render();
+	if (!bare) m_gui.render();
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
 
@@ -695,6 +715,7 @@ void EditorApp::frame(float dt, bool capture)
 		m_doc.commit();
 		m_committedInput = m_inputEvents;
 	}
+	return true;
 }
 
 double EditorApp::idleTimeout(double now) const
@@ -769,6 +790,8 @@ void EditorApp::updateTitle()
 	std::string t = "FX Forge - " + m_doc.effect.name;
 	if (!m_doc.path.empty()) t += "  (" + fs::path(m_doc.path).filename().string() + ")";
 	if (m_doc.dirty()) t += " *";
+	// tells two windows on copies of one effect apart
+	if (!m_session.empty()) t += " [" + m_session + "]";
 	if (t != m_title) {
 		m_title = t;
 		glfwSetWindowTitle(m_window, t.c_str());
@@ -836,6 +859,164 @@ std::vector<std::string> EditorApp::listFiles(const std::vector<std::string>& ex
 }
 
 // ---------------------------------------------------------------------------
+// local clients
+// ---------------------------------------------------------------------------
+
+bool EditorApp::openLive()
+{
+	m_session = live::newSessionId();
+	std::string why;
+	if (!m_live.open(live::runtimeDir(), m_session, why, [] { glfwPostEmptyEvent(); })) {
+		m_session.clear();
+		status("The editor is not listening: " + why, true);
+		return false;
+	}
+	return true;
+}
+
+void EditorApp::serveLive()
+{
+	// a few a frame: a client that asks without pause must not stop the window
+	for (int i = 0; i < kRequestsPerFrame; ++i) {
+		std::optional<live::Request> request = m_live.poll();
+		if (!request)
+			return;
+		const uint64_t before = m_doc.revision();
+		const nlohmann::json reply = handleLive(*this, m_session, request->body());
+		request->reply(reply);
+		// Draw what it did. A client that only looks leaves an idle window
+		// asleep: a capture is drawn aside.
+		const nlohmann::json method = request->body().value("method", nlohmann::json());
+		if (method != "hello" && method != "state" && method != "capture")
+			noteInput(false);
+		// "do it again to discard" was about the document as it was
+		if (m_doc.revision() != before)
+			m_pendingDiscard.clear();
+		if (reply.value("ok", false) && method == "apply")
+			status("MCP: " + request->body()["params"]["undoLabel"].get<std::string>());
+	}
+}
+
+bool EditorApp::focused() const
+{
+	return !m_liveInput || glfwGetWindowAttrib(m_window, GLFW_FOCUSED) != 0;
+}
+
+bool EditorApp::soloed(uint32_t id) const
+{
+	const std::vector<uint32_t>& solo = m_player.viewSolo();
+	return std::find(solo.begin(), solo.end(), id) != solo.end();
+}
+
+void EditorApp::setPlaying(bool on)
+{
+	if (!on) {
+		m_player.pause();
+		return;
+	}
+	if (!m_doc.effect.loop && m_player.time() >= m_doc.effect.duration - 1e-4f) m_player.seek(0.f);
+	m_player.play();
+}
+
+bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error)
+{
+	// a frame of its own, with no time passing, drawn aside: the window keeps
+	// showing what it did
+	std::vector<uint8_t> window;
+	uint32_t windowW = 0, windowH = 0;
+	if (!frame(0.f, true, true) || !m_ctx.readPixels(window, windowW, windowH)) {
+		error = "nothing can be drawn: is the window minimized?";
+		return false;
+	}
+	const Box area = m_gui.area("Viewport");
+	const VkRect2D view = viewportPixels(area.x0, area.y0, area.x1, area.y1);
+	width = view.extent.width;
+	height = view.extent.height;
+	if (width == 0 || height == 0 || view.offset.x + width > windowW || view.offset.y + height > windowH) {
+		error = "the window has no room for the view";
+		return false;
+	}
+	std::vector<uint8_t> pixels(size_t(width) * height * 4);
+	for (uint32_t row = 0; row < height; ++row) {
+		const size_t from = (size_t(view.offset.y + row) * windowW + size_t(view.offset.x)) * 4;
+		std::copy_n(window.begin() + std::ptrdiff_t(from), size_t(width) * 4, pixels.begin() + std::ptrdiff_t(size_t(row) * width * 4));
+	}
+	// beside the socket, in the folder only this user can open
+	const std::string file = m_live.picturePath();
+	if (!writePng(file, pixels, width, height)) {
+		error = "could not write " + file;
+		return false;
+	}
+	image = file;
+	return true;
+}
+
+nlohmann::json EditorApp::camera() const
+{
+	const OrbitCamera& c = m_viewport.camera;
+	return { { "target", { c.target.x, c.target.y, c.target.z } }, { "distance", c.distance }, { "yaw", c.yaw },
+		{ "pitch", c.pitch }, { "fov", c.fov } };
+}
+
+void EditorApp::moveCamera(const CameraMove& move)
+{
+	m_viewport.stopTurn();	// it would carry the angles on from where they were
+	OrbitCamera& c = m_viewport.camera;
+	if (move.target) c.target = { (*move.target)[0], (*move.target)[1], (*move.target)[2] };
+	if (move.distance) c.distance = std::clamp(*move.distance, OrbitCamera::kMinDistance, OrbitCamera::kMaxDistance);
+	if (move.yaw) c.yaw = *move.yaw;
+	if (move.pitch) c.pitch = std::clamp(*move.pitch, -gizmo::kMaxPitch, gizmo::kMaxPitch);
+}
+
+void EditorApp::groupMarked()
+{
+	const std::vector<uint32_t> ids = m_doc.selected();
+	if (ids.empty()) {
+		status("Select tracks first: cmd-click their names", true);
+		return;
+	}
+	std::string group;
+	for (int n = 1; group.empty() || m_doc.effect.findGroup(group); ++n)
+		group = "Group " + std::to_string(n);
+	std::string error;
+	if (!m_doc.apply("Group tracks", [&](Effect& e, std::string& why) { return e.setGroup(group, ids, why); }, error))
+		status(error, true);
+	else
+		status("Grouped " + std::to_string(ids.size()) + (ids.size() == 1 ? " track as " : " tracks as ") + group);
+}
+
+void EditorApp::changeGroup(const std::string& command, const std::string& name)
+{
+	const TrackGroup* group = m_doc.effect.findGroup(name);
+	if (!group) {
+		status("No such group", true);
+		return;
+	}
+	std::string error;
+	if (command == "delete-group") {
+		if (m_doc.apply("Delete group", [&](Effect& e, std::string&) { return e.removeGroup(name); }, error))
+			status("Deleted " + name);
+		return;
+	}
+	const bool add = command == "group-add";
+	std::vector<uint32_t> ids = group->tracks;
+	for (const uint32_t id : m_doc.selected()) {
+		const auto it = std::find(ids.begin(), ids.end(), id);
+		if (add && it == ids.end()) ids.push_back(id);
+		else if (!add && it != ids.end()) ids.erase(it);
+	}
+	if (ids == group->tracks)
+		status(add ? "Already in " + name : "None of them is in " + name, true);
+	else if (ids.empty())
+		status("That would leave " + name + " empty: delete it instead", true);
+	else if (m_doc.apply(add ? "Add to group" : "Remove from group",
+			[&](Effect& e, std::string& why) { return e.setGroup(name, ids, why); }, error))
+		status((add ? "Added to " : "Removed from ") + name);
+	else
+		status(error, true);
+}
+
+// ---------------------------------------------------------------------------
 // documents and commands
 // ---------------------------------------------------------------------------
 
@@ -852,6 +1033,9 @@ void EditorApp::openEffect(const std::string& path)
 
 void EditorApp::afterLoad()
 {
+	++m_documentNo;	// what a client read before no longer holds
+	m_player.setViewSolo({});
+	m_doc.sel.marked.clear();
 	std::string dir = directoryOf(m_doc.path);
 	if (m_doc.path.empty())
 		dir = m_samplesDir + "/effects/";
@@ -909,6 +1093,14 @@ const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
 		{ "gizmo-space", "viewport gizmo: world or local axes" },
 		{ "gizmo-snap", "viewport gizmo: snapping on or off" },
 		{ "view-front", "look from the front (also back, left, right, top, bottom)" },
+		{ "solo", "show a track alone, or take it out of the solo: \"solo ID\"; the effect is not changed" },
+		{ "solo-group", "show one group of tracks alone: \"solo-group NAME\"" },
+		{ "solo-clear", "show every track again" },
+		{ "mark", "add a track to the selection or take it out: \"mark ID\"" },
+		{ "group-marked", "make a group of the selected tracks" },
+		{ "group-add", "add the selected tracks to a group: \"group-add NAME\"" },
+		{ "group-remove", "take the selected tracks out of a group: \"group-remove NAME\"" },
+		{ "delete-group", "delete a group, not its tracks: \"delete-group NAME\"" },
 	};
 	return list;
 }
@@ -965,16 +1157,38 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 			status("Save as needs the file in this run: \"save-as FILE.fxeffect\"", true);
 		else
 			saveTo((fs::current_path() / (slug(m_doc.effect.name) + ".fxeffect")).string());
-	} else if (name == "undo") {
-		status(m_doc.undo() ? "Undo" : "Nothing to undo");
-	} else if (name == "redo") {
-		status(m_doc.redo() ? "Redo" : "Nothing to redo");
-	} else if (name == "play") {
-		if (m_player.playing()) m_player.pause();
-		else {
-			if (!m_doc.effect.loop && m_player.time() >= m_doc.effect.duration - 1e-4f) m_player.seek(0.f);
-			m_player.play();
+	} else if (name == "undo" || name == "redo") {
+		const bool undo = name == "undo";
+		m_doc.commit();	// an edit still open is the step on top
+		const std::string label = undo ? m_doc.undoLabel() : m_doc.redoLabel();
+		if (!(undo ? m_doc.undo() : m_doc.redo()))
+			status(undo ? "Nothing to undo" : "Nothing to redo");
+		else
+			status((undo ? std::string("Undo") : std::string("Redo")) + (label.empty() ? "" : ": " + label));
+	} else if (name == "solo" || name == "mark") {
+		const uint32_t id = args.empty() ? 0 : uint32_t(std::strtoul(args[0].c_str(), nullptr, 10));
+		if (!m_doc.effect.find(id)) { status(name + " needs the id of a track", true); return; }
+		if (name == "mark") {
+			m_doc.toggleMark(id);
+		} else {
+			std::vector<uint32_t> solo = m_player.viewSolo();
+			if (auto it = std::find(solo.begin(), solo.end(), id); it != solo.end()) solo.erase(it);
+			else solo.push_back(id);
+			setViewSolo(std::move(solo));
 		}
+	} else if (name == "solo-group") {
+		const TrackGroup* group = args.empty() ? nullptr : m_doc.effect.findGroup(args[0]);
+		if (!group) { status("No such group", true); return; }
+		setViewSolo(group->tracks);
+		status("Solo " + group->name);
+	} else if (name == "solo-clear") {
+		setViewSolo({});
+	} else if (name == "group-marked") {
+		groupMarked();
+	} else if (name == "group-add" || name == "group-remove" || name == "delete-group") {
+		changeGroup(name, args.empty() ? std::string() : args[0]);
+	} else if (name == "play") {
+		setPlaying(!m_player.playing());
 	} else if (name == "stop") {
 		m_player.stop();
 	} else if (name == "next-stage") {
@@ -1119,27 +1333,30 @@ void EditorApp::bake()
 	status("Baked " + track->name + " to " + cacheName + buf);
 }
 
-void EditorApp::saveTo(const std::string& path)
+bool EditorApp::saveTo(const std::string& path, std::string* why)
 {
+	auto failed = [&](const std::string& error) {
+		status("Save failed: " + error, true);
+		if (why) *why = error;
+		return false;
+	};
 	std::error_code ec;
 	const std::string dir = directoryOf(path);
 	const fs::path from = fs::weakly_canonical(fs::path(m_assets.baseDir().empty() ? "." : m_assets.baseDir()), ec);
 	const bool moved = from != fs::weakly_canonical(fs::path(dir.empty() ? "." : dir), ec);
 	std::string error;
 	if (!moved) {
-		if (!m_doc.save(path, error)) status("Save failed: " + error, true);
-		else status("Saved " + path);
-		return;
+		if (!m_doc.save(path, error)) return failed(error);
+		status("Saved " + path);
+		return true;
 	}
 	// Written from a copy first: the effect keeps its names if the file
 	// cannot be written. Settled first, as Document::save does.
 	m_doc.commit();
 	Effect copy = m_doc.effect;
 	rebaseFiles(copy, m_assets, dir);
-	if (!saveEffect(path, copy, error)) {
-		status("Save failed: " + error, true);
-		return;
-	}
+	if (!saveEffect(path, copy, error))
+		return failed(error);
 	// The names change for the whole history, so undo never brings back a
 	// name that leads from the old folder.
 	m_doc.rewrite([&](Effect& e) { rebaseFiles(e, m_assets, dir); });
@@ -1147,6 +1364,7 @@ void EditorApp::saveTo(const std::string& path)
 	m_assets.setBaseDir(dir);
 	m_doc.refresh();
 	status("Saved " + path);
+	return true;
 }
 
 std::string EditorApp::effectsDir() const

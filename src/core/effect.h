@@ -297,6 +297,13 @@ struct Stage {
 	bool operator==(const Stage&) const = default;
 };
 
+/// Tracks picked out under one name, to solo or address together.
+struct TrackGroup {
+	std::string name;
+	std::vector<uint32_t> tracks;	///< ids, each once
+	bool operator==(const TrackGroup&) const = default;
+};
+
 struct Effect {
 	std::string name = "Untitled";
 	float duration = 3.f;
@@ -305,6 +312,7 @@ struct Effect {
 	glm::vec3 previewBackground{ 0.07f, 0.075f, 0.09f };
 	std::vector<Track> tracks;
 	std::vector<Stage> stages;	///< in start order; none = one plain timeline
+	std::vector<TrackGroup> groups;
 	uint32_t nextId = 1;
 
 	Track* find(uint32_t id);
@@ -336,6 +344,17 @@ struct Effect {
 	void sortStages(int* follow = nullptr);
 	/// Whether sortStages would change nothing.
 	bool stagesSettled() const;
+
+	const TrackGroup* findGroup(const std::string& name) const;
+	/// Makes or replaces the group of that name. False, changing nothing,
+	/// for an empty name, no tracks or an id that is no track.
+	bool setGroup(const std::string& name, std::vector<uint32_t> ids, std::string& error);
+	bool removeGroup(const std::string& name);
+
+	/// Whether the stages are in order and the group names distinct.
+	bool settled() const;
+	/// Makes them so; `followStage` as in sortStages.
+	void settle(int* followStage = nullptr);
 
 	bool operator==(const Effect&) const = default;
 };

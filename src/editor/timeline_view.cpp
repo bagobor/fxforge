@@ -167,12 +167,53 @@ void TimelineView::drawRuler(Painter& p, const Box& r)
 	p.line({ r.x0, r.y1 }, { r.x1, r.y1 }, theme::border);
 }
 
+Box TimelineView::groupsButton() const
+{
+	const float x1 = m_area.x0 + kHeaderWidth - 6.f;
+	return { x1 - 56.f, m_area.y0 + kRulerHeight + 2.f, x1, rowsTop() - 3.f };
+}
+
+void TimelineView::showGroupMenu()
+{
+	std::vector<std::string> items;
+	m_groupMenu.clear();
+	for (const TrackGroup& g : m_app.doc().effect.groups) {
+		items.push_back(g.name);
+		m_groupMenu.push_back({ "solo-group", g.name });
+	}
+	items.push_back("Group marked tracks");
+	m_groupMenu.push_back({ "group-marked", "" });
+	items.push_back("Clear solo");
+	m_groupMenu.push_back({ "solo-clear", "" });
+	// then what each group can take: a line only where it would change something
+	const std::vector<uint32_t> selected = m_app.doc().selected();
+	for (const TrackGroup& g : m_app.doc().effect.groups) {
+		const auto in = size_t(std::count_if(selected.begin(), selected.end(),
+			[&](uint32_t id) { return std::find(g.tracks.begin(), g.tracks.end(), id) != g.tracks.end(); }));
+		if (in < selected.size()) {
+			items.push_back("Add marked to " + g.name);
+			m_groupMenu.push_back({ "group-add", g.name });
+		}
+		// taking out every member would leave nothing: that is Delete
+		if (in > 0 && in < g.tracks.size()) {
+			items.push_back("Remove marked from " + g.name);
+			m_groupMenu.push_back({ "group-remove", g.name });
+		}
+		items.push_back("Delete " + g.name);
+		m_groupMenu.push_back({ "delete-group", g.name });
+	}
+	m_app.showMenu("timeline.groups", items);
+}
+
 void TimelineView::drawStages(Painter& p, const Box& r)
 {
 	Document& doc = m_app.doc();
 	const Effect& e = doc.effect;
 	p.rect(r, theme::panelAlt);
 	p.text({ r.x0 + 8.f, r.y0, r.x0 + kHeaderWidth, r.y1 }, "STAGES", theme::dim, Align::Left, true);
+	const Box groups = groupsButton();
+	p.roundRect(groups, theme::field, theme::radius);
+	p.text(groups, "Groups", theme::text, Align::Center, true);
 	const Box c{ contentX0(), r.y0, r.x1, r.y1 };
 	p.pushClip(c);
 	if (e.stages.empty())
@@ -274,11 +315,14 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	if (row.y1 < m_area.y0 || row.y0 > m_area.y1)
 		return;
 	const bool selected = doc.sel.track == t.id;
-	const bool audible = doc.effect.audible(t);
+	const bool marked = std::find(doc.sel.marked.begin(), doc.sel.marked.end(), t.id) != doc.sel.marked.end();
+	const bool audible = m_app.shown(t);
 	const glm::vec4 col = trackColor(int(t.type()));
 
-	const glm::vec4 rowBg = selected ? glm::mix(theme::panel, theme::select, 0.35f) : (index % 2 ? theme::panelAlt : theme::panel);
+	const glm::vec4 rowBg = selected || marked ? glm::mix(theme::panel, theme::select, selected ? 0.35f : 0.25f)
+		: (index % 2 ? theme::panelAlt : theme::panel);
 	p.rect(row, rowBg);
+	if (marked) p.rect({ row.x0, row.y0, row.x0 + 3.f, row.y1 }, theme::accent);
 	p.line({ row.x0, row.y1 - 0.5f }, { row.x1, row.y1 - 0.5f }, theme::border);
 
 	// header: type chip, name, enable and solo toggles
@@ -290,8 +334,13 @@ void TimelineView::drawTrack(Painter& p, const Track& t, int index)
 	const Box en = toggleBox(row, 1), so = toggleBox(row, 0);
 	p.roundRect(en, t.enabled ? theme::withAlpha(theme::accent, 0.85f) : theme::field, theme::radius);
 	p.text(en, "E", t.enabled ? theme::bg : theme::dim, Align::Center, true);
-	p.roundRect(so, t.solo ? glm::vec4(0.95f, 0.85f, 0.3f, 1.f) : theme::field, theme::radius);
-	p.text(so, "S", t.solo ? theme::bg : theme::dim, Align::Center, true);
+	// lit by the view solo; a solo saved in the file (set in the inspector)
+	// keeps an outline, or the rows it dims would have no visible cause
+	const glm::vec4 yellow(0.95f, 0.85f, 0.3f, 1.f);
+	const bool soloed = m_app.soloed(t.id);
+	p.roundRect(so, soloed ? yellow : theme::field, theme::radius);
+	if (t.solo && !soloed) p.frame(so, yellow);
+	p.text(so, "S", soloed ? theme::bg : theme::dim, Align::Center, true);
 
 	// the clip
 	p.pushClip({ contentX0(), row.y0, m_area.x1, row.y1 });
@@ -366,6 +415,10 @@ void TimelineView::mouseDown(const MouseEvent& e)
 		return;
 	}
 	if (e.pos.y < rowsTop()) {
+		if (e.button == 0 && groupsButton().contains(e.pos)) {
+			showGroupMenu();
+			return;
+		}
 		stageMouseDown(e, t);
 		return;
 	}
@@ -400,6 +453,11 @@ void TimelineView::mouseDown(const MouseEvent& e)
 		return;
 	}
 	Track& tr = doc.effect.tracks[size_t(row)];
+	// cmd-click on a name adds the track to the selection, for a group
+	if (e.button == 0 && e.mods.command() && e.pos.x < cx) {
+		m_app.command("mark", { std::to_string(tr.id) });
+		return;
+	}
 	doc.select(tr.id);
 
 	if (e.button == 1) {
@@ -417,7 +475,7 @@ void TimelineView::mouseDown(const MouseEvent& e)
 	const Box rb = rowBox(row);
 	if (e.pos.x < cx) {
 		if (toggleBox(rb, 1).contains(e.pos)) tr.enabled = !tr.enabled;
-		else if (toggleBox(rb, 0).contains(e.pos)) tr.solo = !tr.solo;
+		else if (toggleBox(rb, 0).contains(e.pos)) m_app.command("solo", { std::to_string(tr.id) });
 		return;
 	}
 
@@ -547,6 +605,13 @@ void TimelineView::menu(const std::string& id, int index)
 		const std::string& cmd = m_stageMenu[size_t(index)];
 		if (cmd == "add-stage") m_app.command(cmd, { formatNumber(m_menuTime, 4) });
 		else m_app.command(cmd, { std::to_string(m_menuStage) });
+		return;
+	}
+	if (id == "timeline.groups") {
+		if (index < 0 || index >= int(m_groupMenu.size())) return;
+		const auto [cmd, arg] = m_groupMenu[size_t(index)];
+		if (arg.empty()) m_app.command(cmd);
+		else m_app.command(cmd, { arg });
 		return;
 	}
 	if (id != "timeline.track")

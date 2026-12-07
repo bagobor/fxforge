@@ -75,6 +75,10 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   are `describe_effect`, `get_properties`, `set_properties`, `render_sheet` and so on;
   `render_frame` and `render_sheet` return the picture itself.
 - A video for a person to watch: `build/fxplay my.fxeffect --headless --record out.mov`.
+- For an effect open in an editor window, use `editor_sessions`, `editor_state`, `editor_view`,
+  `editor_capture`, `editor_apply` and `editor_action` (README, "Working in an open editor").
+  A file tool on that effect changes the file alone. To try them with no window, keep
+  `build/fxforge my.fxeffect --headless --listen` running in the background.
 - Exit codes everywhere: 0 done, 1 failed, 2 bad arguments.
 
 ## Checking a change to the code
@@ -96,6 +100,9 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   person or a screen-driving tool: start the editor in a window and click Open, the Godot
   button, or run it with `--cmd save-as`.
 - Compare the `vsd` and `classic` viewport backends with `--renderer`.
+- The live session: its requests and tools are unit tests (`tests/live_*_test.cpp`);
+  `tests/live_test.py` drives two headless editors (`ctest -R editor_live`, with the render
+  tests on). A new request goes in `src/editor/live_commands.cpp`, not in the app.
 
 ## Godot export
 

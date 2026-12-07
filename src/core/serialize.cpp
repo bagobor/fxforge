@@ -367,6 +367,11 @@ json toJson(const Effect& e)
 		}
 		out["stages"] = std::move(stages);
 	}
+	if (!e.groups.empty()) {
+		json groups = json::array();
+		for (const TrackGroup& g : e.groups) groups.push_back({ { "name", g.name }, { "tracks", g.tracks } });
+		out["groups"] = std::move(groups);
+	}
 	return out;
 }
 
@@ -436,6 +441,21 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 			e.stages.push_back(std::move(st));
 		}
 		e.sortStages();
+	}
+	// Ids that name no track are dropped, and with them groups left empty.
+	if (auto it = j.find("groups"); it != j.end() && it->is_array()) {
+		for (const json& jg : *it) {
+			if (!jg.is_object()) continue;
+			TrackGroup g;
+			get(jg, "name", g.name);
+			if (auto ids = jg.find("tracks"); ids != jg.end() && ids->is_array())
+				for (const json& id : *ids)
+					if (id.is_number_unsigned() && e.find(id.get<uint32_t>())
+						&& std::find(g.tracks.begin(), g.tracks.end(), id.get<uint32_t>()) == g.tracks.end())
+						g.tracks.push_back(id.get<uint32_t>());
+			if (!g.tracks.empty()) e.groups.push_back(std::move(g));
+		}
+		e.settle();
 	}
 	get(j, "nextId", e.nextId);
 	e.nextId = std::max(e.nextId, maxId + 1);

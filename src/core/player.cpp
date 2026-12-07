@@ -236,6 +236,13 @@ bool EffectPlayer::nextStage()
 	return true;
 }
 
+bool EffectPlayer::shown(const Track& t) const
+{
+	if (!m_effect) return false;
+	if (m_viewSolo.empty()) return m_effect->audible(t);
+	return t.enabled && std::find(m_viewSolo.begin(), m_viewSolo.end(), t.id) != m_viewSolo.end();
+}
+
 void EffectPlayer::seekStage(int index)
 {
 	if (!m_effect || index < 0 || index >= int(m_effect->stages.size())) return;
@@ -345,7 +352,7 @@ void EffectPlayer::fireEvents(float from, float to)
 	if (!m_onEvent || !m_effect) return;
 	for (const Track& t : m_effect->tracks) {
 		const auto* ev = t.as<EventTrackData>();
-		if (!ev || !m_effect->audible(t)) continue;
+		if (!ev || !shown(t)) continue;
 		for (const EventKey& k : ev->events) {
 			const float et = t.start + k.time;
 			if (k.time < 0.f || et >= t.end) continue;
@@ -364,7 +371,7 @@ void EffectPlayer::updateSounds()
 		const auto* snd = t.as<SoundTrackData>();
 		if (!snd) continue;
 		TrackState& s = state(t);
-		const bool live = m_playing && m_effect->audible(t) && !snd->file.empty();
+		const bool live = m_playing && shown(t) && !snd->file.empty();
 		// A sound running through the loop keeps one voice: no second voice
 		// fades in, and the one playing stays at full gain.
 		const bool through = fading && soundRunsThroughLoop(t, m_fade.head, m_fade.end);
@@ -480,6 +487,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 		}
 	}
 	m_problems.clear();
+	// A deleted track leaves the view solo; the last one going ends it.
+	std::erase_if(m_viewSolo, [&](uint32_t id) { return !m_effect->find(id); });
 	// drives of tracks gone or renamed away from the driving name end
 	for (auto it = m_drives.begin(); it != m_drives.end();) {
 		const Track* t = m_effect->find(it->first);
@@ -520,7 +529,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	std::vector<ParticleVisual> scratch;
 	std::vector<float> afterJump;
 	for (const Track& t : m_effect->tracks) {
-		if (!m_effect->audible(t)) continue;
+		if (!shown(t)) continue;
 		const bool mainOn = t.contains(m_time);
 		const bool headOn = fading && t.contains(headAt);
 		if (!mainOn && !headOn) continue;

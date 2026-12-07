@@ -57,6 +57,10 @@ void usage()
 		"  --width W --height H window size (default 1440x900)\n"
 		"  --renderer NAME      viewport backend: vsd (the default) or classic\n"
 		"  --mute               no audio\n"
+		"  --listen             let local clients (fxtool's editor_* tools) read and\n"
+		"                       change the open effect; on in a window that stays\n"
+		"                       open. With --headless and no --frames: until killed\n"
+		"  --no-listen          do not\n"
 		"  --no-dialogs         the editor's own menus in place of the system's file\n"
 		"                       dialogs (timed and headless runs never show one)\n"
 		"  --validation         enable the Vulkan validation layers\n"
@@ -101,6 +105,8 @@ int main(int argc, char** argv)
 		else if (a == "--validation") o.validation = true;
 		else if (a == "--headless") o.headless = true;
 		else if (a == "--no-dialogs") o.noDialogs = true;
+		else if (a == "--listen") o.listen = true;
+		else if (a == "--no-listen") o.listen = false;
 		else if (a == "--scale") o.scale = float(std::atof(next()));
 		else if (a == "--record") o.record = next();
 		else if (a == "--fps") o.fps = std::atoi(next());
@@ -165,8 +171,9 @@ int main(int argc, char** argv)
 	}
 	if (!o.screenshot.empty() && o.frames <= 0)
 		o.frames = 5;
-	// offscreen there is nobody to close the window: the run is timed
-	if (o.headless && o.frames <= 0)
+	// offscreen there is nobody to close the window: the run is timed, unless
+	// clients are to talk to it; then it stays up until it is killed
+	if (o.headless && o.frames <= 0 && !o.listen.value_or(false))
 		o.frames = o.input.empty() ? 5 : 1;
 
 	fx::EditorApp app;

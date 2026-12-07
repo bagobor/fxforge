@@ -24,12 +24,16 @@ const char* const kProtocolVersions[] = { "2025-06-18", "2025-03-26", "2024-11-0
 
 const char* const kInstructions =
 	"FX Forge effects (.fxeffect files): timelines of particle, mesh, sound, event, force and collider tracks for games. "
-	"These tools read, check, change and draw them; every tool takes the file's path and edits are saved to it. "
+	"These tools read, check, change and draw them; the file tools take the file's path and save their edits to it. "
 	"A good loop: describe_effect to see the tracks, get_properties on the track to change, set_properties, then "
 	"render_sheet to look at the result over time (render_frame for one moment) and validate_effect before finishing. "
 	"get_schema lists every property of every track type. simulate_effect gives particle counts and events with no "
 	"drawing. Curves over \"life\" run over a particle's age 0..1; curves over \"time\" over the track's seconds. "
-	"Drawing needs the fxplay program and a Vulkan device; the other tools need neither.";
+	"Drawing needs the fxplay program and a Vulkan device; the other tools need neither. "
+	"For an effect the user has open in the FX Forge editor, use the editor_* tools in place of the file tools: "
+	"editor_sessions, then editor_state (tracks, groups, revision), editor_view to move the time and solo tracks, editor_capture to look, "
+	"editor_apply to edit (one undo step; pass the revision you read), and editor_action save when the file should "
+	"be written. A file tool on an open effect changes the file only: the window keeps its own copy.";
 
 std::string base64(const std::string& in)
 {

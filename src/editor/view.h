@@ -37,6 +37,10 @@ public:
 	virtual float crossfadeTime() const { return -1.f; }
 	virtual void seek(float t) = 0;		///< pauses and jumps
 	virtual bool playing() const = 0;
+	/// In the view solo: tracks picked to be looked at, not saved.
+	virtual bool soloed(uint32_t id) const = 0;
+	/// Whether the viewport draws the track and the speakers play it.
+	virtual bool shown(const Track& t) const = 0;
 	/// A context menu at the mouse; the choice comes back through
 	/// View::menu with the same id.
 	virtual void showMenu(const std::string& id, const std::vector<std::string>& items) = 0;

@@ -44,6 +44,8 @@ public:
 
 	/// Advances the view gizmo's camera turn.
 	void update(float dt);
+	/// Leaves the camera where it is, in the middle of an eased turn too.
+	void stopTurn() { m_tween.stop(); }
 	/// Turns the camera to look from an axis (eased).
 	void lookFrom(gizmo::ViewAxis axis);
 

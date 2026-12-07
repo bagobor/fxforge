@@ -88,6 +88,8 @@ jobs:
           # one undo step per keyed edit
           xvfb-run -a cmake -DFXFORGE="$PWD/build/fxforge" -DSOURCE_DIR="$PWD" \
             -DWORK_DIR="$RUNNER_TEMP/undo_test" -P tests/undo_test.cmake
+          # two headless editors driven through fxtool
+          python3 tests/live_test.py "$PWD/build/fxforge" "$PWD/build/fxtool" "$PWD" "$RUNNER_TEMP/live_test"
 
       # The addon reads what fxtool writes: bake the samples, import them in
       # Godot's editor and read them as a game would. Godot 4.4 is the
@@ -123,6 +125,7 @@ jobs:
             -DWORK_DIR="$RUNNER_TEMP/dropdown_test" -P tests/dropdown_test.cmake
           cmake -DFXFORGE="$PWD/build/fxforge" -DSOURCE_DIR="$PWD" \
             -DWORK_DIR="$RUNNER_TEMP/undo_test" -P tests/undo_test.cmake
+          python3 tests/live_test.py "$PWD/build/fxforge" "$PWD/build/fxtool" "$PWD" "$RUNNER_TEMP/live_test"
 
       - name: Upload screenshots
         if: always() && runner.os != 'Windows'

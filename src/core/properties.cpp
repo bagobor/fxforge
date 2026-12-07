@@ -223,6 +223,11 @@ std::vector<Property> effectProperties(Effect& e)
 		b.flag("loop", "loop", &s.loop);
 		b.num("crossfade", "crossfade", &s.crossfade, 0.f, 300.f, 0.05f);
 	}
+	for (size_t i = 0; i < e.groups.size(); ++i) {
+		b.prefix = "group" + std::to_string(i) + ".";
+		b.section("Group " + std::to_string(i + 1));
+		b.text("name", "name", &e.groups[i].name);
+	}
 	return props;
 }
 

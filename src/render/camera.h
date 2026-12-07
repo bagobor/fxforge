@@ -19,6 +19,7 @@ struct OrbitCamera {
 	float distance = 7.f;
 	float fov = 45.f;		///< vertical, degrees
 	float nearZ = 0.05f, farZ = 500.f;
+	static constexpr float kMinDistance = 0.3f, kMaxDistance = 200.f;
 
 	glm::vec3 position() const
 	{
@@ -47,7 +48,7 @@ struct OrbitCamera {
 		const float perPixel = 2.f * distance * std::tan(glm::radians(fov) * 0.5f) / std::max(viewHeightPx, 1.f);
 		target += (-dx * right + dy * up) * perPixel;
 	}
-	void zoom(float steps) { distance = std::clamp(distance * std::pow(0.88f, steps), 0.3f, 200.f); }
+	void zoom(float steps) { distance = std::clamp(distance * std::pow(0.88f, steps), kMinDistance, kMaxDistance); }
 	/// Frames a box.
 	void frame(const glm::vec3& mn, const glm::vec3& mx)
 	{

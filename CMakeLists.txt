@@ -77,6 +77,7 @@ add_library(fxcore STATIC
 	src/core/view_gizmo.h src/core/view_gizmo.cpp
 	src/core/inspect.h src/core/inspect.cpp
 	src/core/process.h src/core/process.cpp
+	src/core/live_ipc.h src/core/live_ipc.cpp
 	src/core/version.h
 	src/core/video.h src/core/video.cpp
 	src/core/godot_export.h src/core/godot_export.cpp
@@ -85,6 +86,9 @@ target_include_directories(fxcore PUBLIC src)
 target_include_directories(fxcore SYSTEM PRIVATE
 	${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})
 target_link_libraries(fxcore PUBLIC glm::glm nlohmann_json::nlohmann_json)
+if(WIN32)
+	target_link_libraries(fxcore PUBLIC ws2_32 advapi32)	# live_ipc's sockets and their folder's access list
+endif()
 target_compile_definitions(fxcore PUBLIC GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(APPLE)
 	target_link_libraries(fxcore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
@@ -104,6 +108,7 @@ endif()
 add_executable(fxtool
 	src/tool/main.cpp
 	src/tool/tools.h src/tool/tools.cpp
+	src/tool/live_tools.h src/tool/live_tools.cpp
 	src/tool/mcp.cpp)
 target_link_libraries(fxtool PRIVATE fxcore)
 fx_utf8_paths(fxtool)
@@ -137,6 +142,13 @@ if(FXFORGE_BUILD_TESTS)
 		tests/godot_export_test.cpp
 		tests/text_edit_test.cpp
 		tests/utf8_path_test.cpp
+		tests/live_commands_test.cpp
+		tests/live_ipc_test.cpp
+		tests/live_tools_test.cpp
+		src/tool/tools.h src/tool/tools.cpp
+		src/tool/live_tools.h src/tool/live_tools.cpp
+		src/editor/editor_state.h src/editor/editor_state.cpp
+		src/editor/live_commands.h src/editor/live_commands.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
@@ -288,6 +300,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/main.cpp
 		src/editor/editor_app.h src/editor/editor_app.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
+		src/editor/live_commands.h src/editor/live_commands.cpp
 		src/editor/view.h
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp
@@ -354,6 +367,13 @@ if(FXFORGE_BUILD_EDITOR)
 		add_test(NAME editor_undo
 			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/undo_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/undo_test.cmake)
+		# two headless editors driven through fxtool
+		find_package(Python3 COMPONENTS Interpreter)
+		if(Python3_FOUND)
+			add_test(NAME editor_live
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/live_test.py $<TARGET_FILE:fxforge>
+					$<TARGET_FILE:fxtool> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/live_test)
+		endif()
 		if(FXFORGE_HOT_RELOAD)
 			add_executable(image_diff tests/image_diff.cpp)
 			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})
