@@ -54,12 +54,29 @@ struct ParticleBatch {
 	size_t first = 0, count = 0;	///< into RenderList::particles
 };
 
+/// One decal to project.
+struct DecalDraw {
+	uint32_t trackId = 0;
+	std::string texture;
+	glm::mat4 world{ 1.f };	///< the unit box (-0.5 .. 0.5) to the world; projects along its -Y
+	glm::vec4 color{ 1.f };	///< alpha includes the track envelope
+	BlendMode blend = BlendMode::Alpha;
+	int tilesX = 1, tilesY = 1;
+	float frame = 0.f;		///< a whole tile of the atlas
+	float erosion = 0.f;
+	float softEdge = 0.1f;
+	bool lit = false;
+	bool meshes = true;
+	float maxSlope = 70.f;	///< degrees
+};
+
 /// Everything to draw for an effect at one time, in the order of its tracks.
 struct RenderList {
 	std::vector<MeshDraw> meshes;
 	std::vector<glm::mat4> joints;
 	std::vector<ParticleVisual> particles;
 	std::vector<ParticleBatch> batches;
+	std::vector<DecalDraw> decals;
 
 	void clear()
 	{
@@ -67,6 +84,7 @@ struct RenderList {
 		joints.clear();
 		particles.clear();
 		batches.clear();
+		decals.clear();
 	}
 };
 

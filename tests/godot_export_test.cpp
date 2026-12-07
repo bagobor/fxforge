@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include "core/video.h"
 #include "core/godot_export.h"
 #include "core/model.h"
 #include "core/player.h"
@@ -438,4 +439,146 @@ TEST_CASE("half floats are the default and halve the data")
 	CHECK(a.w == doctest::Approx(c.w).epsilon(0.002));
 	options.fps = 0.f;
 	CHECK_FALSE(bakeForGodot(e, assets, "t", options, half, error));
+}
+
+TEST_CASE("a decal is baked as samples of its box, with a picture per tile it shows")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Decal, "mark");
+	t.end = 1.f;
+	t.tint = ColorCurve(glm::vec4(1.f, 0.5f, 0.25f, 0.8f));
+	t.transform.position = Vec3Curve(glm::vec3(1.f, 0.f, 2.f));
+	t.transform.scale = Vec3Curve(glm::vec3(2.f, 1.f, 1.f));
+	DecalTrackData& d = *t.as<DecalTrackData>();
+	d.size = { 2.f, 1.f, 3.f };
+	d.tilesX = 2;
+	d.tilesY = 2;
+	d.frame.keys = { { 0.f, 1.f, Interp::Step }, { 0.5f, 3.f, Interp::Step } };
+	d.erosion = FloatCurve(0.5f);
+
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 1);
+	const json& j = b.manifest["tracks"][0];
+	CHECK(j["type"] == "decal");
+	CHECK(j["glow"] == false);
+	REQUIRE(j["textures"].size() == 2);	// tiles 1 and 3, no others
+	for (const json& file : j["textures"])
+		CHECK(std::any_of(b.files.begin(), b.files.end(), [&](const GodotExportFile& f) { return f.name == file.get<std::string>(); }));
+
+	const int count = j["samples"]["count"], stride = j["samples"]["stride"];
+	CHECK(count == 31);
+	REQUIRE(stride == 15);
+	std::vector<float> first(static_cast<size_t>(stride)), last(static_cast<size_t>(stride));
+	const size_t at = j["samples"]["offset"];
+	std::memcpy(first.data(), b.block.data() + at, size_t(stride) * sizeof(float));
+	std::memcpy(last.data(), b.block.data() + at + size_t(stride * (count - 1)) * sizeof(float), size_t(stride) * sizeof(float));
+	CHECK(first[0] == doctest::Approx(1.f));	// position
+	CHECK(first[2] == doctest::Approx(2.f));
+	CHECK(first[6] == doctest::Approx(1.f));	// quaternion w
+	CHECK(first[7] == doctest::Approx(4.f));	// size times scale
+	CHECK(first[9] == doctest::Approx(3.f));
+	CHECK(first[13] == doctest::Approx(0.8f));	// alpha
+	CHECK(first[14] == 0.f);	// the first of the two pictures
+	CHECK(last[14] == 1.f);
+
+	// what Godot's decals cannot do is said, not dropped in silence
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("erosion") != std::string::npos; }));
+}
+
+TEST_CASE("an additive decal glows, and a multiplying one is warned about")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.addTrack(TrackType::Decal, "glow").blend = BlendMode::Additive;
+	e.addTrack(TrackType::Decal, "stain").blend = BlendMode::Multiply;
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 2);
+	CHECK(b.manifest["tracks"][0]["glow"] == true);
+	CHECK(b.manifest["tracks"][1]["glow"] == false);
+	// the same texture, but the glow's picture is premultiplied: its own file
+	CHECK(b.manifest["tracks"][0]["textures"][0] != b.manifest["tracks"][1]["textures"][0]);
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("multiply") != std::string::npos; }));
+}
+
+// Godot's decals have no mirroring of their own: a mirrored box is a turned one
+// with a mirrored picture.
+TEST_CASE("a mirrored decal gets a mirrored picture")
+{
+	Effect e;
+	e.duration = 1.f;
+	Track& plain = e.addTrack(TrackType::Decal, "plain");
+	plain.as<DecalTrackData>()->texture = "billow";
+	Track& mirrored = e.addTrack(TrackType::Decal, "mirrored");
+	mirrored.as<DecalTrackData>()->texture = "billow";
+	mirrored.transform.scale = Vec3Curve(glm::vec3(-1.f, 1.f, 1.f));
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 2);
+	auto picture = [&](int track) {
+		const std::string name = b.manifest["tracks"][size_t(track)]["textures"][0];
+		const auto it = std::find_if(b.files.begin(), b.files.end(), [&](const GodotExportFile& f) { return f.name == name; });
+		REQUIRE(it != b.files.end());
+		return it->bytes;
+	};
+	AssetCache decode;
+	auto pixels = [&](int track) {
+		const fs::path file = scratch(track == 0 ? "decal_plain.png" : "decal_mirrored.png");
+		const std::vector<uint8_t> png = picture(track);
+		std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+		const auto image = decode.texture(file.string());
+		REQUIRE(image);
+		return *image;
+	};
+	const auto straight = pixels(0), flipped = pixels(1);
+	REQUIRE(straight.width == flipped.width);
+	REQUIRE(straight.rgba.size() == flipped.rgba.size());
+	CHECK(straight.rgba != flipped.rgba);
+	std::vector<uint8_t> back = flipped.rgba;
+	for (size_t row = 0; row < back.size(); row += size_t(flipped.width) * 4)
+		for (size_t x = 0; x < size_t(flipped.width); ++x)
+			std::memcpy(&back[row + x * 4], &flipped.rgba[row + (size_t(flipped.width) - 1 - x) * 4], 4);
+	CHECK((back == straight.rgba));
+}
+
+TEST_CASE("every way a decal changes in Godot is warned about, and the right way")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.addTrack(TrackType::Decal, "hard").blend = BlendMode::Cutout;
+	e.addTrack(TrackType::Decal, "pre").blend = BlendMode::Premultiplied;
+	const fs::path tiny = scratch("tiny_decal.png");
+	const std::vector<uint8_t> png = encodePng(std::vector<uint8_t>(2 * 2 * 4, 255), 2, 2);
+	std::ofstream(tiny, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+	DecalTrackData& d = *e.addTrack(TrackType::Decal, "fine").as<DecalTrackData>();
+	d.texture = tiny.string();
+	d.tilesX = 8;
+	const GodotBundle b = bake(e);
+	auto warned = [&](const char* track, const char* about) {
+		return std::any_of(b.warnings.begin(), b.warnings.end(), [&](const std::string& w) {
+			return w.rfind(std::string(track) + ":", 0) == 0 && w.find(about) != std::string::npos;
+		});
+	};
+	CHECK(warned("hard", "cutout"));
+	CHECK(warned("pre", "premultiplied"));
+	CHECK(warned("fine", "fewer pixels than"));
+}
+
+// Godot fades by (cos + 1) / 2, so 0.5 is where a wall stops taking the decal.
+TEST_CASE("a decal with a slope limit leaves walls clean in Godot")
+{
+	Effect e;
+	e.duration = 1.f;
+	for (float slope : { 0.f, 70.f, 89.f, 90.f })
+		e.addTrack(TrackType::Decal, std::to_string(int(slope))).as<DecalTrackData>()->maxSlope = slope;
+	const GodotBundle b = bake(e);
+	REQUIRE(b.manifest["tracks"].size() == 4);
+	for (size_t i = 0; i < 3; ++i) {
+		const float fade = b.manifest["tracks"][i]["normalFade"];
+		CHECK(fade >= 0.5f);
+		CHECK(fade < 1.f);
+	}
+	CHECK(b.manifest["tracks"][3]["normalFade"] == 0.f);	// no limit: Godot fades nothing at 0
 }

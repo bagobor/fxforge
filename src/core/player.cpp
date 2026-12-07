@@ -4,6 +4,8 @@
 
 #include <glm/gtc/constants.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <ranges>
@@ -780,6 +782,29 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 					draw.nodes.push_back(nd);
 				}
 				out.meshes.push_back(std::move(draw));
+			}
+		} else if (const auto* d = t.as<DecalTrackData>()) {
+			if (m_assets && !m_assets->texture(d->texture))
+				m_problems[t.id] = "missing " + d->texture;	// and project a plain white box
+			const int tilesX = std::clamp(d->tilesX, 1, 64), tilesY = std::clamp(d->tilesY, 1, 64);
+			for (int vi = 0; vi < voiceCount; ++vi) {
+				const float local = t.localTime(voices[vi].time);
+				DecalDraw draw;
+				draw.trackId = t.id;
+				draw.texture = d->texture;
+				draw.world = world * transformAt(t, local) * glm::scale(glm::mat4(1.f), d->size);
+				draw.color = tintAt(local);
+				draw.color.a *= voices[vi].weight;
+				draw.blend = t.blend;
+				draw.tilesX = tilesX;
+				draw.tilesY = tilesY;
+				draw.frame = float(atlasTile(d->frame.eval(local), tilesX * tilesY));
+				draw.erosion = unitOrZero(d->erosion.eval(local));
+				draw.softEdge = d->softEdge;
+				draw.lit = d->lit;
+				draw.meshes = d->meshes;
+				draw.maxSlope = d->maxSlope;
+				out.decals.push_back(std::move(draw));
 			}
 		} else if (const auto* snd = t.as<SoundTrackData>()) {
 			if (m_assets && !snd->file.empty() && !fileExists(m_assets->resolve(snd->file)))

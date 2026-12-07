@@ -6,7 +6,7 @@ Notes for AI agents (and scripts) working in this repository. People should star
 ## What is here
 
 FX Forge is a game effects editor in C++20. An effect is a `.fxeffect` JSON file: tracks
-(particles, meshes, sounds, events, forces, colliders) on one timeline, optionally split into
+(particles, meshes, sounds, events, forces, colliders, decals) on one timeline, optionally split into
 stages. Three programs are built:
 
 | Program | What it is for | Needs |

@@ -10,6 +10,7 @@ extends SceneTree
 ## With play=1 it plays from the first time to each next one instead of
 ## seeking, so loops and stages are gone through as a game would; the times
 ## are then seconds played, and next=5,7 calls next_stage() after those frames.
+## ground=1 puts a floor at y = 0, for decals to land on.
 
 func _initialize() -> void:
 	_run()
@@ -69,6 +70,16 @@ func _run() -> void:
 	camera.look_at_from_position(
 			target + view[3] * Vector3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)), target)
 	camera.make_current()
+
+	if args.get("ground", "0") == "1":
+		var floor_mesh := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(20, 20)
+		var grey := StandardMaterial3D.new()
+		grey.albedo_color = Color(0.25, 0.25, 0.27)
+		plane.material = grey
+		floor_mesh.mesh = plane
+		root.add_child(floor_mesh)
 
 	var fx := FxEffect.new()
 	fx.autoplay = false

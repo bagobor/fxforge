@@ -312,6 +312,8 @@ func _build() -> void:
 				_build_particles(state)
 			"mesh":
 				_build_mesh(state)
+			"decal":
+				_build_decal(state)
 			"sound":
 				_build_sound(state)
 		_tracks.append(state)
@@ -678,6 +680,8 @@ func _apply() -> void:
 				_apply_particles(state, fading, u, head)
 			"mesh":
 				_apply_mesh(state, fading, u, head)
+			"decal":
+				_apply_decal(state, fading, u, head)
 			"sound":
 				_apply_sound(state, fading, u, head)
 
@@ -786,6 +790,69 @@ func _apply_mesh(state: Dictionary, fading: bool, u: float, head: float) -> void
 			material.set_shader_parameter("fx_emissive", Vector4(glow.r, glow.g, glow.b, unlit))
 			material.set_shader_parameter("fx_gamma", _gamma_for(state.blend))
 			material.set_shader_parameter("fx_light", light_direction)
+
+
+# ---- decals -------------------------------------------------------------------
+
+## A Godot Decal lands on whatever the scene has under it, lit as the scene
+## lights it; additive and screen tracks become its emission.
+func _build_decal(state: Dictionary) -> void:
+	var t: Dictionary = state.t
+	state.samples = effect.floats[state.slot] if state.slot < effect.floats.size() else PackedFloat32Array()
+	state.count = int(t.samples.count) if t.has("samples") else 0
+	var textures: Array[Texture2D] = []
+	for file: String in t.get("textures", []):
+		textures.append(effect.resource_for(file) as Texture2D)
+	state.textures = textures
+
+
+func _decal_voice(state: Dictionary, index: int) -> Dictionary:
+	while state.voices.size() <= index:
+		var decal := Decal.new()
+		decal.visible = false
+		decal.normal_fade = float(state.t.get("normalFade", 0.3))
+		decal.albedo_mix = 0.0 if state.t.get("glow", false) else 1.0
+		decal.sorting_offset = float(state.slot) * 0.002
+		add_child(decal, false, Node.INTERNAL_MODE_BACK)
+		state.voices.append({"nodes": [decal]})
+	return state.voices[index]
+
+
+func _apply_decal(state: Dictionary, fading: bool, u: float, head: float) -> void:
+	var t: Dictionary = state.t
+	var draws: Array = []	# [time, weight]
+	if _contains(t, _time):
+		draws.append([_time, 1.0 - u if fading else 1.0])
+	if fading and _contains(t, head):
+		draws.append([head, u])
+	for i in maxi(draws.size(), state.voices.size()):
+		if i >= draws.size() or state.count <= 0 or state.textures.is_empty():
+			if i < state.voices.size():
+				(state.voices[i].nodes[0] as Decal).visible = false
+			continue
+		var decal := _decal_voice(state, i).nodes[0] as Decal
+		var at := clampf((float(draws[i][0]) - float(t.start)) * _fps, 0.0, float(state.count - 1))
+		var a := int(at) * 15
+		var b := mini(int(at) + 1, state.count - 1) * 15
+		var s := at - floorf(at)
+		var n: PackedFloat32Array = state.samples
+		var origin := Vector3(n[a], n[a + 1], n[a + 2]).lerp(Vector3(n[b], n[b + 1], n[b + 2]), s)
+		var turn := Quaternion(n[a + 3], n[a + 4], n[a + 5], n[a + 6]).normalized().slerp(
+				Quaternion(n[b + 3], n[b + 4], n[b + 5], n[b + 6]).normalized(), s)
+		var colour := Color(n[a + 10], n[a + 11], n[a + 12], n[a + 13]).lerp(
+				Color(n[b + 10], n[b + 11], n[b + 12], n[b + 13]), s)
+		colour *= tint
+		colour.a *= float(draws[i][1])
+		decal.size = Vector3(n[a + 7], n[a + 8], n[a + 9]).lerp(Vector3(n[b + 7], n[b + 8], n[b + 9]), s)
+		decal.transform = Transform3D(Basis(turn), origin)
+		decal.visible = colour.a > 0.001
+		var texture: Texture2D = state.textures[clampi(int(n[a + 14]), 0, state.textures.size() - 1)]
+		decal.texture_albedo = texture
+		decal.modulate = colour
+		if t.get("glow", false):
+			# emission takes no alpha from the modulate: dim its energy instead
+			decal.texture_emission = texture
+			decal.emission_energy = colour.a
 
 
 # ---- sound --------------------------------------------------------------------

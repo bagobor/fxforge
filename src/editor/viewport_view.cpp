@@ -208,6 +208,14 @@ void addCollider(std::vector<LineVertex>& out, const glm::mat4& m, const Collide
 	}
 }
 
+/// A decal's box, and which way it projects.
+void addDecal(std::vector<LineVertex>& out, const glm::mat4& m, const DecalTrackData& d, const glm::vec4& c)
+{
+	const glm::vec3 half = glm::max(d.size, glm::vec3(0.f)) * 0.5f;
+	addBox(out, m, half, c);
+	addArrow(out, m, { 0.f, half.y, 0.f }, { 0.f, -half.y, 0.f }, theme::withAlpha(c, c.a * 0.6f));
+}
+
 } // namespace
 
 std::vector<LineVertex> ViewportView::gizmos()
@@ -232,6 +240,8 @@ std::vector<LineVertex> ViewportView::gizmos()
 			addForce(out, m, *f, { 0.45f, 0.8f, 1.f, alpha });
 		else if (const auto* c = t.as<ColliderTrackData>())
 			addCollider(out, m, *c, { 0.55f, 1.f, 0.6f, alpha });
+		else if (const auto* d = t.as<DecalTrackData>())
+			addDecal(out, m, *d, { 0.85f, 0.6f, 1.f, alpha });
 	}
 	return out;
 }
@@ -319,6 +329,10 @@ std::vector<ViewportView::ShapeHandle> ViewportView::shapeHandles(Track& t)
 	if (const auto* c = t.as<ColliderTrackData>()) {
 		if (c->shape == ColliderShape::Sphere) radius("collider.radius", c->radius);
 		if (c->shape == ColliderShape::Box) box("collider.size", c->size);
+		return out;
+	}
+	if (const auto* d = t.as<DecalTrackData>()) {
+		box("decal.size", d->size);
 		return out;
 	}
 	// baked tracks play their cache: their source shape is read only here

@@ -87,6 +87,9 @@ func _named(baked: Resource) -> Array[String]:
 		for key: String in ["texture", "mesh", "scene", "file"]:
 			if track.has(key) and not names.has(track[key]):
 				names.append(track[key])
+		for file: String in track.get("textures", []):
+			if not names.has(file):
+				names.append(file)
 	return names
 
 
@@ -115,7 +118,7 @@ func _read(path: String) -> void:
 					var format := data.get_image().get_format()
 					_check(format == (Image.FORMAT_RGBAH if track.data.format == "rgbah" else Image.FORMAT_RGBAF),
 							what + " frames keep their float format")
-			"mesh":
+			"mesh", "decal":
 				_check(baked.floats[i].size() == int(track.samples.count) * int(track.samples.stride),
 						what + " has a sample per frame")
 			"sound":

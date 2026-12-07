@@ -68,6 +68,15 @@ bool growBounds(const RenderList& list, glm::vec3& mn, glm::vec3& mx)
 			any = true;
 		}
 	}
+	// a decal's picture, flat across the middle of its box
+	for (const DecalDraw& d : list.decals) {
+		for (int i = 0; i < 4; ++i) {
+			const glm::vec3 w = glm::vec3(d.world * glm::vec4((i & 1) ? 0.5f : -0.5f, 0.f, (i & 2) ? 0.5f : -0.5f, 1.f));
+			mn = glm::min(mn, w);
+			mx = glm::max(mx, w);
+		}
+		any = true;
+	}
 	return any;
 }
 

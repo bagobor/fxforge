@@ -8,6 +8,8 @@
 //                        opaque or depth only (the blend comes from the
 //                        renderer, as an override)
 //   particle             sprites: two triangles per instance
+//   decal                a mesh (or the ground square) drawn again, showing a
+//                        texture projected from a box; an instance per decal
 //   particleMesh         a model drawn once per particle
 //   meshShadow           meshes into another renderer's cube shadow maps, one
 //   particleMeshShadow   face per draw (the view pushed); *MV: every face in
@@ -269,6 +271,98 @@ float4 meshFS(MeshOut i) : SV_Target
     }
     rgb = rolloff(rgb + emissive.rgb);
     return blendOutput(float4(rgb, base.a), info.y);
+}
+
+// ---------------------------------------------------------------- decals
+
+// How far a decal's surface is pulled towards the camera, as a share of the
+// distance: enough to win the depth test against the surface it lies on,
+// whichever pass wrote that.
+static const float kDecalPull = 0.001;
+
+struct DecalIn
+{
+    // per vertex, of what receives the decal
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+    uint4 joints : BLENDINDICES;
+    float4 weights : BLENDWEIGHT;
+    // per instance
+    float4 row0 : DECAL0;    // rows of world -> the decal's unit box
+    float4 row1 : DECAL1;
+    float4 row2 : DECAL2;
+    float4 color : DECAL3;
+    float4 params : DECAL4;  // x: blend mode, +8 when lit, y: erosion, z: edge width, w: cos(max slope)
+    float4 tile : DECAL5;    // xy: the tile's corner, zw: its size, in texture space
+};
+struct DecalOut
+{
+    float4 pos : SV_Position;
+    float3 normal : NORMAL;
+    float3 world : WORLD;
+    nointerpolation float4 row0 : ROW0;
+    nointerpolation float4 row1 : ROW1;
+    nointerpolation float4 row2 : ROW2;
+    nointerpolation float4 color : COLOR;
+    nointerpolation float4 params : PARAMS;
+    nointerpolation float4 tile : TILE;
+};
+
+[shader("vertex")]
+[Pass("decal")]
+DecalOut decalVS(DecalIn i)
+{
+    float4x4 m = mul(meshModel(), skinMatrix(i.joints, i.weights));
+    float4 world = mul(m, float4(i.pos, 1.0));
+    DecalOut o;
+    o.normal = mul((float3x3)m, i.normal);
+    o.world = world.xyz;
+    o.row0 = i.row0;
+    o.row1 = i.row1;
+    o.row2 = i.row2;
+    o.color = i.color;
+    o.params = i.params;
+    o.tile = i.tile;
+    o.pos = mul(cam.viewProj, float4(lerp(world.xyz, cam.camPos.xyz, kDecalPull), 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("decal")]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 decalFS(DecalOut i) : SV_Target
+{
+    float4 world = float4(i.world, 1.0);
+    float3 p = float3(dot(i.row0, world), dot(i.row1, world), dot(i.row2, world));
+    if (any(abs(p) > float3(0.5)))
+        discard;
+    int packed = int(i.params.x + 0.5);
+    int mode = packed & 7;
+
+    float3 n = normalize(i.normal);
+    float3 v = normalize(cam.camPos.xyz - i.world);
+    if (dot(n, v) < 0.0) n = -n;  // double-sided
+    // Surfaces turned too far from the projector would only get a smear.
+    float facing = dot(n, normalize(i.row1.xyz));
+    float fade = smoothstep(i.params.w - 0.1, i.params.w, facing);
+    // ... and the box's top and bottom end softly.
+    fade *= 1.0 - smoothstep(0.4, 0.5, abs(p.y));
+
+    float w, h;
+    baseTex.GetDimensions(w, h);
+    float2 inset = 0.5 / (float2(w, h) * i.tile.zw);
+    float2 uv = clamp(p.xz + 0.5, inset, 1.0 - inset);  // the texture's top is -Z
+    float4 t = baseTex.Sample(i.tile.xy + uv * i.tile.zw);
+    t.a *= eroded(t.a, i.params.y, i.params.z);
+    float4 c = t * i.color;
+    if (packed >= 8)
+        c.rgb = shade(c.rgb, n, v, 0.0);
+    c.rgb = rolloff(c.rgb);
+    c.a *= fade;
+    if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
+    return blendOutput(c, mode);
 }
 
 // ---------------------------------------------------------------- sprites

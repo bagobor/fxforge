@@ -15,6 +15,7 @@ A game effects editor. An effect is a set of tracks on one timeline:
 - **Events**: named keys with a payload string, reported to the game when playback crosses them.
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
 - **Colliders**: planes, spheres and boxes that particles bounce off.
+- **Decals**: a texture projected onto the ground and over meshes, such as a scorch mark or a rune circle. See [Decals](#decals) below.
 
 An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over. A looping sound that spans the whole loop plays straight through the seam instead of restarting each lap.
 
@@ -79,6 +80,18 @@ Forces and colliders are tracks, so they have a clip on the timeline, an animate
   - Keep inside turns a sphere or box into a container, and flips the plane.
 
 Baking a particle track records it with the forces and colliders of the effect.
+
+## Decals
+
+A decal track is a box that projects a texture down its own -Y. The picture lies in the box's XZ plane, its top towards -Z, and wraps over whatever solid thing is inside the box. The track's transform places the box (the gizmo moves, turns and scales it; the diamond handles drag its `size`), and its tint, weight, fades and blend mode apply, so an additive decal glows and a multiply one stains.
+
+- `texture`: a builtin or a file. `tiles across` and `tiles down` make it an atlas, and the `tile` curve picks one over the track's time.
+- `erosion`: a curve that dissolves the decal from its faint parts.
+- `lit`: shade it with the key light instead of showing the texture's own colour.
+- `on meshes`: off keeps it to the ground.
+- `max slope`: surfaces tilted further than this from the box's up are left clean, so a mark does not smear down a wall.
+
+In the editor and `fxplay` the receivers are the ground at y = 0 and the effect's solid meshes (full alpha, not cutout). In `fxcore` a decal is a `DecalDraw` in the render list, for the game to project onto its own world.
 
 ## Build
 
@@ -371,6 +384,7 @@ Limits of the Godot export:
 - Lit tracks use FX Forge's own simple lighting (`FxEffect.light_direction`), not the scene's lights, and cast no shadows. Glass is see-through with no refraction, as in the classic backend.
 - Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
 - Forces and colliders need no export: their work is in the recorded particles.
+- Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
 - Tested with Godot 4.7.1 on macOS (Forward+).
 
 ## For scripts and AI agents
@@ -408,7 +422,7 @@ Limits of the Godot export:
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
 - Mesh particles are drawn in their rest pose: no clips and no skinning.
-- vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows, plus mesh tracks with `glass` above 0, which vsd draws as its see-through glass (blurred by `frost` and glowing by their emissive; the arcane burst's crystals are one). Glass that fades or goes below full alpha, double-sided materials (vsd culls back faces) and meshes vsd cannot take are handed to the classic renderer, and the first glass in a scene builds a new vsd renderer. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer after vsd's frame, in the same colours as the classic backend, hidden behind vsd's solid meshes and ground but not behind its glass: what they draw behind glass shows over it, unblurred. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.
+- vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows, plus mesh tracks with `glass` above 0, which vsd draws as its see-through glass (blurred by `frost` and glowing by their emissive; the arcane burst's crystals are one). Glass that fades or goes below full alpha, double-sided materials (vsd culls back faces) and meshes vsd cannot take are handed to the classic renderer, and the first glass in a scene builds a new vsd renderer. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer after vsd's frame, in the same colours as the classic backend, hidden behind vsd's solid meshes and ground but not behind its glass: what they draw behind glass shows over it, unblurred. Decals are the exception: glass keeps them off, so a decal behind it does not show at all. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.
 - classic backend: meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
 - No HDR for effects: over-bright colours are compressed per mesh, and additive particles clip, in both backends. Under vsd they are drawn after its tonemap, in display colours, so they look as in classic.

@@ -2,7 +2,8 @@
 
 Plays effects baked by [FX Forge](../../../README.md) (`fxtool export-godot`). The effect was
 simulated when it was exported; this addon replays the recording. Pure GDScript and shaders,
-Godot 4 (tested with 4.7.1, Forward+).
+Godot 4 (tested with 4.7.1, Forward+). Decal tracks need the Forward+ or Mobile renderer:
+Compatibility draws no decals.
 
 ## Use
 
@@ -85,7 +86,7 @@ add the loader itself, as in the editor the importer reads bundles.
 | `autoplay` | Play on entering the scene (default on) |
 | `speed` | Playback speed |
 | `tint` | Multiplies every colour; its alpha fades the whole effect and its sounds |
-| `glow_gamma` | 1 to 2.2, default 1.8. Additive, screen and subtract tracks: lower is brighter. 2.2 keeps one layer over black as authored. |
+| `glow_gamma` | 1 to 2.2, default 1.8. Additive, screen and subtract tracks: lower is brighter. 2.2 keeps one layer over black as authored. Decals ignore it. |
 | `light_direction` | Towards the key light of lit tracks. Effects bring FX Forge's lighting and take none from the scene. |
 | `sounds`, `sound_bus` | Play the effect's sounds, and on which bus |
 | `preview`, `preview_time` | Play or scrub in the editor |
@@ -132,6 +133,8 @@ a JSON manifest and a block of floats. The manifest's offsets count from the blo
     the emitter's up axis.
   - `mesh`: `scene`, `clip` (`fx` when the model is animated), `samples`: fourteen floats a
     frame (position, rotation as a quaternion, scale, tint).
+  - `decal`: `textures` (one per atlas tile shown), `glow`, `normalFade`, `samples`: fifteen
+    floats a frame (position, rotation as a quaternion, size, tint, index into `textures`).
   - `sound`: `file`, `pitch`, `loop`, `volume` (a float per frame).
 
 `src/core/godot_export.h` in the FX Forge repository is the reference.

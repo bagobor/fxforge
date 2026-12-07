@@ -1,9 +1,11 @@
 #include "render/renderer3d.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -52,6 +54,16 @@ struct ParticleInstance {
 	glm::vec4 velRot;	// sprites: velocity and rotation in degrees; mesh particles: a quaternion
 	glm::vec4 extra;	// x: atlas tile, y: erosion, z: a random number per particle
 };
+
+// fx.slang's DecalIn, the per-instance part.
+struct DecalInstance {
+	glm::vec4 rows[3];	// world -> the decal's unit box
+	glm::vec4 color;
+	glm::vec4 params;	// x: blend mode, +8 when lit, y: erosion, z: edge width, w: cos(max slope)
+	glm::vec4 tile;		// corner and size, in texture space
+};
+
+constexpr uint32_t kQuadIndices = 6;
 
 bool writesDepth(BlendMode blend)
 {
@@ -108,6 +120,23 @@ const sfx::vk::VertexAttribute kParticleMeshAttributes[7] = {
 	{ "PARTICLE", 3, 1, offsetof(ParticleInstance, extra), VK_FORMAT_R32G32B32A32_SFLOAT },
 };
 
+const sfx::vk::VertexBinding kDecalBindings[2] = {
+	{ sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
+	{ sizeof(DecalInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
+};
+const sfx::vk::VertexAttribute kDecalAttributes[10] = {
+	{ "POSITION", 0, 0, offsetof(ModelVertex, pos), VK_FORMAT_R32G32B32_SFLOAT },
+	{ "NORMAL", 0, 0, offsetof(ModelVertex, normal), VK_FORMAT_R32G32B32_SFLOAT },
+	{ "BLENDINDICES", 0, 0, offsetof(ModelVertex, joints), VK_FORMAT_R16G16B16A16_UINT },
+	{ "BLENDWEIGHT", 0, 0, offsetof(ModelVertex, weights), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 0, 1, offsetof(DecalInstance, rows) + 0 * sizeof(glm::vec4), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 1, 1, offsetof(DecalInstance, rows) + 1 * sizeof(glm::vec4), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 2, 1, offsetof(DecalInstance, rows) + 2 * sizeof(glm::vec4), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 3, 1, offsetof(DecalInstance, color), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 4, 1, offsetof(DecalInstance, params), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 5, 1, offsetof(DecalInstance, tile), VK_FORMAT_R32G32B32A32_SFLOAT },
+};
+
 struct VertexLayout {
 	std::span<const sfx::vk::VertexBinding> bindings;
 	std::span<const sfx::vk::VertexAttribute> attributes;
@@ -116,6 +145,7 @@ VertexLayout vertexLayout(std::string_view technique)
 {
 	if (technique == "line") return { kLineBindings, kLineAttributes };
 	if (technique == "particle") return { kParticleBindings, kParticleAttributes };
+	if (technique == "decal") return { kDecalBindings, kDecalAttributes };
 	if (technique.starts_with("particleMesh")) return { kParticleMeshBindings, kParticleMeshAttributes };
 	return { kMeshBindings, kMeshAttributes };
 }
@@ -307,6 +337,7 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 		ensure(f.joints, f.jointsCapacity, 64 * sizeof(glm::mat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 		ensure(f.instances, f.instancesCapacity, 1024 * sizeof(ParticleInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 		ensure(f.lines, f.linesCapacity, 1024 * sizeof(LineVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+		ensure(f.decals, f.decalsCapacity, 16 * sizeof(DecalInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 		VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
 		ai.descriptorPool = m_pool;
 		ai.descriptorSetCount = 1;
@@ -314,6 +345,15 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 		vkAllocateDescriptorSets(m_dev.device, &ai, &f.set);
 		writeFrameSet(f);
 	}
+
+	ModelVertex quad[4]{};
+	for (int i = 0; i < 4; ++i) {
+		quad[i].pos = glm::vec3(i == 1 || i == 2 ? 0.5f : -0.5f, 0.f, i >= 2 ? 0.5f : -0.5f);
+		quad[i].normal = glm::vec3(0.f, 1.f, 0.f);
+	}
+	const uint32_t quadIndices[kQuadIndices] = { 0, 1, 2, 0, 2, 3 };
+	vk::uploadBuffer(m_dev, m_quadVertices, quad, sizeof(quad), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+	vk::uploadBuffer(m_dev, m_quadIndices, quadIndices, sizeof(quadIndices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 
 	const uint8_t white[4 * 4 * 4] = {
 		255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
@@ -400,6 +440,7 @@ bool Renderer3D::createPipelines(std::string& error)
 	m_lineLayout = layout("line");
 	m_meshLayout = layout("mesh");
 	m_particleLayout = layout("particle");
+	m_decalLayout = layout("decal");
 
 	// lines, and the ground square another renderer drew (depth, no colour)
 	m_linePipe = makePipeline("line", int(BlendMode::Alpha), false, true);
@@ -412,6 +453,9 @@ bool Renderer3D::createPipelines(std::string& error)
 	// particles
 	for (int i = 0; i < kBlendModeCount; ++i)
 		m_particlePipe[i] = makePipeline("particle", i, writesDepth(BlendMode(i)));
+	// decals lie on what is there: they never write depth, cutout ones included
+	for (int i = 0; i < kBlendModeCount; ++i)
+		m_decalPipe[i] = makePipeline("decal", i, false);
 	// mesh particles. The see-through modes only test depth. Alpha mesh
 	// particles at full alpha are solid and hide each other by it, in a
 	// pipeline of their own.
@@ -419,13 +463,13 @@ bool Renderer3D::createPipelines(std::string& error)
 		m_particleMeshPipe[i] = makePipeline("particleMesh", i, writesDepth(BlendMode(i)));
 	m_particleMeshSolid = makePipeline("particleMesh", int(BlendMode::Alpha), true);
 
-	bool ok = m_lineLayout && m_meshLayout && m_particleLayout
+	bool ok = m_lineLayout && m_meshLayout && m_particleLayout && m_decalLayout
 		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth;
 	for (int i = 0; i < kBlendModeCount; ++i)
-		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i];
+		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i] && m_decalPipe[i];
 	if (!ok) {
 		error = "pipeline creation failed:";
-		for (const char* t : { "line", "mesh", "particle", "particleMesh" })
+		for (const char* t : { "line", "mesh", "decal", "particle", "particleMesh" })
 			if (!m_fxMain->pass(t))
 				error += std::string(" no technique '") + t + "' in the package;";
 		error += " " + m_fxMain->error();
@@ -440,8 +484,8 @@ void Renderer3D::destroyPipelines()
 	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth })
 		*p = VK_NULL_HANDLE;
 	for (int i = 0; i < kBlendModeCount; ++i)
-		m_meshPipe[i] = m_particlePipe[i] = m_particleMeshPipe[i] = VK_NULL_HANDLE;
-	m_lineLayout = m_meshLayout = m_particleLayout = VK_NULL_HANDLE;
+		m_meshPipe[i] = m_particlePipe[i] = m_particleMeshPipe[i] = m_decalPipe[i] = VK_NULL_HANDLE;
+	m_lineLayout = m_meshLayout = m_particleLayout = m_decalLayout = VK_NULL_HANDLE;
 	m_fxMain.reset();	// owns the pipelines and their layouts
 }
 
@@ -629,6 +673,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	m_frame = m_ctx->frameIndex();
 	FrameData& f = m_frames[m_frame];
 	m_meshCmds.clear();
+	m_glassCmds.clear();
 	m_particleCmds.clear();
 	m_particleParts.clear();
 	m_drawCalls = 0;
@@ -700,8 +745,23 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 			if (nd.mesh < 0 || nd.mesh >= int(m.meshes.size()))
 				continue;
 			const bool depthOnly = frame.skipNode && frame.skipNode(mi, ni);
-			if (depthOnly && !(frame.depthOnlyNode && frame.depthOnlyNode(mi, ni)))
+			if (depthOnly && !(frame.depthOnlyNode && frame.depthOnlyNode(mi, ni))) {
+				// the other renderer's glass: only the decals need to know of it
+				if (!list.decals.empty())
+					for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
+						MeshCmd c{};
+						c.model = g;
+						c.prim = &p;
+						c.world = nd.world;
+						c.jointOffset = p.skinned && nd.jointOffset >= 0 && nd.jointCount > 0 ? nd.jointOffset : -1;
+						c.jointCount = c.jointOffset >= 0 ? nd.jointCount : 0;
+						c.blend = BlendMode::Alpha;
+						c.depthOnly = true;
+						c.texture = m_white->set;
+						m_glassCmds.push_back(c);
+					}
 				continue;
+			}
 			for (const ModelPrimitive& p : m.meshes[nd.mesh].primitives) {
 				MeshCmd c{};
 				c.model = g;
@@ -726,6 +786,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 					c.texture = g->images[mat->baseColorImage]->set;
 				const glm::vec4 centre = ubo.viewProj * nd.world * glm::vec4((m.boundsMin + m.boundsMax) * 0.5f, 1.f);
 				c.depth = centre.w;
+				// A cutout's holes would catch the decal in mid-air: leave it out.
+				c.receivesDecals = c.blend != BlendMode::Cutout && (c.opaque || depthOnly);
 				m_meshCmds.push_back(c);
 			}
 		}
@@ -737,6 +799,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		if (!a.opaque) return a.depth > b.depth;
 		return false;
 	});
+
+	prepareDecals(frame, f);
 
 	// particles
 	const size_t instBytes = std::max<size_t>(list.particles.size(), 1) * sizeof(ParticleInstance);
@@ -878,6 +942,57 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		std::memcpy(f.lines.mapped, all.data(), all.size() * sizeof(LineVertex));
 }
 
+void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
+{
+	const RenderList& list = *frame.list;
+	m_decalCmds.clear();
+	const size_t bytes = std::max<size_t>(list.decals.size(), 1) * sizeof(DecalInstance);
+	if (f.decalsCapacity < bytes) {
+		m_ctx->waitIdle();
+		ensure(f.decals, f.decalsCapacity, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+	}
+	DecalInstance* inst = static_cast<DecalInstance*>(f.decals.mapped);
+	// Another renderer's ground ends somewhere; without one it goes on.
+	const float half = frame.groundDepth > 0.f ? frame.groundDepth : 1e6f;
+	const bool aboveGround = frame.camera->position().y > 0.f;
+	for (const DecalDraw& d : list.decals) {
+		const float det = glm::determinant(glm::mat3(d.world));
+		if (d.color.a <= 0.002f || !std::isfinite(det) || std::abs(det) < 1e-12f)
+			continue;
+		// the box's extent in the world
+		const glm::vec3 centre(d.world[3]);
+		const glm::vec3 reach = 0.5f * (glm::abs(glm::vec3(d.world[0])) + glm::abs(glm::vec3(d.world[1]))
+			+ glm::abs(glm::vec3(d.world[2])));
+		const glm::vec3 mn = centre - reach, mx = centre + reach;
+
+		DecalCmd c{};
+		const float x0 = std::max(mn.x, -half), x1 = std::min(mx.x, half);
+		const float z0 = std::max(mn.z, -half), z1 = std::min(mx.z, half);
+		c.onGround = aboveGround && mn.y <= 0.f && mx.y >= 0.f && x0 < x1 && z0 < z1;
+		if (c.onGround)
+			c.ground = glm::translate(glm::mat4(1.f), glm::vec3((x0 + x1) * 0.5f, 0.f, (z0 + z1) * 0.5f))
+				* glm::scale(glm::mat4(1.f), glm::vec3(x1 - x0, 1.f, z1 - z0));
+		c.onMeshes = d.meshes;
+		c.blend = d.blend;
+		c.texture = particleTexture(d.texture, *frame.assets)->set;
+		c.instance = uint32_t(m_decalCmds.size());
+
+		const glm::mat4 rows = glm::transpose(glm::inverse(d.world));
+		const int tilesX = std::max(d.tilesX, 1), tilesY = std::max(d.tilesY, 1);
+		const int tile = int(d.frame + 0.5f) % (tilesX * tilesY);
+		DecalInstance& i = inst[c.instance];
+		i.rows[0] = rows[0];
+		i.rows[1] = rows[1];
+		i.rows[2] = rows[2];
+		i.color = d.color;
+		i.params = glm::vec4(float(int(d.blend) + (d.lit ? 8 : 0)), d.erosion, d.softEdge,
+			std::cos(glm::radians(d.maxSlope)));
+		i.tile = glm::vec4(float(tile % tilesX) / float(tilesX), float(tile / tilesX) / float(tilesY),
+			1.f / float(tilesX), 1.f / float(tilesY));
+		m_decalCmds.push_back(c);
+	}
+}
+
 void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
 {
 	// A failed setTarget() leaves some pipelines null: draw nothing.
@@ -902,13 +1017,16 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	const VkDeviceSize zero = 0;
 
 	// what another renderer drew: depth only, so the effect is hidden behind it
-	if (m_groundCount) {
+	auto drawGroundDepth = [&] {
+		if (!m_groundCount)
+			return;
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_groundDepth);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
 		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
 		vkCmdDraw(cmd, m_groundCount, 1, m_lineCount, 0);
 		++m_drawCalls;
-	}
+	};
+	drawGroundDepth();
 
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
@@ -950,7 +1068,61 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	}
 
 	for (const MeshCmd& c : m_meshCmds)
-		if (!c.depthOnly)
+		if (!c.depthOnly && c.opaque)
+			drawMesh(c);
+
+	// Decals go over the solid meshes and the grid, under everything see-through.
+	const bool maskGlass = !m_decalCmds.empty() && !m_glassCmds.empty();
+	if (maskGlass) {
+		bound = VK_NULL_HANDLE;
+		for (const MeshCmd& c : m_glassCmds)
+			drawMesh(c);
+	}
+	for (const DecalCmd& d : m_decalCmds) {
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalPipe[int(d.blend)]);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 0, 1, &f.set, 0, nullptr);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 1, 1, &d.texture, 0, nullptr);
+		vkCmdBindVertexBuffers(cmd, 1, 1, &f.decals.buffer, &zero);
+		auto draw = [&](VkBuffer vertices, VkBuffer indices, const glm::mat4& world, int jointOffset, int jointCount,
+						uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset) {
+			vkCmdBindVertexBuffers(cmd, 0, 1, &vertices, &zero);
+			vkCmdBindIndexBuffer(cmd, indices, 0, VK_INDEX_TYPE_UINT32);
+			const MeshPush push{ world, glm::vec4(1.f), glm::vec4(0.f), glm::ivec4(jointOffset, 0, jointCount, 0) };
+			vkCmdPushConstants(cmd, m_decalLayout, m_pushStages, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cmd, indexCount, 1, firstIndex, vertexOffset, d.instance);
+			++m_drawCalls;
+		};
+		if (d.onGround)
+			draw(m_quadVertices.buffer, m_quadIndices.buffer, d.ground, -1, 0, kQuadIndices, 0, 0);
+		if (d.onMeshes)
+			for (const MeshCmd& c : m_meshCmds)
+				if (c.receivesDecals)
+					draw(c.model->vertices.buffer, c.model->indices.buffer, c.world, c.jointOffset, c.jointCount,
+						c.prim->indexCount, c.prim->firstIndex, c.prim->vertexOffset);
+	}
+
+	// The effects see through the other renderer's glass, as without decals:
+	// start the depth again, leaving the glass out. Depth only, so the decals
+	// stay; cutouts keep their holes, as that pipeline discards them too.
+	if (maskGlass) {
+		VkClearAttachment depthClear{};
+		depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		depthClear.clearValue.depthStencil = { 1.f, 0 };
+		const VkClearRect clearRect{ rect, 0, 1 };
+		vkCmdClearAttachments(cmd, 1, &depthClear, 1, &clearRect);
+		drawGroundDepth();
+		bound = VK_NULL_HANDLE;
+		for (MeshCmd c : m_meshCmds)
+			if (c.depthOnly || c.opaque) {
+				c.depthOnly = true;
+				drawMesh(c);
+			}
+	}
+
+	bound = VK_NULL_HANDLE;
+	boundModel = nullptr;
+	for (const MeshCmd& c : m_meshCmds)
+		if (!c.depthOnly && !c.opaque)
 			drawMesh(c);
 
 	bound = VK_NULL_HANDLE;
@@ -1089,6 +1261,8 @@ void Renderer3D::shutdown()
 	auto freeTex = [&](GpuTexture* t) {
 		if (t) t->tex.destroy(m_dev);
 	};
+	m_quadVertices.destroy(m_dev);
+	m_quadIndices.destroy(m_dev);
 	freeTex(m_white.get());
 	m_white.reset();
 	for (auto& [n, t] : m_particleTextures) freeTex(t.get());
@@ -1104,6 +1278,7 @@ void Renderer3D::shutdown()
 		f.joints.destroy(m_dev);
 		f.instances.destroy(m_dev);
 		f.lines.destroy(m_dev);
+		f.decals.destroy(m_dev);
 		f.shadow.destroy(m_dev);
 	}
 	destroyPipelines();

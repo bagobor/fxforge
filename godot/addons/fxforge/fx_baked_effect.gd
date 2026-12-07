@@ -109,7 +109,7 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 			"particles":
 				if track.has("data"):
 					data = _data_texture(track.data, block)
-			"mesh":
+			"mesh", "decal":
 				numbers = _floats(block, track.samples, int(track.samples.stride))
 			"sound":
 				numbers = _floats(block, track.volume, 1)
@@ -148,6 +148,12 @@ static func named_file_types(manifest: Dictionary) -> Dictionary:
 			var file: Variant = track.get(key, "")
 			if file is String and file != "" and not types.has(file):
 				types[file] = keys[key]
+		# a decal has a picture for each atlas tile it shows
+		var tiles: Variant = track.get("textures", []) if track.get("type", "") == "decal" else []
+		if tiles is Array:
+			for file: Variant in tiles:
+				if file is String and file != "" and not types.has(file):
+					types[file] = "Texture2D"
 	return types
 
 

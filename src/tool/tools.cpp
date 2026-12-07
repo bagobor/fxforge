@@ -426,13 +426,13 @@ std::vector<Tool> build()
 	list.push_back({ "edit_tracks",
 		"Adds, removes, copies and reorders tracks, then saves. Operations run in order: "
 		"{op: \"add\", type, name?, start?, end?}, {op: \"remove\", track}, {op: \"duplicate\", track, name?}, "
-		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider. A new track gets working "
+		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider, decal. A new track gets working "
 		"defaults, except that a mesh track needs mesh.model and a sound track sound.file: set its properties next. "
 		"Returns the tracks and any problems.",
 		schemaOf(object({ kPathProperty, kSaveAsProperty,
 			R"("ops": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
 				"op": { "type": "string", "enum": ["add", "remove", "duplicate", "move"] },
-				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider"] },
+				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider", "decal"] },
 				"track": { "type": ["integer", "string"] },
 				"name": { "type": "string" },
 				"start": { "type": "number" }, "end": { "type": "number" },
@@ -453,7 +453,7 @@ std::vector<Tool> build()
 						TrackType type;
 						const std::string typeName = opt<std::string>(op, "type", "");
 						if (!parse(typeName, type) || type == TrackType::BakedParticles)
-							throw ToolError("type is one of particles, mesh, sound, events, force, collider");
+							throw ToolError("type is one of particles, mesh, sound, events, force, collider, decal");
 						Track& t = e.addTrack(type, opt<std::string>(op, "name", ""));
 						if (op.contains("start")) t.start = std::max(0.f, finite(op, "start", t.start));
 						if (op.contains("end")) t.end = finite(op, "end", t.end);

@@ -314,6 +314,23 @@ std::vector<Property> trackProperties(Track& t)
 		b.num("bounce", "bounce", &c->bounce, 0.f, 1.f, 0.05f);
 		b.num("friction", "friction", &c->friction, 0.f, 1.f, 0.05f);
 		b.num("lifeLoss", "life loss", &c->lifeLoss, 0.f, 1.f, 0.05f);
+	} else if (auto* dc = t.as<DecalTrackData>()) {
+		b.prefix = "decal.";
+		b.section("Decal");
+		Property& tex = b.text("texture", "texture", &dc->texture);
+		tex.options = builtinParticleTextureNames();
+		tex.isFile = true;
+		Property& size = b.vec3("size", "size", &dc->size);
+		size.min = 0.001f;
+		size.max = 1000.f;
+		b.integer("tilesX", "tiles across", &dc->tilesX, 1, 64);
+		b.integer("tilesY", "tiles down", &dc->tilesY, 1, 64);
+		b.fcurve("frame", "tile", &dc->frame, 0.f, 4095.f, 1.f);
+		b.fcurve("erosion", "erosion", &dc->erosion, 0.f, 1.f);
+		b.num("softEdge", "edge width", &dc->softEdge, 0.f, 1.f, 0.02f);
+		b.flag("lit", "lit", &dc->lit);
+		b.flag("meshes", "on meshes", &dc->meshes);
+		b.num("maxSlope", "max slope", &dc->maxSlope, 0.f, 90.f, 5.f);
 	} else if (auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			EventKey& k = ev->events[i];
