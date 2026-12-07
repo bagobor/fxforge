@@ -159,10 +159,13 @@ def main(editors, logs):
     logs.append(os.path.join(work, "c.log"))
     with open(logs[-1], "w") as log:
         editors.append(subprocess.Popen(
-            [fxforge, os.path.join(third, "effects", "fire_fountain.fxeffect"), "--headless", "--listen", "--mute",
-             "--no-dialogs", "--select", "0",
-             # the inspector's texture list, as in dropdown_test.cmake
-             "--input", "move 1300 500; scroll -30; click 1418 540"], env=env, stdout=log, stderr=subprocess.STDOUT))
+            [os.path.abspath(fxforge), os.path.abspath(os.path.join(third, "effects", "fire_fountain.fxeffect")),
+             "--headless", "--listen", "--mute", "--no-dialogs", "--select", "0",
+             # the inspector's texture list, as in dropdown_test.cmake; the
+             # picture after the click says the list is open. A step cannot
+             # hold a space, so it is named from the window's own folder
+             "--input", "move 1300 500; scroll -30; click 1418 540; shot list_open.png"],
+            cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT))
     deadline = time.time() + 90
     while True:
         c = [s for s in call("editor_sessions")["sessions"] if s.get("name") and s["session"] not in
@@ -173,7 +176,11 @@ def main(editors, logs):
             raise AssertionError("the third window was not listed")
         time.sleep(0.2)
     c = {"session": c[0]["session"], "document": c[0]["document"]}
-    time.sleep(0.5)  # let the scripted clicks run
+    # the clicks take some frames, and a frame takes as long as the machine does
+    while not os.path.exists(os.path.join(work, "list_open.png")):
+        if time.time() > deadline or editors[-1].poll() is not None:
+            raise AssertionError("the third window did not run its clicks")
+        time.sleep(0.2)
     tracks = [t["id"] for t in call("editor_state", **c)["tracks"]]
     check(refusal("editor_view", select=[tracks[1]], **c) == "editor_busy",
           "an open list keeps a client from selecting another track")
