@@ -367,6 +367,13 @@ if(FXFORGE_BUILD_EDITOR)
 		add_test(NAME editor_undo
 			COMMAND ${CMAKE_COMMAND} -DFXFORGE=$<TARGET_FILE:fxforge> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
 				-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/undo_test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/undo_test.cmake)
+		# two headless editors driven through fxtool
+		find_package(Python3 COMPONENTS Interpreter)
+		if(Python3_FOUND)
+			add_test(NAME editor_live
+				COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/live_test.py $<TARGET_FILE:fxforge>
+					$<TARGET_FILE:fxtool> ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/live_test)
+		endif()
 		if(FXFORGE_HOT_RELOAD)
 			add_executable(image_diff tests/image_diff.cpp)
 			target_include_directories(image_diff SYSTEM PRIVATE ${stb_SOURCE_DIR})

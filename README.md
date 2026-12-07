@@ -94,7 +94,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore`, `fxtool` and the tests, with no GPU or UI. `-DFXFORGE_RENDER_TESTS=ON` adds a test that draws offscreen with `fxplay`, `fxforge` and `fxtool`; it needs a Vulkan device (a software one such as lavapipe will do). `-DFXFORGE_HOT_RELOAD=OFF` leaves out [shader hot reload](#shader-hot-reload), so the editor does not link the Slang compiler (for a release build); with the render tests on, a hot reload build also tests an edit and a broken edit of the shaders. `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
+`-DFXFORGE_BUILD_EDITOR=OFF` builds only the runtime library `fxcore`, `fxtool` and the tests, with no GPU or UI. `-DFXFORGE_RENDER_TESTS=ON` adds tests that draw offscreen with `fxplay`, `fxforge` and `fxtool`; they need a Vulkan device (a software one such as lavapipe will do), and the one that drives two editors needs Python 3. `-DFXFORGE_HOT_RELOAD=OFF` leaves out [shader hot reload](#shader-hot-reload), so the editor does not link the Slang compiler (for a release build); with the render tests on, a hot reload build also tests an edit and a broken edit of the shaders. `-DFXFORGE_VSD=OFF` leaves out vsd-render; the viewport then uses the classic renderer. To build against a local vsd-render checkout, add `-DFETCHCONTENT_SOURCE_DIR_VSD_RENDER=<path>`.
 
 ## Run
 
@@ -124,7 +124,8 @@ ctest --test-dir build --output-on-failure
   - The stage strip under the ruler shows the stages; looping ones are coloured. Double-click it to add a stage at that time, drag a stage's left edge to move it, click a stage to select it and jump to it, and right-click for loop, delete and add. The stage's name, start, loop and crossfade are also in the effect's inspector, beside the effect's loop crossfade. A crossfade shows as lighter ends on its stage, and while one plays a fainter second playhead marks the lap fading in.
   - While playing, a looping stage repeats until N or Next stage moves on.
   - Drag a clip to move it, or drag its edges to trim it. Edits snap to 1/60 s; hold shift to turn snapping off.
-  - E and S toggle a track's enable and solo.
+  - E enables or disables a track. S shows it alone. This solo is for looking: the effect does not change and the file does not keep it. The inspector's `solo` field is the saved one, and a track that has it shows an outlined S.
+  - Cmd-click track names to select several. **Groups**, in the stage strip's header, makes a group of them, shows a group alone and clears the solo. Groups are saved in the effect.
   - Drag event markers to move them, and double-click an event track to add one.
   - Alt-drag pans and the wheel zooms.
   - Right-click a track for duplicate, delete, move, bake and unbake.
@@ -186,10 +187,11 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--play` | Start playing |
 | `--select N` | Select track N |
 | `--curve ID` | Show property ID in the curve editor |
-| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`. Repeatable. |
+| `--cmd NAME` | Run an editor command after loading, e.g. `bake`, `save`, `gizmo-rotate`, `gizmo-scale`, `gizmo-space`, `gizmo-snap`, or `view-front` (also `back`, `left`, `right`, `top`, `bottom`). `"NAME ARGUMENT"` gives the command one argument: `"open FILE"`, `"save-as FILE"`, `"export-godot FOLDER"`, `"solo ID"`, `"solo-group NAME"`, `"mark ID"`. Repeatable. |
 | `--frames N` | Quit after N frames |
 | `--screenshot F.png` | Save the last frame |
 | `--mute` | No audio |
+| `--listen`, `--no-listen` | Whether `fxtool` may talk to this window (see [Working in an open editor](#working-in-an-open-editor)). On in a window that stays open, off in timed and headless runs. |
 | `--no-dialogs` | The editor's own menus in place of the system's file dialogs. Timed and headless runs never show a dialog: Open and the Godot export show a menu there, and `save-as` needs its file. |
 | `--width W --height H` | Window size |
 | `--camera "X Y Z D YAW PITCH"` | Look at X Y Z from D units away, at a yaw and pitch in degrees, instead of framing the effect |
@@ -198,7 +200,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 | `--shader-dir DIR` | Reload the shaders from `DIR/fx.slang` when it changes (see [Shader hot reload](#shader-hot-reload)) |
 | `--input "steps"` | Scripted mouse and keys, separated by `;`: `click X Y [B] [mods]`, `dbl X Y`, `move X Y`, `down B`, `up B`, `scroll D`, `key NAME [shift cmd alt]`, `keydown NAME`, `keyrepeat NAME` and `keyup NAME` (a key held across steps, and the system's repeat of it), `type TEXT`, `wait N`, `shot F.png`. Also `copy FROM TO` (rewrites a file, say a shader) and `reload [SECONDS]` (waits for the next shader cook and takes it). Coordinates are in window units. |
 | `--seconds S` | Quit after S seconds of frames |
-| `--headless` | No window: the editor draws to an offscreen image and needs no display. Always a timed run. |
+| `--headless` | No window: the editor draws to an offscreen image and needs no display. A timed run, unless `--listen` is given with no `--frames`: then it stays up until it is killed. |
 | `--scale F` | Headless: pixels per window unit (2 gives a retina-sized picture) |
 | `--record OUT` | A video of the timed run, every frame of it: `OUT.mov` (written by fxforge itself, with sound), `.mp4` / `.webm` / `.gif` (through `ffmpeg`, if installed), a folder or `f_%04d.png` (PNG frames). Needs `--frames`, `--seconds` or `--input` to say how long. |
 | `--fps N` | Frame rate of the video (default 30) |
@@ -207,7 +209,7 @@ Command-line runs can be repeated exactly, for captures and checks:
 
 The environment variable `FXFORGE_NO_MULTIVIEW=1` (or `true`, `yes`, `on`) leaves Vulkan multiview off, to test the shaders and shadows of devices without it.
 
-Timed runs (`--frames`, `--seconds`, `--screenshot`, `--record`, `--headless`) step at a fixed rate: 1/60 s, or the video's frame time when recording. They don't take the keyboard focus and they ignore real input.
+Timed runs (`--frames`, `--seconds`, `--screenshot`, `--record`, and `--headless` without `--listen`) step at a fixed rate: 1/60 s, or the video's frame time when recording. They don't take the keyboard focus and they ignore real input.
 
 ```bash
 ./build/fxforge samples/effects/fireball.fxeffect --headless --play --seconds 5 --record editor.mov
@@ -298,6 +300,23 @@ claude mcp add fxforge -- /path/to/fxforge/build/fxtool mcp
 
 For other clients the server is the command `/path/to/fxforge/build/fxtool` with the argument `mcp`.
 
+### Working in an open editor
+
+An editor window that stays open takes requests from `fxtool` on the same machine, so an agent can work on what you are looking at. The window's title ends in its session id, such as `[3fa9c1]`.
+
+| Tool | What it does |
+|---|---|
+| `editor_sessions` | The open windows: session, document, effect, file, unsaved changes, revision |
+| `editor_state` | Tracks, groups, selection, view solo, time, camera, revision |
+| `editor_view` | Seek, play or pause, select, solo tracks or a group. The effect and its file stay as they are |
+| `editor_capture` | A picture of the 3D view, without the overlay |
+| `editor_apply` | Edit properties and groups, as one step of the window's undo history |
+| `editor_action` | Undo, redo or save |
+
+`editor_apply` takes the revision you read. If the effect changed since, it changes nothing and the error carries the new revision. A window refuses edits while you drag or type in it. Only `editor_action` with `save` writes the file. The file tools still work on an open effect, but they change the file alone: their result then names the window, whose next save would overwrite the change.
+
+Each window listens on a local socket in a folder only your user can open: `/tmp/fxforge-<uid>`, or `%LOCALAPPDATA%\fxforge\run` on Windows. `FXFORGE_RUNTIME_DIR` moves it; set it for both programs. Nothing listens on the network, and any program running as you can connect. `--no-listen` turns it off.
+
 ## Effects in Godot
 
 `fxtool export-godot` plays an effect once, offline, and writes what it saw: Godot then replays the recording. Nothing is simulated in the game, so an effect costs one draw call per particle track and looks the same on every run.
@@ -359,7 +378,7 @@ Limits of the Godot export:
 - **Reading and changing an effect.** `fxtool`, or the same tools over MCP. Property ids are stable, values are checked and clamped, and errors say what would have worked.
 - **Checking.** `fxtool validate` and `fxtool simulate` need no GPU. Runs are deterministic: fixed time steps and seeded particles.
 - **Machine-readable.** `--json` on `fxplay` and `fxtool`; exit codes are 0 done, 1 failed, 2 bad arguments.
-- **Driving the editor itself.** `--cmd`, `--input`, `--screenshot` and `--record`, with `--list-commands` for the command names.
+- **Driving the editor itself.** `--cmd`, `--input`, `--screenshot` and `--record`, with `--list-commands` for the command names. For an editor that keeps running, the [`editor_*` tools](#working-in-an-open-editor).
 
 [AGENTS.md](AGENTS.md) has the short version for agents working in this repository.
 
@@ -371,18 +390,18 @@ Limits of the Godot export:
 | `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
-| `src/tool` | `fxtool`: the tools (`tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
+| `src/tool` | `fxtool`: the tools (`tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
-| `tests` | doctest unit tests for `fxcore`, an MCP session test and an offscreen drawing test |
+| `tests` | doctest unit tests for `fxcore` and the live session's requests, an MCP session test, offscreen drawing and editor tests |
 | `docs/DESIGN.md` | Design notes |
 
 ## Known limits
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
-- The MCP server works on files: it does not talk to a running editor. `fxplay --watch` shows a file as it changes.
+- The `editor_*` tools cannot move the camera, and they take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
 - Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
 - Particles do not collide with each other or with mesh tracks, only with collider tracks.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
