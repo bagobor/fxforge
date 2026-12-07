@@ -90,6 +90,13 @@ struct Window : LiveHost {
 	json camera() const override { return json::object(); }
 	bool editing() const override { return false; }
 	bool save(std::string&) override { return true; }
+	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string&) override
+	{
+		image = "shot.png";
+		width = 4;
+		height = 2;
+		return true;
+	}
 };
 
 json run(const char* name, const json& args)
@@ -148,6 +155,7 @@ TEST_CASE("the editor tools reach an open window")
 	json undo = at;
 	undo["action"] = "undo";
 	CHECK(run("editor_action", undo)["label"] == "from a test");
+	CHECK(run("editor_capture", at)["image"] == "shot.png");
 }
 
 TEST_CASE("no window, and a window that does not answer")

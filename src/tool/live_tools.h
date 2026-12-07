@@ -9,8 +9,8 @@
 
 namespace fx::tool {
 
-/// Adds editor_sessions, editor_state, editor_view, editor_apply and
-/// editor_action. Their errors are { "code", "message", "revision"? } as text.
+/// Adds editor_sessions, editor_state, editor_view, editor_capture,
+/// editor_apply and editor_action. Their errors are { "code", "message", "revision"? } as text.
 void addLiveTools(std::vector<Tool>& list);
 
 /// For the result of a tool that wrote an effect: when a window has the file

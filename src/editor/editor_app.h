@@ -113,6 +113,7 @@ public:
 	nlohmann::json camera() const override;
 	bool editing() const override { return m_capture != nullptr || m_inspector.wantsKeyboard(); }
 	bool save(std::string& error) override { return saveTo(m_doc.path, &error); }
+	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error) override;
 
 	// input (from GLFW, or from EditorOptions::input)
 	void onCursor(double x, double y);
@@ -124,7 +125,9 @@ public:
 private:
 	bool init(const EditorOptions& o, std::string& error);
 	void shutdown();
-	void frame(float dt, bool capture);
+	/// Draws a frame; false when there is nothing to draw on. `bare`: the 3D
+	/// alone, with no gizmo lines and none of the GUI over it.
+	bool frame(float dt, bool capture, bool bare = false);
 	void layout();
 	void draw(const std::string& panel, const Box& area);
 	void drawToolbar(Painter& p, const Box& area);
@@ -246,6 +249,7 @@ private:
 	live::Server m_live;
 	std::string m_session;	///< empty while the window does not listen
 	int m_documentNo = 0;	///< counts the documents this window has held
+	std::string m_snapshotFile;	///< the last picture taken for a client
 
 	// shader hot reload
 	std::future<std::unique_ptr<sfx::Reloader>> m_shaderStart;	///< its first cook, off the main thread

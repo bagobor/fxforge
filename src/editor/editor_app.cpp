@@ -378,6 +378,11 @@ void EditorApp::shutdown()
 	if (!m_window)
 		return;
 	m_live.close();
+	if (!m_snapshotFile.empty()) {
+		std::error_code ec;
+		fs::remove(m_snapshotFile, ec);
+		m_snapshotFile.clear();
+	}
 	m_ctx.waitIdle();
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
@@ -645,7 +650,7 @@ int EditorApp::run(const EditorOptions& o)
 	return exitCode;
 }
 
-void EditorApp::frame(float dt, bool capture)
+bool EditorApp::frame(float dt, bool capture, bool bare)
 {
 	// window size changes
 	int w = 0, h = 0;
@@ -679,11 +684,11 @@ void EditorApp::frame(float dt, bool capture)
 	updateTitle();
 
 	if (!m_ctx.beginFrame())
-		return;
+		return false;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
 	const Box vp = m_gui.area("Viewport");
 	m_viewport.update(dt);
-	m_gizmoLines = m_viewport.gizmos();
+	m_gizmoLines = bare ? std::vector<LineVertex>() : m_viewport.gizmos();
 	ViewportFrame vf;
 	vf.list = &m_list;
 	vf.assets = &m_assets;
@@ -698,7 +703,7 @@ void EditorApp::frame(float dt, bool capture)
 	m_ctx.beginPass(glm::vec4(theme::bg.r, theme::bg.g, theme::bg.b, 1.f));
 	m_gui.update(dt);
 	m_renderer->record(m_ctx.cmd());
-	m_gui.render();
+	if (!bare) m_gui.render();
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
 
@@ -710,6 +715,7 @@ void EditorApp::frame(float dt, bool capture)
 		m_doc.commit();
 		m_committedInput = m_inputEvents;
 	}
+	return true;
 }
 
 double EditorApp::idleTimeout(double now) const
@@ -899,6 +905,39 @@ void EditorApp::setPlaying(bool on)
 	}
 	if (!m_doc.effect.loop && m_player.time() >= m_doc.effect.duration - 1e-4f) m_player.seek(0.f);
 	m_player.play();
+}
+
+bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error)
+{
+	// a frame of its own, with no time passing: the window shows it for one
+	// refresh and the next one brings the overlay back
+	std::vector<uint8_t> window;
+	uint32_t windowW = 0, windowH = 0;
+	if (!frame(0.f, true, true) || !m_ctx.readPixels(window, windowW, windowH)) {
+		error = "nothing can be drawn: is the window minimized?";
+		return false;
+	}
+	const Box area = m_gui.area("Viewport");
+	const VkRect2D view = viewportPixels(area.x0, area.y0, area.x1, area.y1);
+	width = view.extent.width;
+	height = view.extent.height;
+	if (width == 0 || height == 0 || view.offset.x + width > windowW || view.offset.y + height > windowH) {
+		error = "the window has no room for the view";
+		return false;
+	}
+	std::vector<uint8_t> pixels(size_t(width) * height * 4);
+	for (uint32_t row = 0; row < height; ++row) {
+		const size_t from = (size_t(view.offset.y + row) * windowW + size_t(view.offset.x)) * 4;
+		std::copy_n(window.begin() + std::ptrdiff_t(from), size_t(width) * 4, pixels.begin() + std::ptrdiff_t(size_t(row) * width * 4));
+	}
+	// beside the socket, in the folder only this user can open
+	m_snapshotFile = (fs::path(live::runtimeDir()) / (m_session + ".png")).string();
+	if (!writePng(m_snapshotFile, pixels, width, height)) {
+		error = "could not write " + m_snapshotFile;
+		return false;
+	}
+	image = m_snapshotFile;
+	return true;
 }
 
 nlohmann::json EditorApp::camera() const

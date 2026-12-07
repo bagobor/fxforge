@@ -134,6 +134,12 @@ void addLiveTools(std::vector<Tool>& list)
 			{ "session", "document" }), true,
 		[](const json& args, const Context&) { return ask("view", args); } });
 
+	list.push_back({ "editor_capture",
+		"A picture of the window's 3D view as it stands, at its time, camera and solo, without the overlay. "
+		"Returns the image with timeS, revision and camera. Seek or solo with editor_view first.",
+		schema({ kSession, kDocument }, { "session", "document" }), true,
+		[](const json& args, const Context&) { return ask("capture", args); } });
+
 	list.push_back({ "editor_apply",
 		"Edits the effect in the window, as one step of its undo history named by undoLabel. All ops apply or none. "
 		"Ops: {op: \"set\", trackId?, id, value} with the property ids of get_properties (no trackId for effect "

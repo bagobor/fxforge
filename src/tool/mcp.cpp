@@ -31,7 +31,7 @@ const char* const kInstructions =
 	"drawing. Curves over \"life\" run over a particle's age 0..1; curves over \"time\" over the track's seconds. "
 	"Drawing needs the fxplay program and a Vulkan device; the other tools need neither. "
 	"For an effect the user has open in the FX Forge editor, use the editor_* tools in place of the file tools: "
-	"editor_sessions, then editor_state (tracks, groups, revision), editor_view to move the time and solo tracks, "
+	"editor_sessions, then editor_state (tracks, groups, revision), editor_view to move the time and solo tracks, editor_capture to look, "
 	"editor_apply to edit (one undo step; pass the revision you read), and editor_action save when the file should "
 	"be written. A file tool on an open effect changes the file only: the window keeps its own copy.";
 

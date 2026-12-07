@@ -1,8 +1,9 @@
 #pragma once
 
 // What a client may ask of an open editor window: read its state, drive the
-// view, edit the document through its own undo history, and save. Works on
-// the Document and a small host, with no window or GPU.
+// view and see it, edit the document through its own undo history, and save.
+// Works on
+// the Document and a small host, with no window or GPU of its own.
 
 #include "editor/editor_state.h"
 
@@ -31,6 +32,9 @@ struct LiveHost {
 	/// A drag or a text field is in progress: nothing may change under it.
 	virtual bool editing() const = 0;
 	virtual bool save(std::string& error) = 0;
+	/// Draws the viewport as it stands, without its overlay, into a PNG file.
+	/// False, with `error`, when nothing can be drawn.
+	virtual bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error) = 0;
 };
 
 /// Answers one request, { "method", "params" }, with { "ok": true, "result" }

@@ -261,7 +261,7 @@ json answer(LiveHost& host, const std::string& session, const json& request)
 		if (!host.editing()) doc.commit();
 		return summary(host, session);
 	}
-	if (method != "state" && method != "view" && method != "apply" && method != "action")
+	if (method != "state" && method != "view" && method != "apply" && method != "action" && method != "capture")
 		throw Refused{ "bad_request", "unknown method \"" + method + "\"" };
 	if (!params.contains("document") || !params["document"].is_string())
 		throw Refused{ "bad_request", "\"document\" is needed" };
@@ -271,6 +271,16 @@ json answer(LiveHost& host, const std::string& session, const json& request)
 	if (method == "state") {
 		if (!host.editing()) doc.commit();
 		return stateOf(host, session);
+	}
+	if (method == "capture") {
+		onlyKeys(params, { "document" }, "bad_request", "");
+		if (!host.editing()) doc.commit();
+		std::string image, error;
+		uint32_t width = 0, height = 0;
+		if (!host.snapshot(image, width, height, error))
+			throw Refused{ "capture_unavailable", error };
+		return { { "image", image }, { "width", width }, { "height", height }, { "timeS", host.time() },
+			{ "revision", doc.revision() }, { "camera", host.camera() } };
 	}
 	if (host.editing())
 		throw Refused{ "editor_busy", "the editor is in the middle of a drag or a text field; finish that there, then retry" };

@@ -101,8 +101,8 @@ namespace {
 struct FakeHost : LiveHost {
 	Document d;
 	float at = 0.f;
-	bool going = false, busy = false, canSave = true;
-	int saves = 0;
+	bool going = false, busy = false, canSave = true, canDraw = true;
+	int saves = 0, pictures = 0;
 	std::vector<uint32_t> soloed;
 	uint32_t a = 0, b = 0;
 
@@ -131,6 +131,19 @@ struct FakeHost : LiveHost {
 		}
 		++saves;
 		d.markSaved("/tmp/x.fxeffect");
+		return true;
+	}
+
+	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error) override
+	{
+		if (!canDraw) {
+			error = "the window is minimized";
+			return false;
+		}
+		++pictures;
+		image = "shot.png";
+		width = 640;
+		height = 360;
 		return true;
 	}
 
@@ -232,6 +245,24 @@ TEST_CASE("hello gives the file's full path, whatever folder the editor started 
 	CHECK(path.is_absolute());
 	CHECK(path.filename() == "effect.fxeffect");
 	CHECK(path.parent_path().filename() == "some");
+}
+
+TEST_CASE("capture returns a picture with the time, revision and camera it shows")
+{
+	FakeHost h;
+	h.at = 1.5f;
+	h.busy = true;	// looking is no edit: a drag does not stop it
+	const json shot = h.ask("capture");
+	REQUIRE(code(shot) == "ok");
+	CHECK(shot["result"] == json{ { "image", "shot.png" }, { "width", 640 }, { "height", 360 }, { "timeS", 1.5 },
+		{ "revision", h.d.revision() }, { "camera", { { "yaw", 35 } } } });
+	CHECK(code(h.ask("capture", { { "document", "D2" } })) == "document_unavailable");
+	CHECK(code(h.ask("capture", { { "width", 100 } })) == "bad_request");
+	CHECK(h.pictures == 1);
+	h.canDraw = false;
+	const json refused = h.ask("capture");
+	CHECK(code(refused) == "capture_unavailable");
+	CHECK(refused["error"]["message"] == "the window is minimized");
 }
 
 TEST_CASE("save goes to the document's own file, only when asked")
