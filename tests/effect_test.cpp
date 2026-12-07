@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 
 using namespace fx;
@@ -381,4 +382,20 @@ TEST_CASE("two groups never share a name")
 	e.settle();
 	CHECK(e.settled());
 	CHECK(e.groups[1].name == "Smoke 2");
+}
+
+TEST_CASE("thousands of groups under one name load in good time")
+{
+	// A file made to be slow: naming them apart must stay near linear.
+	Effect e;
+	const uint32_t a = e.addTrack(TrackType::Particles, "a").id;
+	for (int i = 0; i < 4000; ++i) e.groups.push_back({ "x", { a } });
+	e.groups.push_back({ "x 2", { a } });
+	const auto from = std::chrono::steady_clock::now();
+	e.settle();
+	CHECK(e.settled());
+	CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count() < 1.0);
+	CHECK(e.groups[1].name == "x 2");
+	CHECK(e.groups[3999].name == "x 4000");
+	CHECK(e.groups.back().name == "x 2 2");
 }

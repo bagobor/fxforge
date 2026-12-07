@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <numeric>
 #include <iterator>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace fx {
 
@@ -191,11 +194,9 @@ bool Effect::removeGroup(const std::string& name)
 bool Effect::settled() const
 {
 	if (!stagesSettled()) return false;
-	for (size_t i = 0; i < groups.size(); ++i) {
-		if (groups[i].name.empty()) return false;
-		for (size_t k = 0; k < i; ++k)
-			if (groups[k].name == groups[i].name) return false;
-	}
+	std::unordered_set<std::string_view> names;
+	for (const TrackGroup& g : groups)
+		if (g.name.empty() || !names.insert(g.name).second) return false;
 	return true;
 }
 
@@ -203,17 +204,20 @@ void Effect::settle(int* followStage)
 {
 	sortStages(followStage);
 	// A rename in the inspector may collide: the later group takes a number,
-	// so a name always means one group.
-	for (size_t i = 0; i < groups.size(); ++i) {
-		const std::string base = groups[i].name.empty() ? "group" : groups[i].name;
-		auto taken = [&](const std::string& name) {
-			for (size_t k = 0; k < i; ++k)
-				if (groups[k].name == name) return true;
-			return false;
-		};
+	// so a name always means one group. Kept near linear, since a file can
+	// hold any number of groups.
+	std::unordered_set<std::string> taken;
+	std::unordered_map<std::string, int> next;	// the number to try next, per name
+	for (TrackGroup& g : groups) {
+		const std::string base = g.name.empty() ? "group" : g.name;
 		std::string name = base;
-		for (int n = 2; taken(name); ++n) name = base + " " + std::to_string(n);
-		groups[i].name = name;
+		if (taken.count(name)) {
+			int& n = next.try_emplace(base, 2).first->second;
+			do name = base + " " + std::to_string(n++);
+			while (taken.count(name));
+		}
+		taken.insert(name);
+		g.name = std::move(name);
 	}
 }
 
