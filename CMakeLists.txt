@@ -87,7 +87,7 @@ target_include_directories(fxcore SYSTEM PRIVATE
 	${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_SOURCE_DIR})
 target_link_libraries(fxcore PUBLIC glm::glm nlohmann_json::nlohmann_json)
 if(WIN32)
-	target_link_libraries(fxcore PUBLIC ws2_32)	# live_ipc's sockets
+	target_link_libraries(fxcore PUBLIC ws2_32 advapi32)	# live_ipc's sockets and their folder's access list
 endif()
 target_compile_definitions(fxcore PUBLIC GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(APPLE)

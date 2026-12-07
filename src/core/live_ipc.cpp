@@ -20,6 +20,7 @@
 #include <winsock2.h>
 #include <afunix.h>
 #include <windows.h>
+#include <aclapi.h>
 #else
 #include <cerrno>
 #include <csignal>
@@ -84,6 +85,64 @@ bool ready(Socket s, bool toWrite, int ms)
 }
 constexpr int kSendFlags = 0;
 
+/// Makes `dir` openable by this user and the system alone, if it is this
+/// user's to begin with.
+bool lockToUser(const std::string& dir)
+{
+	std::wstring path = fs::path(dir).wstring();
+	const DWORD attributes = GetFileAttributesW(path.c_str());
+	if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+		|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		return false;
+
+	HANDLE token = nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+		return false;
+	// the user, and the owner new files get (Administrators when elevated)
+	alignas(TOKEN_USER) unsigned char user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+	alignas(TOKEN_OWNER) unsigned char creator[sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE];
+	DWORD size = 0;
+	const bool known = GetTokenInformation(token, TokenUser, user, sizeof(user), &size)
+		&& GetTokenInformation(token, TokenOwner, creator, sizeof(creator), &size);
+	CloseHandle(token);
+	if (!known)
+		return false;
+	const PSID userSid = reinterpret_cast<TOKEN_USER*>(user)->User.Sid;
+	const PSID creatorSid = reinterpret_cast<TOKEN_OWNER*>(creator)->Owner;
+
+	PSID owner = nullptr;
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+			&descriptor) != ERROR_SUCCESS)
+		return false;
+	const bool ours = EqualSid(owner, userSid) || EqualSid(owner, creatorSid);
+	LocalFree(descriptor);
+	if (!ours)
+		return false;
+
+	unsigned char localSystem[SECURITY_MAX_SID_SIZE];
+	DWORD systemSize = sizeof(localSystem);
+	if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, localSystem, &systemSize))
+		return false;
+	EXPLICIT_ACCESS_W access[2] = {};
+	const PSID who[2] = { userSid, localSystem };
+	for (int i = 0; i < 2; ++i) {
+		access[i].grfAccessPermissions = GENERIC_ALL;
+		access[i].grfAccessMode = SET_ACCESS;
+		access[i].grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+		access[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+		access[i].Trustee.ptstrName = reinterpret_cast<LPWSTR>(who[i]);
+	}
+	PACL acl = nullptr;
+	if (SetEntriesInAclW(2, access, nullptr, &acl) != ERROR_SUCCESS)
+		return false;
+	// protected: nothing inherited from the folders above
+	const bool set = SetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT,
+		DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
+	LocalFree(acl);
+	return set;
+}
+
 #else
 
 using Socket = int;
@@ -140,9 +199,8 @@ bool addressOf(const std::string& path, sockaddr_un& out, std::string& error)
 bool privateDir(const std::string& dir, std::string& error)
 {
 #ifdef _WIN32
-	std::error_code ec;
-	if (fs::is_directory(dir, ec)) return true;	// under %LOCALAPPDATA%: the user's
-	error = "no directory " + dir;
+	if (lockToUser(dir)) return true;
+	error = dir + " must be a directory of yours that can be closed to other users";
 	return false;
 #else
 	struct stat st{};
