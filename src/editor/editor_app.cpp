@@ -113,6 +113,18 @@ Modifiers modsOf(int m)
 constexpr float kToolbarHeight = 36.f;
 constexpr float kInspectorWidth = 360.f;
 
+// A status message shows this long, then fades out over kStatusFade.
+constexpr double kStatusShown = 6.0;
+constexpr double kStatusFade = 2.0;
+// After input the window keeps drawing at full rate this long (hover and
+// other follow-ups), then waits for events.
+constexpr double kBusyAfterInput = 1.0;
+// The longest wait for events while idle: how late a finished shader cook
+// or hot reload may show.
+constexpr double kIdleWait = 0.1;
+// With no input, the effect is still checked for an undo step this often.
+constexpr double kCommitInterval = 1.0;
+
 } // namespace
 
 EditorApp::EditorApp() = default;
@@ -483,7 +495,7 @@ int EditorApp::run(const EditorOptions& o)
 		// frame at the display's rate; the timeout keeps background work
 		// (shader cooks, hot reload) coming in.
 		if (o.frames <= 0 && !recording && input.empty() && !m_dialog && !busy(glfwGetTime()))
-			glfwWaitEventsTimeout(0.1);
+			glfwWaitEventsTimeout(kIdleWait);
 		else
 			glfwPollEvents();
 		// A dialog blocks until it is closed. It opens here, outside the
@@ -649,9 +661,9 @@ void EditorApp::frame(float dt, bool capture)
 
 	// One undo step per finished gesture. Edits come from input, so the
 	// effect is compared with its last snapshot (a whole save to JSON) only
-	// after input, and once a second to catch anything else.
+	// after input, and every kCommitInterval to catch anything else.
 	const double now = glfwGetTime();
-	const bool quiet = m_inputEvents == m_committedInput && now - m_lastCommit < 1.0;
+	const bool quiet = m_inputEvents == m_committedInput && now - m_lastCommit < kCommitInterval;
 	if (!m_capture && !m_inspector.wantsKeyboard() && !quiet) {
 		m_doc.commit();
 		m_committedInput = m_inputEvents;
@@ -661,11 +673,10 @@ void EditorApp::frame(float dt, bool capture)
 
 bool EditorApp::busy(double now) const
 {
-	if (m_player.playing() || m_capture || m_viewport.animating() || now - m_lastInput < 1.0)
+	if (m_player.playing() || m_capture || m_viewport.animating() || now - m_lastInput < kBusyAfterInput)
 		return true;
-	// the status message fades out from 6 to 8 seconds (drawToolbar)
 	const double age = now - m_statusTime;
-	return !m_status.empty() && age > 5.9 && age < 8.1;
+	return !m_status.empty() && age >= kStatusShown && age <= kStatusShown + kStatusFade;
 }
 
 VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bottom) const
@@ -700,8 +711,8 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	// too little room beside the name.
 	float a = 0.f;
 	if (!m_status.empty()) {
-		const float age = float(glfwGetTime() - m_statusTime);
-		a = std::clamp(1.f - (age - 6.f) / 2.f, 0.f, 1.f);
+		const double age = glfwGetTime() - m_statusTime;
+		a = float(std::clamp(1.0 - (age - kStatusShown) / kStatusFade, 0.0, 1.0));
 	}
 	if (a > 0.f) {
 		const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
