@@ -1,0 +1,40 @@
+#pragma once
+
+// What a client may ask of an open editor window: read its state, drive the
+// view, edit the document through its own undo history, and save. Works on
+// the Document and a small host, with no window or GPU.
+
+#include "editor/editor_state.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fx {
+
+/// The editor, as the requests see it.
+struct LiveHost {
+	virtual ~LiveHost() = default;
+	virtual Document& doc() = 0;
+	/// "D1", and a new one on every open or new, so that a request cannot
+	/// land in a document its sender never saw.
+	virtual std::string documentId() const = 0;
+	virtual float time() const = 0;
+	virtual bool playing() const = 0;
+	virtual void seek(float t) = 0;	///< pauses
+	virtual void setPlaying(bool on) = 0;
+	virtual std::vector<uint32_t> viewSolo() const = 0;
+	virtual void setViewSolo(std::vector<uint32_t> ids) = 0;
+	virtual nlohmann::json camera() const = 0;
+	/// A drag or a text field is in progress: nothing may change under it.
+	virtual bool editing() const = 0;
+	virtual bool save(std::string& error) = 0;
+};
+
+/// Answers one request, { "method", "params" }, with { "ok": true, "result" }
+/// or { "ok": false, "error": { "code", "message", "revision"? } }.
+nlohmann::json handleLive(LiveHost& host, const std::string& session, const nlohmann::json& request);
+
+} // namespace fx

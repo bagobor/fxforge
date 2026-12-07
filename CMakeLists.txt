@@ -144,6 +144,7 @@ if(FXFORGE_BUILD_TESTS)
 		tests/live_commands_test.cpp
 		tests/live_ipc_test.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
+		src/editor/live_commands.h src/editor/live_commands.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
@@ -295,6 +296,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/editor/main.cpp
 		src/editor/editor_app.h src/editor/editor_app.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
+		src/editor/live_commands.h src/editor/live_commands.cpp
 		src/editor/view.h
 		src/editor/gui_host.h src/editor/gui_host.cpp
 		src/editor/draw2d.h src/editor/draw2d.cpp

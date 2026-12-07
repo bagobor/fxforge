@@ -1,0 +1,287 @@
+#include "editor/live_commands.h"
+
+#include "core/inspect.h"
+#include "core/properties.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <limits>
+#include <optional>
+
+namespace fx {
+
+using nlohmann::json;
+
+namespace {
+
+/// Why a request was refused.
+struct Refused {
+	const char* code;
+	std::string message;
+};
+
+/// A key nobody reads is a mistake worth saying: "track" for "trackId" would
+/// otherwise edit something else.
+void onlyKeys(const json& object, std::initializer_list<const char*> known, const char* code, const std::string& where)
+{
+	for (const auto& [key, value] : object.items()) {
+		if (std::none_of(known.begin(), known.end(), [&key = key](const char* k) { return key == k; }))
+			throw Refused{ code, where + "unknown key \"" + key + "\"" };
+	}
+}
+
+uint32_t trackId(const json& value, const Effect& effect, const std::string& where)
+{
+	if (!value.is_number_integer() || value.get<long long>() <= 0
+		|| value.get<long long>() > static_cast<long long>(std::numeric_limits<uint32_t>::max()))
+		throw Refused{ "invalid_op", where + "a track id is a whole number above 0" };
+	const uint32_t id = value.get<uint32_t>();
+	if (!effect.find(id))
+		throw Refused{ "invalid_op", where + "no track with id " + std::to_string(id) };
+	return id;
+}
+
+std::vector<uint32_t> trackIds(const json& value, const Effect& effect, const std::string& where)
+{
+	if (!value.is_array())
+		throw Refused{ "invalid_op", where + "a list of track ids is needed" };
+	std::vector<uint32_t> ids;
+	for (const json& v : value) ids.push_back(trackId(v, effect, where));
+	return ids;
+}
+
+std::string textOf(const json& object, const char* key, const std::string& where)
+{
+	const auto it = object.find(key);
+	if (it == object.end() || !it->is_string() || it->get_ref<const std::string&>().empty())
+		throw Refused{ "invalid_op", where + "\"" + key + "\" is needed, as text" };
+	return it->get<std::string>();
+}
+
+json summary(LiveHost& host, const std::string& session)
+{
+	const Document& doc = host.doc();
+	return { { "session", session }, { "document", host.documentId() }, { "name", doc.effect.name },
+		{ "path", doc.path }, { "dirty", doc.dirty() }, { "revision", doc.revision() } };
+}
+
+json stateOf(LiveHost& host, const std::string& session)
+{
+	const Document& doc = host.doc();
+	json out = summary(host, session);
+	out["timeS"] = host.time();
+	out["frame"] = nullptr;	// frames are a reference's: none yet
+	out["playing"] = host.playing();
+	out["viewMode"] = "effect";
+	out["camera"] = host.camera();
+	out["selected"] = doc.selected();
+	out["solo"] = host.viewSolo();
+	json groups = json::array();
+	for (const TrackGroup& g : doc.effect.groups) groups.push_back({ { "name", g.name }, { "trackIds", g.tracks } });
+	out["groups"] = std::move(groups);
+	json tracks = json::array();
+	for (const Track& t : doc.effect.tracks)
+		tracks.push_back({ { "id", t.id }, { "name", t.name }, { "type", toString(t.type()) },
+			{ "enabled", t.enabled }, { "start", t.start }, { "end", t.end } });
+	out["tracks"] = std::move(tracks);
+	return out;
+}
+
+void checkRevision(const Document& doc, const json& params)
+{
+	const auto it = params.find("expectedRevision");
+	if (it == params.end()) return;
+	if (!it->is_number_integer())
+		throw Refused{ "bad_request", "\"expectedRevision\" is a whole number" };
+	if (it->get<long long>() != static_cast<long long>(doc.revision()))
+		throw Refused{ "revision_conflict", "the document changed since that revision; read it again" };
+}
+
+json view(LiveHost& host, const std::string& session, const json& params)
+{
+	onlyKeys(params, { "document", "pause", "play", "timeS", "frame", "select", "solo" }, "bad_request", "");
+	const Effect& effect = host.doc().effect;
+	// everything is checked before anything changes
+	auto flag = [&](const char* key) {
+		const auto it = params.find(key);
+		if (it == params.end()) return false;
+		if (!it->is_boolean()) throw Refused{ "bad_request", std::string("\"") + key + "\" is true or false" };
+		return it->get<bool>();
+	};
+	const bool play = flag("play"), pause = flag("pause");
+	if (play && pause) throw Refused{ "bad_request", "play or pause, not both" };
+	if (params.contains("frame"))
+		throw Refused{ "no_reference", "frame numbers come from a reference, and this document has none; use \"timeS\"" };
+	std::optional<float> time;
+	if (const auto it = params.find("timeS"); it != params.end()) {
+		if (!it->is_number() || !std::isfinite(it->get<double>()))
+			throw Refused{ "bad_request", "\"timeS\" is a number of seconds" };
+		time = it->get<float>();
+	}
+	std::optional<std::vector<uint32_t>> select, solo;
+	if (const auto it = params.find("select"); it != params.end())
+		select = trackIds(*it, effect, "select: ");
+	if (const auto it = params.find("solo"); it != params.end()) {
+		if (it->is_null()) {
+			solo.emplace();
+		} else if (it->is_object() && it->size() == 1 && it->contains("trackIds")) {
+			solo = trackIds((*it)["trackIds"], effect, "solo: ");
+		} else if (it->is_object() && it->size() == 1 && it->contains("group")) {
+			const std::string name = textOf(*it, "group", "solo: ");
+			const TrackGroup* group = effect.findGroup(name);
+			if (!group) throw Refused{ "invalid_op", "solo: no group \"" + name + "\"" };
+			solo = group->tracks;
+		} else {
+			throw Refused{ "bad_request", "\"solo\" is { \"trackIds\" }, { \"group\" } or null" };
+		}
+	}
+
+	if (solo) host.setViewSolo(*solo);
+	if (select) host.doc().selectTracks(*select);
+	if (time) host.seek(*time);
+	if (play || pause) host.setPlaying(play);
+	return stateOf(host, session);
+}
+
+/// One operation on the copy of the effect; `set` notes what it set.
+void applyOp(Effect& effect, const json& op, const std::string& where, std::vector<std::pair<uint32_t, std::string>>& set)
+{
+	if (!op.is_object()) throw Refused{ "invalid_op", where + "an op is an object" };
+	const std::string kind = textOf(op, "op", where);
+	std::string error;
+	if (kind == "set") {
+		onlyKeys(op, { "op", "trackId", "id", "value" }, "invalid_op", where);
+		const std::string id = textOf(op, "id", where);
+		if (!op.contains("value")) throw Refused{ "invalid_op", where + "\"value\" is needed" };
+		Track* track = nullptr;
+		if (op.contains("trackId")) track = effect.find(trackId(op["trackId"], effect, where));
+		if (!inspect::setProperty(effect, track, id, op["value"], error))
+			throw Refused{ "invalid_op", where + error };
+		set.push_back({ track ? track->id : 0, id });
+	} else if (kind == "group.set") {
+		onlyKeys(op, { "op", "name", "trackIds" }, "invalid_op", where);
+		const std::string name = textOf(op, "name", where);
+		const std::vector<uint32_t> ids = trackIds(op.value("trackIds", json()), effect, where);
+		if (!effect.setGroup(name, ids, error)) throw Refused{ "invalid_op", where + error };
+	} else if (kind == "group.remove") {
+		onlyKeys(op, { "op", "name" }, "invalid_op", where);
+		const std::string name = textOf(op, "name", where);
+		if (!effect.removeGroup(name)) throw Refused{ "invalid_op", where + "no group \"" + name + "\"" };
+	} else {
+		throw Refused{ "invalid_op", where + "unknown op \"" + kind + "\" (set, group.set, group.remove)" };
+	}
+}
+
+json apply(LiveHost& host, const json& params)
+{
+	onlyKeys(params, { "document", "expectedRevision", "undoLabel", "ops" }, "bad_request", "");
+	const auto label = params.find("undoLabel");
+	const auto ops = params.find("ops");
+	if (!params.contains("expectedRevision") || label == params.end() || !label->is_string()
+		|| label->get_ref<const std::string&>().empty() || ops == params.end() || !ops->is_array() || ops->empty())
+		throw Refused{ "bad_request", "apply needs \"expectedRevision\", \"undoLabel\" and a list of \"ops\"" };
+	Document& doc = host.doc();
+	checkRevision(doc, params);
+
+	std::vector<std::pair<uint32_t, std::string>> set;
+	std::optional<Refused> refused;
+	std::string error;
+	doc.apply(label->get<std::string>(), [&](Effect& effect, std::string&) {
+		try {
+			size_t n = 0;
+			for (const json& op : *ops)
+				applyOp(effect, op, "op " + std::to_string(++n) + ": ", set);
+		} catch (const Refused& r) {
+			refused = r;
+			return false;
+		}
+		return true;
+	}, error);
+	if (refused) throw *refused;
+
+	// the values as they ended up, clamped to their ranges
+	json values = json::array();
+	for (const auto& [id, prop] : set) {
+		Track* track = id ? doc.effect.find(id) : nullptr;
+		const std::vector<Property> props = track ? trackProperties(*track) : effectProperties(doc.effect);
+		if (const Property* p = findProperty(props, prop)) {
+			json row = { { "id", prop }, { "value", inspect::describeProperty(*p).value("value", json()) } };
+			if (id) row["trackId"] = id;
+			values.push_back(std::move(row));
+		}
+	}
+	return { { "revision", doc.revision() }, { "applied", ops->size() }, { "values", values } };
+}
+
+json action(LiveHost& host, const json& params)
+{
+	onlyKeys(params, { "document", "action", "expectedRevision" }, "bad_request", "");
+	const std::string what = params.contains("action") && params["action"].is_string()
+		? params["action"].get<std::string>() : std::string();
+	if (what != "undo" && what != "redo" && what != "save")
+		throw Refused{ "bad_request", "\"action\" is undo, redo or save" };
+	Document& doc = host.doc();
+	checkRevision(doc, params);
+	std::string label;
+	if (what == "save") {
+		if (doc.path.empty())
+			throw Refused{ "no_path", "this effect was never saved: save it in the editor first" };
+		std::string error;
+		if (!host.save(error)) throw Refused{ "save_failed", error };
+	} else {
+		label = what == "undo" ? doc.undoLabel() : doc.redoLabel();
+		if (!(what == "undo" ? doc.undo() : doc.redo()))
+			throw Refused{ "invalid_op", "nothing to " + what };
+	}
+	return { { "revision", doc.revision() }, { "dirty", doc.dirty() }, { "label", label } };
+}
+
+json answer(LiveHost& host, const std::string& session, const json& request)
+{
+	if (!request.is_object() || !request.contains("method") || !request["method"].is_string())
+		throw Refused{ "bad_request", "a request is { \"method\", \"params\" }" };
+	const std::string method = request["method"].get<std::string>();
+	const json params = request.value("params", json::object());
+	if (!params.is_object()) throw Refused{ "bad_request", "\"params\" is an object" };
+
+	Document& doc = host.doc();
+	if (method == "hello") {
+		if (!host.editing()) doc.commit();
+		return summary(host, session);
+	}
+	if (method != "state" && method != "view" && method != "apply" && method != "action")
+		throw Refused{ "bad_request", "unknown method \"" + method + "\"" };
+	if (!params.contains("document") || !params["document"].is_string())
+		throw Refused{ "bad_request", "\"document\" is needed" };
+	if (params["document"] != host.documentId())
+		throw Refused{ "document_unavailable", "that document is no longer open in this window" };
+
+	if (method == "state") {
+		if (!host.editing()) doc.commit();
+		return stateOf(host, session);
+	}
+	if (host.editing())
+		throw Refused{ "editor_busy", "the editor is in the middle of a drag or a text field; finish that there, then retry" };
+	doc.commit();	// so the revision stands for what is on screen
+	if (method == "view") return view(host, session, params);
+	if (method == "apply") return apply(host, params);
+	return action(host, params);
+}
+
+} // namespace
+
+json handleLive(LiveHost& host, const std::string& session, const json& request)
+{
+	try {
+		return { { "ok", true }, { "result", answer(host, session, request) } };
+	} catch (const Refused& r) {
+		json error = { { "code", r.code }, { "message", r.message } };
+		if (std::string(r.code) == "revision_conflict") error["revision"] = host.doc().revision();
+		return { { "ok", false }, { "error", error } };
+	} catch (const std::exception& e) {
+		return { { "ok", false }, { "error", { { "code", "bad_request" }, { "message", e.what() } } } };
+	}
+}
+
+} // namespace fx

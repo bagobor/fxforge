@@ -2,9 +2,12 @@
 
 #include <doctest/doctest.h>
 
+#include "core/serialize.h"
 #include "editor/editor_state.h"
+#include "editor/live_commands.h"
 
 using namespace fx;
+using nlohmann::json;
 
 namespace {
 
@@ -89,4 +92,223 @@ TEST_CASE("several tracks can be selected, the first of them for editing")
 	CHECK(d.selected() == std::vector<uint32_t>{ b });
 	d.selectTracks({});
 	CHECK(d.selected().empty());
+}
+
+namespace {
+
+struct FakeHost : LiveHost {
+	Document d;
+	float at = 0.f;
+	bool going = false, busy = false, canSave = true;
+	int saves = 0;
+	std::vector<uint32_t> soloed;
+	uint32_t a = 0, b = 0;
+
+	FakeHost()
+	{
+		Effect e;
+		a = e.addTrack(TrackType::Particles, "a").id;
+		b = e.addTrack(TrackType::Particles, "b").id;
+		d.reset(std::move(e), "");
+	}
+	Document& doc() override { return d; }
+	std::string documentId() const override { return "D1"; }
+	float time() const override { return at; }
+	bool playing() const override { return going; }
+	void seek(float t) override { at = t; going = false; }
+	void setPlaying(bool on) override { going = on; }
+	std::vector<uint32_t> viewSolo() const override { return soloed; }
+	void setViewSolo(std::vector<uint32_t> ids) override { soloed = std::move(ids); }
+	json camera() const override { return { { "yaw", 35 } }; }
+	bool editing() const override { return busy; }
+	bool save(std::string& error) override
+	{
+		if (!canSave) {
+			error = "disk full";
+			return false;
+		}
+		++saves;
+		d.markSaved("/tmp/x.fxeffect");
+		return true;
+	}
+
+	json ask(const std::string& method, json params = json::object())
+	{
+		if (method != "hello" && !params.contains("document")) params["document"] = "D1";
+		return handleLive(*this, "S1", { { "method", method }, { "params", params } });
+	}
+	json apply(json ops, uint64_t revision = 0, const std::string& label = "mcp")
+	{
+		return ask("apply", { { "expectedRevision", revision ? revision : d.revision() }, { "undoLabel", label }, { "ops", ops } });
+	}
+};
+
+json setStart(uint32_t track, float value)
+{
+	return { { "op", "set" }, { "trackId", track }, { "id", "track.start" }, { "value", value } };
+}
+
+std::string code(const json& reply) { return reply["ok"] == true ? "ok" : reply["error"]["code"].get<std::string>(); }
+
+} // namespace
+
+TEST_CASE("hello and state describe the open document")
+{
+	FakeHost h;
+	const json hello = h.ask("hello");
+	REQUIRE(code(hello) == "ok");
+	CHECK(hello["result"]["session"] == "S1");
+	CHECK(hello["result"]["document"] == "D1");
+	CHECK(hello["result"]["name"] == "Untitled");
+	CHECK(hello["result"]["dirty"] == false);
+	CHECK(hello["result"]["revision"] == 1);
+	const json state = h.ask("state")["result"];
+	CHECK(state["frame"].is_null());
+	CHECK(state["viewMode"] == "effect");
+	CHECK(state["camera"]["yaw"] == 35);
+	REQUIRE(state["tracks"].size() == 2);
+	CHECK(state["tracks"][0]["id"] == h.a);
+	CHECK(state["selected"] == json::array({ h.a }));
+}
+
+TEST_CASE("A2: a stale revision conflicts and the hand edit stays")
+{
+	FakeHost h;
+	const uint64_t r = h.ask("state")["result"]["revision"];
+	h.d.effect.name = "by hand";
+	const json reply = h.apply(json::array({ setStart(h.a, 0.5f) }), r);
+	CHECK(code(reply) == "revision_conflict");
+	CHECK(reply["error"]["revision"] == r + 1);
+	CHECK(h.d.effect.name == "by hand");
+	CHECK(h.d.effect.find(h.a)->start == 0.f);
+}
+
+TEST_CASE("A2: one bad ID rolls back the batch")
+{
+	FakeHost h;
+	const uint64_t r = h.d.revision();
+	const json reply = h.apply(json::array({ setStart(h.a, 0.5f), setStart(999, 1.f) }));
+	CHECK(code(reply) == "invalid_op");
+	const std::string message = reply["error"]["message"];
+	CHECK(message.find("op 2") != std::string::npos);
+	CHECK(message.find("999") != std::string::npos);
+	CHECK(h.d.effect.find(h.a)->start == 0.f);
+	CHECK(h.d.revision() == r);
+	// an unknown property and a misspelled key are refused as well
+	CHECK(code(h.apply(json::array({ { { "op", "set" }, { "trackId", h.a }, { "id", "track.bogus" }, { "value", 1 } } }))) == "invalid_op");
+	CHECK(code(h.apply(json::array({ { { "op", "set" }, { "track", h.a }, { "id", "effect.name" }, { "value", "y" } } }))) == "invalid_op");
+	CHECK(h.d.effect.name == "Untitled");
+}
+
+TEST_CASE("apply, undo and redo through the same history")
+{
+	FakeHost h;
+	h.seek(1.25f);
+	const json reply = h.apply(json::array({ setStart(h.a, 0.5f) }), 0, "Narrow right flame");
+	REQUIRE(code(reply) == "ok");
+	CHECK(reply["result"]["revision"] == 2);
+	CHECK(reply["result"]["applied"] == 1);
+	CHECK(reply["result"]["values"][0]["value"] == 0.5);
+	CHECK(h.time() == 1.25f);
+
+	const json undone = h.ask("action", { { "action", "undo" } });
+	REQUIRE(code(undone) == "ok");
+	CHECK(undone["result"]["label"] == "Narrow right flame");
+	CHECK(h.d.effect.find(h.a)->start == 0.f);
+	REQUIRE(code(h.ask("action", { { "action", "redo" } })) == "ok");
+	CHECK(h.d.effect.find(h.a)->start == 0.5f);
+	CHECK(code(h.ask("action", { { "action", "redo" } })) == "invalid_op");
+	CHECK(code(h.ask("action", { { "action", "undo" }, { "expectedRevision", 1 } })) == "revision_conflict");
+}
+
+TEST_CASE("save goes to the document's own file, only when asked")
+{
+	FakeHost h;
+	CHECK(code(h.ask("action", { { "action", "save" } })) == "no_path");
+	h.d.markSaved("/tmp/x.fxeffect");
+	REQUIRE(code(h.apply(json::array({ setStart(h.a, 0.5f) }))) == "ok");
+	CHECK(h.saves == 0);
+	const json saved = h.ask("action", { { "action", "save" } });
+	REQUIRE(code(saved) == "ok");
+	CHECK(h.saves == 1);
+	CHECK(saved["result"]["dirty"] == false);
+	h.canSave = false;
+	CHECK(code(h.ask("action", { { "action", "save" } })) == "save_failed");
+}
+
+TEST_CASE("solo a group, then clear it")
+{
+	FakeHost h;
+	REQUIRE(code(h.apply(json::array({ { { "op", "group.set" }, { "name", "Smoke" }, { "trackIds", { h.a } } } }))) == "ok");
+	const std::string before = saveEffectString(h.d.effect);
+	json reply = h.ask("view", { { "solo", { { "group", "Smoke" } } } });
+	REQUIRE(code(reply) == "ok");
+	CHECK(reply["result"]["solo"] == json::array({ h.a }));
+	CHECK(reply["result"]["groups"][0]["name"] == "Smoke");
+	reply = h.ask("view", { { "solo", nullptr } });
+	CHECK(reply["result"]["solo"] == json::array());
+	CHECK(saveEffectString(h.d.effect) == before);
+	CHECK(code(h.ask("view", { { "solo", { { "group", "Fire" } } } })) == "invalid_op");
+	CHECK(code(h.apply(json::array({ { { "op", "group.remove" }, { "name", "Smoke" } } }))) == "ok");
+	CHECK(h.d.effect.groups.empty());
+}
+
+TEST_CASE("view selects, seeks, plays and pauses")
+{
+	FakeHost h;
+	const json reply = h.ask("view", { { "select", { h.b, h.a } }, { "timeS", 2.29 }, { "play", true } });
+	REQUIRE(code(reply) == "ok");
+	CHECK(reply["result"]["selected"] == json::array({ h.b, h.a }));
+	CHECK(reply["result"]["timeS"].get<double>() == doctest::Approx(2.29));
+	CHECK(reply["result"]["playing"] == true);
+	CHECK(h.ask("view", { { "pause", true } })["result"]["playing"] == false);
+}
+
+TEST_CASE("a bad view command changes nothing")
+{
+	FakeHost h;
+	CHECK(code(h.ask("view", { { "timeS", 1.0 }, { "select", { 999 } } })) == "invalid_op");
+	CHECK(h.time() == 0.f);
+	CHECK(code(h.ask("view", { { "timeS", 1.0 }, { "zoom", 2 } })) == "bad_request");
+	CHECK(h.time() == 0.f);
+	CHECK(code(h.ask("view", { { "play", true }, { "pause", true } })) == "bad_request");
+}
+
+TEST_CASE("frame has no reference yet")
+{
+	FakeHost h;
+	CHECK(code(h.ask("view", { { "frame", 55 } })) == "no_reference");
+}
+
+TEST_CASE("a busy editor takes no edits")
+{
+	FakeHost h;
+	const uint64_t r = h.d.revision();
+	h.busy = true;
+	h.d.effect.name = "half typed";
+	CHECK(code(h.apply(json::array({ setStart(h.a, 0.5f) }), r)) == "editor_busy");
+	CHECK(code(h.ask("action", { { "action", "undo" } })) == "editor_busy");
+	CHECK(code(h.ask("view", { { "timeS", 1.0 } })) == "editor_busy");
+	CHECK(code(h.ask("state")) == "ok");
+	CHECK(h.d.revision() == r);
+}
+
+TEST_CASE("an old document id is unavailable")
+{
+	FakeHost h;
+	CHECK(code(h.ask("state", { { "document", "D0" } })) == "document_unavailable");
+}
+
+TEST_CASE("a malformed request gets an answer, not a crash")
+{
+	FakeHost h;
+	CHECK(code(handleLive(h, "S1", json::object())) == "bad_request");
+	CHECK(code(handleLive(h, "S1", { { "method", 5 } })) == "bad_request");
+	CHECK(code(handleLive(h, "S1", { { "method", "state" } })) == "bad_request");
+	CHECK(code(h.ask("nothing")) == "bad_request");
+	CHECK(code(h.ask("apply", { { "ops", json::array() } })) == "bad_request");
+	CHECK(code(h.apply(json::array())) == "bad_request");
+	CHECK(code(h.apply(json::array({ 5 }))) == "invalid_op");
+	CHECK(code(h.apply(json::array({ { { "op", "group.set" }, { "name", 3 }, { "trackIds", { h.a } } } }))) == "invalid_op");
+	CHECK(code(h.apply(json::array({ setStart(h.a, 0.5f) }), 0, "")) == "bad_request");
 }
