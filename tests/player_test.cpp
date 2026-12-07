@@ -794,12 +794,20 @@ TEST_CASE("a driven emitter in a looping stage leaves an even trail across the w
 	constexpr float kSameSpot = 1e-4f;
 	constexpr size_t kMaxOnSpot = 2;
 
-	for (const float crossfade : { 0.f, 0.1f }) {
-		CAPTURE(crossfade);
-		// a flight stage that loops until the game moves on; the effect ends after it
+	// a flight stage that loops until the game moves on (the effect ends
+	// after it), with and without a crossfade; and the effect's own loop
+	enum class Loop { Stage, StageCrossfade, Effect };
+	for (const Loop loop : { Loop::Stage, Loop::StageCrossfade, Loop::Effect }) {
+		CAPTURE(int(loop));
+		constexpr float kCrossfade = 0.1f;
 		Effect e = trailEffect(kRate);
-		e.loop = false;
-		e.stages = { { "fly", 0.f, true, crossfade }, { "hit", kLap, false } };
+		if (loop == Loop::Effect) {
+			e.loop = true;
+			e.duration = e.tracks[0].end = kLap;
+		} else {
+			e.loop = false;
+			e.stages = { { "fly", 0.f, true, loop == Loop::StageCrossfade ? kCrossfade : 0.f }, { "hit", kLap, false } };
+		}
 		EffectPlayer player;
 		player.bind(&e, nullptr);
 		player.play();
@@ -832,4 +840,89 @@ TEST_CASE("a driven emitter in a looping stage leaves an even trail across the w
 		CHECK(stack <= kMaxOnSpot);
 		CHECK(xs.back() == doctest::Approx(kSpeed * time).epsilon(0.02));
 	}
+}
+
+TEST_CASE("a driven emitter moved while paused or across a seek leaves no streak")
+{
+	constexpr float kRate = 600.f;
+	constexpr float kFrameDt = 1.f / 30.f;
+	constexpr int kFrames = 6;
+	constexpr float kAway = 10.f;	// the second place, along X
+	constexpr float kNear = 0.01f;	// how close to either place counts as at it
+
+	enum class Move { Paused, DriveThenSeek, SeekThenDrive };
+	for (const Move move : { Move::Paused, Move::DriveThenSeek, Move::SeekThenDrive }) {
+		CAPTURE(int(move));
+		Effect e = trailEffect(kRate);
+		EffectPlayer player;
+		player.bind(&e, nullptr);
+		player.play();
+		RenderList list;
+		auto collect = [&] {
+			list.clear();
+			player.collect(list);
+		};
+		auto run = [&] {
+			for (int f = 0; f < kFrames; ++f) {
+				player.advance(kFrameDt);
+				collect();
+			}
+		};
+		const glm::mat4 away = at(glm::vec3(kAway, 0.f, 0.f));
+		player.drive("head", at(glm::vec3(0.f)));
+		run();
+		const float now = player.time();
+		switch (move) {
+		case Move::Paused:
+			player.pause();
+			player.drive("head", away);
+			collect();
+			player.play();
+			break;
+		case Move::DriveThenSeek:
+			player.drive("head", away);
+			player.seek(now);
+			break;
+		case Move::SeekThenDrive:
+			player.seek(now);
+			player.drive("head", away);
+			break;
+		}
+		run();
+		// every particle at one place or the other, none between
+		CHECK(std::count_if(list.particles.begin(), list.particles.end(), [&](const ParticleVisual& v) {
+			return v.pos.x > kNear && v.pos.x < kAway - kNear;
+		}) == 0);
+	}
+}
+
+TEST_CASE("a renamed track no longer follows the name that drove it")
+{
+	constexpr float kRate = 600.f;
+	constexpr float kFrameDt = 1.f / 30.f;
+	constexpr int kFrames = 6;
+
+	Effect e = trailEffect(kRate);
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.play();
+	RenderList list;
+	auto run = [&] {
+		for (int f = 0; f < kFrames; ++f) {
+			player.advance(kFrameDt);
+			list.clear();
+			player.collect(list);
+		}
+	};
+	player.drive("head", at(glm::vec3(0.f)));
+	run();
+	e.tracks[0].name = "smoke";
+	run();
+	CHECK_FALSE(player.driven("head"));
+	CHECK_FALSE(player.driven("smoke"));
+	// the newest particles are back at the authored place
+	const auto newest = std::max_element(list.particles.begin(), list.particles.end(),
+		[](const ParticleVisual& a, const ParticleVisual& b) { return a.id < b.id; });
+	REQUIRE(newest != list.particles.end());
+	CHECK(newest->pos.y == doctest::Approx(kAuthoredHeight));
 }

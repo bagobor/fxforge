@@ -180,6 +180,8 @@ private:
 	/// A driven track's transform at the last collect and now.
 	struct Drive {
 		glm::mat4 from{ 1.f }, to{ 1.f };
+		std::string name;	///< the name it was driven by
+		bool jump = true;	///< new or seeked: no trail into the next stretch
 	};
 	std::map<uint32_t, Drive> m_drives;
 	float m_sinceCollect = 0.f;	///< seconds advanced since the last collect
