@@ -21,6 +21,7 @@ void Document::reset(Effect e, const std::string& file)
 	sel = {};
 	m_undo.clear();
 	m_redo.clear();
+	m_revision = 1;
 	m_snapshot = saveEffectString(effect);
 	// a new effect starts clean too: nothing is lost by leaving it untouched
 	m_saved = m_snapshot;
@@ -59,7 +60,7 @@ void Document::markSaved(const std::string& file)
 void Document::rewrite(const std::function<void(Effect&)>& change)
 {
 	commit();
-	auto apply = [&](std::string& snapshot) {
+	auto rewriteState = [&](std::string& snapshot) {
 		Effect e;
 		std::string error;
 		if (!loadEffectString(snapshot, e, error))
@@ -67,14 +68,32 @@ void Document::rewrite(const std::function<void(Effect&)>& change)
 		change(e);
 		snapshot = saveEffectString(e);
 	};
-	for (std::string& s : m_undo) apply(s);
-	for (std::string& s : m_redo) apply(s);
+	for (Step& s : m_undo) rewriteState(s.snapshot);
+	for (Step& s : m_redo) rewriteState(s.snapshot);
 	change(effect);
 	m_snapshot = saveEffectString(effect);
+	++m_revision;
 	refresh();
 }
 
 void Document::commit()
+{
+	record({});
+}
+
+bool Document::apply(const std::string& label, const std::function<bool(Effect&, std::string& error)>& change, std::string& error)
+{
+	commit();	// an edit made by hand keeps its own step
+	Effect copy = effect;
+	if (!change(copy, error))
+		return false;
+	effect = std::move(copy);
+	refresh();	// the properties point into the effect just replaced
+	record(label);
+	return true;
+}
+
+void Document::record(const std::string& label)
 {
 	// Stage starts edited out of order (in the inspector) settle here, when
 	// no edit is in progress.
@@ -86,11 +105,12 @@ void Document::commit()
 	std::string now = saveEffectString(effect);
 	if (now == m_snapshot)
 		return;
-	m_undo.push_back(std::move(m_snapshot));
+	m_undo.push_back({ std::move(m_snapshot), label });
 	if (m_undo.size() > 200)
 		m_undo.erase(m_undo.begin());
 	m_redo.clear();
 	m_snapshot = std::move(now);
+	++m_revision;
 }
 
 void Document::restore(const std::string& snapshot)
@@ -108,10 +128,11 @@ bool Document::undo()
 	commit();
 	if (m_undo.empty())
 		return false;
-	m_redo.push_back(m_snapshot);
-	std::string s = std::move(m_undo.back());
+	const Step s = std::move(m_undo.back());
 	m_undo.pop_back();
-	restore(s);
+	m_redo.push_back({ m_snapshot, s.label });
+	restore(s.snapshot);
+	++m_revision;
 	return true;
 }
 
@@ -119,15 +140,43 @@ bool Document::redo()
 {
 	if (m_redo.empty())
 		return false;
-	m_undo.push_back(m_snapshot);
-	std::string s = std::move(m_redo.back());
+	const Step s = std::move(m_redo.back());
 	m_redo.pop_back();
-	restore(s);
+	m_undo.push_back({ m_snapshot, s.label });
+	restore(s.snapshot);
+	++m_revision;
 	return true;
+}
+
+std::vector<uint32_t> Document::selected() const
+{
+	std::vector<uint32_t> out;
+	if (sel.track) out.push_back(sel.track);
+	out.insert(out.end(), sel.marked.begin(), sel.marked.end());
+	return out;
+}
+
+void Document::selectTracks(const std::vector<uint32_t>& ids)
+{
+	select(ids.empty() ? 0 : ids.front());
+	for (uint32_t id : ids)
+		if (id != sel.track && effect.find(id) && std::find(sel.marked.begin(), sel.marked.end(), id) == sel.marked.end())
+			sel.marked.push_back(id);
+}
+
+void Document::toggleMark(uint32_t id)
+{
+	std::vector<uint32_t> ids = selected();
+	if (auto it = std::find(ids.begin(), ids.end(), id); it != ids.end())
+		ids.erase(it);
+	else
+		ids.push_back(id);
+	selectTracks(ids);
 }
 
 void Document::select(uint32_t trackId)
 {
+	sel.marked.clear();
 	if (sel.track == trackId)
 		return;
 	sel.track = trackId;
@@ -144,6 +193,11 @@ void Document::refresh()
 {
 	if (sel.track && !effect.find(sel.track))
 		sel.track = 0;
+	std::erase_if(sel.marked, [&](uint32_t id) { return !effect.find(id); });
+	if (!sel.track && !sel.marked.empty()) {
+		sel.track = sel.marked.front();
+		sel.marked.erase(sel.marked.begin());
+	}
 	Track* t = track();
 	props = t ? trackProperties(*t) : effectProperties(effect);
 	const Property* p = prop();

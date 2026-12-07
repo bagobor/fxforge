@@ -18,6 +18,7 @@ namespace fx {
 
 struct Selection {
 	uint32_t track = 0;		///< 0 = none (the effect itself)
+	std::vector<uint32_t> marked;	///< other tracks selected along with it
 	std::string prop;		///< property id shown in the curve view
 	int key = -1;			///< key of that property's curve
 	int event = -1;			///< event of an event track
@@ -58,12 +59,29 @@ public:
 	void markSaved(const std::string& file);
 	bool undo();
 	bool redo();
+	/// Counts the changes to the effect: committed edits, undo, redo and
+	/// rewrite. Starts at 1 for each document, so a client can say which
+	/// state its edit was meant for.
+	uint64_t revision() const { return m_revision; }
+	/// Runs `change` on a copy of the effect and, if it returns true, takes
+	/// the copy as one undo step called `label`. A false return leaves the
+	/// effect as it was and gives `error`.
+	bool apply(const std::string& label, const std::function<bool(Effect&, std::string& error)>& change, std::string& error);
+	/// What the next undo or redo takes back; "" for edits made by hand.
+	std::string undoLabel() const { return m_undo.empty() ? std::string() : m_undo.back().label; }
+	std::string redoLabel() const { return m_redo.empty() ? std::string() : m_redo.back().label; }
 	bool canUndo() const { return !m_undo.empty(); }
 	bool canRedo() const { return !m_redo.empty(); }
 	bool dirty() const { return m_snapshot != m_saved; }
 
 	Track* track() { return effect.find(sel.track); }
+	/// Selects one track, dropping any marks.
 	void select(uint32_t trackId);
+	/// The selected track, then the marked ones.
+	std::vector<uint32_t> selected() const;
+	void selectTracks(const std::vector<uint32_t>& ids);
+	/// Adds a track to the selection or takes it out.
+	void toggleMark(uint32_t id);
 	/// Rebuilds props; keeps the selection valid. Call after structural edits
 	/// and once a frame.
 	void refresh();
@@ -73,11 +91,18 @@ public:
 	float propTime(const Property& p, float effectTime);
 
 private:
+	/// A state to go back (or forward) to, and the name of the change
+	/// between it and its neighbour.
+	struct Step {
+		std::string snapshot, label;
+	};
+	void record(const std::string& label);
 	void restore(const std::string& snapshot);
 
 	std::string m_snapshot;	///< last committed state
 	std::string m_saved;	///< state on disk
-	std::vector<std::string> m_undo, m_redo;
+	std::vector<Step> m_undo, m_redo;
+	uint64_t m_revision = 1;
 };
 
 } // namespace fx

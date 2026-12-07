@@ -137,6 +137,8 @@ if(FXFORGE_BUILD_TESTS)
 		tests/godot_export_test.cpp
 		tests/text_edit_test.cpp
 		tests/utf8_path_test.cpp
+		tests/live_commands_test.cpp
+		src/editor/editor_state.h src/editor/editor_state.cpp
 		src/editor/text_edit.h src/editor/text_edit.cpp)
 	target_include_directories(fxcore_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 	target_link_libraries(fxcore_tests PRIVATE fxcore)
