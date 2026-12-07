@@ -1102,8 +1102,8 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	}
 
 	// The effects see through the other renderer's glass, as without decals:
-	// start the depth again, leaving the glass out. Cutouts come last, drawn
-	// whole, since only their own pipeline knows their holes.
+	// start the depth again, leaving the glass out. Depth only, so the decals
+	// stay; cutouts keep their holes, as that pipeline discards them too.
 	if (maskGlass) {
 		VkClearAttachment depthClear{};
 		depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -1113,13 +1113,10 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		drawGroundDepth();
 		bound = VK_NULL_HANDLE;
 		for (MeshCmd c : m_meshCmds)
-			if (c.depthOnly || (c.opaque && c.blend != BlendMode::Cutout)) {
+			if (c.depthOnly || c.opaque) {
 				c.depthOnly = true;
 				drawMesh(c);
 			}
-		for (const MeshCmd& c : m_meshCmds)
-			if (!c.depthOnly && c.blend == BlendMode::Cutout)
-				drawMesh(c);
 	}
 
 	bound = VK_NULL_HANDLE;

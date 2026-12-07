@@ -523,7 +523,24 @@ TEST_CASE("a mirrored decal gets a mirrored picture")
 		REQUIRE(it != b.files.end());
 		return it->bytes;
 	};
-	CHECK(picture(0) != picture(1));
+	AssetCache decode;
+	auto pixels = [&](int track) {
+		const fs::path file = scratch(track == 0 ? "decal_plain.png" : "decal_mirrored.png");
+		const std::vector<uint8_t> png = picture(track);
+		std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+		const auto image = decode.texture(file.string());
+		REQUIRE(image);
+		return *image;
+	};
+	const auto straight = pixels(0), flipped = pixels(1);
+	REQUIRE(straight.width == flipped.width);
+	REQUIRE(straight.rgba.size() == flipped.rgba.size());
+	CHECK(straight.rgba != flipped.rgba);
+	std::vector<uint8_t> back = flipped.rgba;
+	for (size_t row = 0; row < back.size(); row += size_t(flipped.width) * 4)
+		for (size_t x = 0; x < size_t(flipped.width); ++x)
+			std::memcpy(&back[row + x * 4], &flipped.rgba[row + (size_t(flipped.width) - 1 - x) * 4], 4);
+	CHECK((back == straight.rgba));
 }
 
 TEST_CASE("every way a decal changes in Godot is warned about, and the right way")

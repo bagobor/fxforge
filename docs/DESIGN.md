@@ -97,7 +97,8 @@ The file stores them as an optional `stages` array, so effects without stages ar
   the look. Renderer3D draws each receiver again (the ground square under the box, then the solid
   meshes) with a shader that works out where the point falls in the box and discards the rest. This
   needs no scene depth texture, so it runs unchanged inside the window's pass of the classic backend
-  and after vsd's frame. The price is one draw per decal per receiver, which suits a preview; a game
+  and after vsd's frame. vsd's glass is already on screen by then, so its depth is written while the
+  decals draw and the depth is rebuilt without it afterwards: a decal behind glass does not show. The price is one draw per decal per receiver, which suits a preview; a game
   with many decals would project them from its depth buffer.
 
 Force and collider tracks draw nothing. While their clip plays they act on the particles of every

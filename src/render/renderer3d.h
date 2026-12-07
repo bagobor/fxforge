@@ -65,6 +65,7 @@ struct Renderer3DFrame {
 	std::function<bool(size_t mesh, size_t node)> skipNode;
 	/// Of the skipped nodes, those that still write depth (no colour), so
 	/// effects behind what the other renderer drew are hidden. May be empty.
+	/// The other skipped nodes are its glass: they hide decals and nothing else.
 	std::function<bool(size_t mesh, size_t node)> depthOnlyNode;
 	/// Half the size of a ground square at y = 0 that writes depth only
 	/// (another renderer's ground); 0 for none.

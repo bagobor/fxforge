@@ -969,7 +969,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			// become light, the rest paint.
 			const bool glow = t.blend == BlendMode::Additive || t.blend == BlendMode::Screen;
 			if (!glow && t.blend != BlendMode::Alpha)
-				out.warnings.push_back(t.name + ": Godot's decals cannot " + toString(t.blend) + ": drawn as alpha");
+				out.warnings.push_back(t.name + ": Godot's decals have no " + toString(t.blend) + " blend: drawn as alpha");
 
 			const float length = std::max(0.f, t.length());
 			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;

@@ -65,3 +65,24 @@ run("${IMAGE_DIFF}" "${WORK_DIR}/glass_true.png" "${WORK_DIR}/glass_false.png" 0
 if(out GREATER 40)
 	message(FATAL_ERROR "the decal is painted over the glass: ${out} pixels differ")
 endif()
+
+# Rebuilding the depth after the glass must not paint solid things over the
+# decals again: a cutout under the ground, with no grid to hide it.
+foreach(glass true false)
+	file(WRITE "${WORK_DIR}/cutout_${glass}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 4, \"tracks\": [
+		{\"id\": 1, \"name\": \"below\", \"type\": \"mesh\", \"start\": 0, \"end\": 1, \"blend\": \"cutout\",
+		 \"transform\": {\"position\": [0, -2.5, 0], \"rotation\": [0, 0, 0], \"scale\": [2, 2, 2]},
+		 \"data\": {\"model\": \"${SOURCE_DIR}/samples/models/crystal.glb\"}},
+		{\"id\": 2, \"name\": \"pane\", \"type\": \"mesh\", \"enabled\": ${glass}, \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"transform\": {\"position\": [3, 1, -3], \"rotation\": [0, 0, 0], \"scale\": [0.5, 0.5, 0.5]},
+		 \"data\": {\"model\": \"${SOURCE_DIR}/samples/models/crystal.glb\", \"glass\": 0.7}},
+		{\"id\": 3, \"name\": \"mark\", \"type\": \"decal\", \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"tint\": [1, 0, 0, 1], \"data\": {\"texture\": \"scorch\", \"size\": [6, 1, 6]}}]}")
+	run("${FXPLAY}" "${WORK_DIR}/cutout_${glass}.fxeffect" --headless --no-grid --width 320 --height 180
+		--camera "0 0 0 6 35 45" --time 0.5 --screenshot "${WORK_DIR}/cutout_${glass}.png")
+endforeach()
+# the middle of the picture, where the marked ground lies over the crystal
+run("${IMAGE_DIFF}" "${WORK_DIR}/cutout_true.png" "${WORK_DIR}/cutout_false.png" 0.35 0.35 0.65 0.85)
+if(out GREATER 40)
+	message(FATAL_ERROR "glass elsewhere changes a decal over a cutout: ${out} pixels differ")
+endif()
