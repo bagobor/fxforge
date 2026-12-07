@@ -90,6 +90,9 @@ struct TransformCurves {
 	bool operator==(const TransformCurves&) const = default;
 };
 
+/// A whole turn in degrees: a sprite's start angle ranges over it by default.
+inline constexpr float kFullTurnDegrees = 360.f;
+
 /// Everything that drives a particle emitter. Curves marked "track time" run
 /// over the track's local seconds; the over-life ones over a particle's
 /// normalised age, 0 at birth and 1 at death.
@@ -123,7 +126,7 @@ struct EmitterParams {
 	FloatCurve turbulence{ 0.f };		///< strength of a smooth swirl
 	FloatCurve speedOverLife{ 1.f };	///< multiplies a particle's speed, over normalised age
 	float spinMin = -90.f, spinMax = 90.f;	///< degrees per second
-	float rotationMin = 0.f, rotationMax = 360.f;	///< a sprite's angle at birth, degrees; 0..0 keeps square pixels square
+	float rotationMin = 0.f, rotationMax = kFullTurnDegrees;	///< a sprite's angle at birth, degrees; 0..0 keeps square pixels square
 	FloatCurve spinOverLife{ 1.f };		///< multiplies the spin, over normalised age
 	bool worldSpace = true;				///< particles stay where they were emitted
 	float inheritVelocity = 0.f;		///< share of the emitter's motion

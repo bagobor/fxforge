@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <limits>
 
 #include "core/player.h"
 #include "core/serialize.h"
@@ -607,20 +608,26 @@ TEST_CASE("a looping sound that spans a loop plays through its seam")
 }
 
 namespace {
+	// The trail effect: a track this long, up this high where it is not
+	// driven, whose particles live this long.
+	constexpr float kTrailLength = 5.f;
+	constexpr float kAuthoredHeight = 5.f;
+	constexpr float kTrailLife = 2.f;
+
 	// One particle track: a point emitter, `rate` a second, particles that stay put.
 	Effect trailEffect(float rate)
 	{
 		Effect e;
-		e.duration = 5.f;
+		e.duration = kTrailLength;
 		e.loop = false;
 		Track& t = e.addTrack(TrackType::Particles, "head");
 		t.start = 0.f;
-		t.end = 5.f;
-		t.transform.position = Vec3Curve(glm::vec3(0.f, 5.f, 0.f));	// authored: up out of the way
+		t.end = kTrailLength;
+		t.transform.position = Vec3Curve(glm::vec3(0.f, kAuthoredHeight, 0.f));	// authored: up out of the way
 		EmitterParams& p = t.as<ParticleTrackData>()->emitter;
 		p.shape = EmitterShape::Point;
 		p.rate = FloatCurve(rate);
-		p.lifeMin = p.lifeMax = FloatCurve(2.f);
+		p.lifeMin = p.lifeMax = FloatCurve(kTrailLife);
 		p.speedMin = p.speedMax = FloatCurve(0.f);
 		p.gravity = Vec3Curve(glm::vec3(0.f));
 		p.drag = FloatCurve(0.f);
@@ -632,17 +639,30 @@ namespace {
 
 TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
 {
-	Effect e = trailEffect(600.f);
+	// A shot at kSpeed units a second, drawn at kFrameDt: 0.2 a frame, far
+	// more than a particle step.
+	constexpr float kRate = 600.f;
+	constexpr float kSpeed = 6.f;
+	constexpr float kFrameDt = 1.f / 30.f;
+	constexpr int kFrames = 15;
+	// Particles are kSpeed / kRate apart along an even trail; one clump a
+	// frame would leave gaps of a whole frame's travel.
+	constexpr float kMaxGap = 5.f * kSpeed / kRate;
+	constexpr float kMinShare = 0.9f;	// of the particles emitted, those the check needs
+	constexpr float kEndTolerance = 0.02f;
+	constexpr float kBehindStart = -1e-3f;	// rounding below x = 0
+	constexpr float kLetGo = 0.1f;	// played after undrive
+
+	Effect e = trailEffect(kRate);
 	EffectPlayer player;
 	player.bind(&e, nullptr);
 	CHECK_FALSE(player.drive("nope", at(glm::vec3(0.f))));
 	player.play();
-	// 6 units a second at 30 frames a second: 0.2 a frame, far more than a particle step
 	float time = 0.f;
 	RenderList list;
-	for (int f = 0; f < 15; ++f) {
-		if (f) player.advance(1.f / 30.f), time += 1.f / 30.f;
-		REQUIRE(player.drive("head", at(glm::vec3(6.f * time, 0.f, 0.f))));
+	for (int f = 0; f < kFrames; ++f) {
+		if (f) player.advance(kFrameDt), time += kFrameDt;
+		REQUIRE(player.drive("head", at(glm::vec3(kSpeed * time, 0.f, 0.f))));
 		list.clear();
 		player.collect(list);
 	}
@@ -652,57 +672,69 @@ TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
 		CHECK(v.pos.y == doctest::Approx(0.f));	// never at the authored place
 		xs.push_back(v.pos.x);
 	}
-	REQUIRE(xs.size() > 250);
+	REQUIRE(float(xs.size()) > kMinShare * kRate * time);
 	std::sort(xs.begin(), xs.end());
-	CHECK(xs.front() > -1e-3f);
-	CHECK(xs.back() == doctest::Approx(6.f * time).epsilon(0.02));
+	CHECK(xs.front() > kBehindStart);
+	CHECK(xs.back() == doctest::Approx(kSpeed * time).epsilon(kEndTolerance));
 	float gap = 0.f;
 	for (size_t k = 1; k < xs.size(); ++k) gap = std::max(gap, xs[k] - xs[k - 1]);
-	CHECK(gap < 0.05f);	// 10 particles a step spread over the 0.1 it moved, not one clump per step
+	CHECK(gap < kMaxGap);
 
 	// Let go: new particles come from the authored place again.
 	player.undrive("head");
 	CHECK_FALSE(player.driven("head"));
-	player.advance(0.1f);
+	player.advance(kLetGo);
 	list.clear();
 	player.collect(list);
-	CHECK(std::any_of(list.particles.begin(), list.particles.end(), [](const ParticleVisual& v) { return v.pos.y > 4.9f; }));
+	CHECK(std::any_of(list.particles.begin(), list.particles.end(),
+		[](const ParticleVisual& v) { return v.pos.y == doctest::Approx(kAuthoredHeight); }));
 }
 
 TEST_CASE("a driven line emitter scaled along X spans the distance: a beam")
 {
-	Effect e = trailEffect(2000.f);
+	constexpr float kRate = 2000.f;
+	constexpr float kLife = 0.05f;	// short: only this frame's beam is left
+	constexpr float kFrameDt = 1.f / 60.f;
+	constexpr int kFrames = 6;
+	constexpr size_t kMinParticles = 50;
+	constexpr float kSideTolerance = 0.001f;
+	constexpr float kEndTolerance = 0.05f;
+
+	Effect e = trailEffect(kRate);
 	auto& p = e.tracks[0].as<ParticleTrackData>()->emitter;
 	p.shape = EmitterShape::Line;
-	p.length = 1.f;
-	p.lifeMin = p.lifeMax = FloatCurve(0.05f);
+	p.length = 1.f;	// one unit, so the X scale is the beam's length
+	p.lifeMin = p.lifeMax = FloatCurve(kLife);
 	EffectPlayer player;
 	player.bind(&e, nullptr);
 	player.play();
-	const glm::vec3 a(1.f, 0.f, 2.f), b(1.f, 0.f, 9.f);	// along +Z: 7 apart
+	const glm::vec3 a(1.f, 0.f, 2.f), b(1.f, 0.f, 9.f);	// along +Z
+	// the line's +X turned onto +Z, stretched from a to b
 	const glm::mat4 beam = glm::translate(glm::mat4(1.f), (a + b) * 0.5f)
-		* glm::rotate(glm::mat4(1.f), -glm::half_pi<float>(), glm::vec3(0.f, 1.f, 0.f)) * glm::scale(glm::mat4(1.f), glm::vec3(7.f, 1.f, 1.f));
+		* glm::rotate(glm::mat4(1.f), -glm::half_pi<float>(), glm::vec3(0.f, 1.f, 0.f))
+		* glm::scale(glm::mat4(1.f), glm::vec3(glm::distance(a, b), 1.f, 1.f));
 	RenderList list;
-	for (int f = 0; f < 6; ++f) {
-		if (f) player.advance(1.f / 60.f);
+	for (int f = 0; f < kFrames; ++f) {
+		if (f) player.advance(kFrameDt);
 		player.drive("head", beam);
 		list.clear();
 		player.collect(list);
 	}
-	REQUIRE(list.particles.size() > 50);
-	float lo = 1e9f, hi = -1e9f;
+	REQUIRE(list.particles.size() > kMinParticles);
+	float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
 	for (const ParticleVisual& v : list.particles) {
-		CHECK(v.pos.x == doctest::Approx(1.f).epsilon(0.001));
+		CHECK(v.pos.x == doctest::Approx(a.x).epsilon(kSideTolerance));
 		lo = std::min(lo, v.pos.z);
 		hi = std::max(hi, v.pos.z);
 	}
-	CHECK(lo == doctest::Approx(2.f).epsilon(0.05));
-	CHECK(hi == doctest::Approx(9.f).epsilon(0.05));
+	CHECK(lo == doctest::Approx(a.z).epsilon(kEndTolerance));
+	CHECK(hi == doctest::Approx(b.z).epsilon(kEndTolerance));
 }
 
 TEST_CASE("drive moves the named track and the tracks named after it")
 {
-	Effect e = trailEffect(60.f);
+	constexpr float kRate = 60.f;
+	Effect e = trailEffect(kRate);
 	e.tracks[0].name = "packet";
 	e.addTrack(TrackType::Particles, "packet trail");
 	e.addTrack(TrackType::Particles, "packets");	// not "packet" and a space: left alone

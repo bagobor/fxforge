@@ -543,10 +543,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			auto emitterAt = [&](float tt) {
 				if (!dr) return t.transform.eval(tt);
 				const float w = m_sinceCollect > 0.f ? std::clamp(1.f - (nowLocal - tt) / m_sinceCollect, 0.f, 1.f) : 1.f;
-				glm::mat4 m = dr->to;
-				m[3] = glm::mix(dr->from[3], dr->to[3], w);
-				for (int c = 0; c < 3; ++c) m[c] = glm::mix(dr->from[c], dr->to[c], w);
-				return m;
+				return dr->from * (1.f - w) + dr->to * w;	// every column, the position too
 			};
 			auto environmentAt = [&](float tt) -> const SimEnvironment* {
 				if (!affected) return nullptr;
