@@ -868,7 +868,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			for (int node : moving) baked.push_back({ node, {}, {}, {} });
 			auto clipTime = [&](int clip, float local) {
 				const float dur = model->animations[size_t(clip)].duration;
-				float at = m->clipOffset + local * m->speed;
+				float at = m->clipOffset + m->speed.integral(local);
 				if (dur <= 0.f) return 0.f;
 				if (m->loop) {
 					at = std::fmod(at, dur);

@@ -39,10 +39,14 @@ Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
 ```
 
 Every curve is a list of keys (time, value, interpolation: step / linear / smooth). A curve with no
-keys returns its constant value. Track curves (weight, tint, transform, volume, clip blend, force
-strength, and an emitter's rate, shape sizes, lifetime, speed, gravity, drag and turbulence) run on
+keys returns its constant value. Track curves (weight, tint, transform, volume, clip blend, clip speed,
+force strength, and an emitter's rate, shape sizes, lifetime, speed, gravity, drag and turbulence) run on
 the track's local time, `effectTime - start`. Over-life curves of particles (size, colour, speed,
 spin, erosion) run on normalised age 0..1.
+
+A mesh track's `speed` is a track curve too, and a rate: the clips are `clipOffset` plus the area
+under the curve into their play, so a change of speed never makes them jump. At 0 they hold, and
+below 0 they run backwards.
 
 A track is active while `start <= t < end`. Its *envelope* is
 `weight(local) * fadeIn ramp * fadeOut ramp`, and scales the alpha of what it draws and the volume

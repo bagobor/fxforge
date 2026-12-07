@@ -278,7 +278,7 @@ std::vector<Property> trackProperties(Track& t)
 		b.text("clipA", "clip A", &m->clipA);
 		b.text("clipB", "clip B", &m->clipB);
 		b.fcurve("clipBlend", "clip blend", &m->clipBlend, 0.f, 1.f);
-		b.num("speed", "speed", &m->speed, -100.f, 100.f, 0.05f);
+		b.fcurve("speed", "speed", &m->speed, -100.f, 100.f, 0.05f);
 		b.num("clipOffset", "clip offset", &m->clipOffset, -1000.f, 1000.f, 0.05f);
 		b.flag("loop", "loop clips", &m->loop);
 		b.num("emissive", "emissive", &m->emissive, 0.f, 100.f, 0.1f);

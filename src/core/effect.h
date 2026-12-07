@@ -184,7 +184,7 @@ struct MeshTrackData {
 	std::string clipA;					///< animation name; empty = first, "-" = none
 	std::string clipB;					///< blended in by clipBlend; empty = none
 	FloatCurve clipBlend{ 0.f };		///< 0 = clip A, 1 = clip B
-	float speed = 1.f;
+	FloatCurve speed{ 1.f };			///< how fast the clips play, over track time
 	float clipOffset = 0.f;				///< seconds into the clips at the track start
 	bool loop = true;
 	float emissive = 0.f;				///< adds base colour as light
