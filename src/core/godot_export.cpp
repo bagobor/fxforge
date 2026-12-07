@@ -986,8 +986,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 				const glm::quat turn = glm::normalize(glm::quat_cast(axes));
 				glm::vec4 color = t.tint.eval(local);
 				color.a *= t.envelope(local);
-				const float wanted = std::floor(d->frame.eval(local));
-				const int tile = std::isfinite(wanted) ? int(wanted - float(tiles) * std::floor(wanted / float(tiles))) : 0;
+				const int tile = atlasTile(d->frame.eval(local), tiles);
 				auto it = std::find(shown.begin(), shown.end(), tile);
 				if (it == shown.end()) it = shown.insert(shown.end(), tile);
 				erodes = erodes || d->erosion.eval(local) > 0.f;

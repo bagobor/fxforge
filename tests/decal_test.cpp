@@ -7,6 +7,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
+#include <limits>
+
 using namespace fx;
 
 namespace {
@@ -142,4 +145,28 @@ TEST_CASE("a decal has properties and a description")
 	CHECK(j["tracks"][0]["type"] == "decal");
 	CHECK(j["tracks"][0]["texture"] == "scorch");
 	CHECK(j["tracks"][0]["blend"] == "alpha");
+}
+
+// Effect files come from anywhere, and the Godot export cuts the tile out of
+// the image: an index outside the atlas would read past it.
+TEST_CASE("a tile curve far outside the atlas still names a tile of it")
+{
+	for (float wild : { 1e30f, -1e30f, 3.4e38f, -7.f, -1e-9f, 1e9f }) {
+		Effect e;
+		e.duration = 0.1f;
+		DecalTrackData& d = *e.addTrack(TrackType::Decal).as<DecalTrackData>();
+		d.tilesX = 3;
+		d.tilesY = 3;
+		d.frame = FloatCurve(wild);
+		EffectPlayer player;
+		player.bind(&e, nullptr);
+		RenderList list;
+		player.collect(list);
+		REQUIRE(list.decals.size() == 1);
+		const float tile = list.decals[0].frame;
+		CHECK_MESSAGE((tile >= 0.f && tile <= 8.f && tile == std::floor(tile)), wild, " gave ", tile);
+	}
+	CHECK(atlasTile(-1.f, 9) == 8);
+	CHECK(atlasTile(10.5f, 9) == 1);
+	CHECK(atlasTile(std::numeric_limits<float>::quiet_NaN(), 9) == 0);
 }

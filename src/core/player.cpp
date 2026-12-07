@@ -798,9 +798,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.blend = t.blend;
 				draw.tilesX = tilesX;
 				draw.tilesY = tilesY;
-				const float tiles = float(tilesX * tilesY);
-				const float frame = std::floor(d->frame.eval(local));
-				draw.frame = std::isfinite(frame) ? frame - tiles * std::floor(frame / tiles) : 0.f;
+				draw.frame = float(atlasTile(d->frame.eval(local), tilesX * tilesY));
 				draw.erosion = unitOrZero(d->erosion.eval(local));
 				draw.softEdge = d->softEdge;
 				draw.lit = d->lit;

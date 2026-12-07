@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -243,6 +244,17 @@ struct ColliderTrackData {
 
 	bool operator==(const ColliderTrackData&) const = default;
 };
+
+/// The tile a decal's `frame` names in an atlas of `tiles`: whole, wrapped
+/// round, and inside the atlas whatever the number.
+inline int atlasTile(float frame, int tiles)
+{
+	if (!std::isfinite(frame) || tiles <= 0) return 0;
+	// fmod is exact; frame - tiles * floor(frame / tiles) rounds off for large
+	// frames and lands outside the atlas.
+	const float rest = std::fmod(std::floor(frame), float(tiles));
+	return int(rest < 0.f ? rest + float(tiles) : rest);
+}
 
 /// A texture projected onto what is under it: the ground and, with `meshes`,
 /// the effect's solid meshes. The box is `size`, placed by the track's
