@@ -101,7 +101,7 @@ void EffectPlayer::seek(float t)
 }
 
 namespace {
-	/// A track a drive() of `name` moves: that name, or that name, a space and more.
+	/// `name` itself, or `name`, a space and more.
 	bool drivenBy(const std::string& track, const std::string& name)
 	{
 		return track.size() >= name.size() && track.compare(0, name.size(), name) == 0
@@ -116,7 +116,7 @@ bool EffectPlayer::drive(const std::string& track, const glm::mat4& transform)
 	for (const Track& t : m_effect->tracks) {
 		if (!drivenBy(t.name, track)) continue;
 		auto [it, added] = m_drives.try_emplace(t.id);
-		if (added) it->second.from = transform;	// it starts here, not on a streak from its authored place
+		if (added) it->second.from = transform;	// no streak from the authored place
 		it->second.to = transform;
 		any = true;
 	}
@@ -534,16 +534,14 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				s.jumpSerial = m_jumpSerial;
 				s.headLive = false;
 			}
-			// A driven emitter goes from where the last collect left it to where it
-			// is now over the steps this collect simulates, the last of which ends
-			// at the current local time.
+			// driven: from the last collect's place to now, over this collect's steps
 			const auto drv = m_drives.find(t.id);
 			const Drive* dr = drv != m_drives.end() ? &drv->second : nullptr;
 			const float nowLocal = t.localTime(m_time);
 			auto emitterAt = [&](float tt) {
 				if (!dr) return t.transform.eval(tt);
 				const float w = m_sinceCollect > 0.f ? std::clamp(1.f - (nowLocal - tt) / m_sinceCollect, 0.f, 1.f) : 1.f;
-				return dr->from * (1.f - w) + dr->to * w;	// every column, the position too
+				return dr->from * (1.f - w) + dr->to * w;
 			};
 			auto environmentAt = [&](float tt) -> const SimEnvironment* {
 				if (!affected) return nullptr;
@@ -729,7 +727,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				m_problems[t.id] = "missing " + snd->file;
 		}
 	}
-	// The simulations have caught up: driven tracks start the next stretch here.
+	// driven tracks start their next stretch here
 	m_sinceCollect = 0.f;
 	for (auto& [id, dr] : m_drives) dr.from = dr.to;
 }

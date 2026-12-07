@@ -374,8 +374,7 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 
 	glm::vec3 vel = heading * speed;
 	if (p.worldSpace) {
-		// Born frac of a step ago, where the emitter was then: a fast emitter
-		// leaves an even trail instead of one clump per step.
+		// where the emitter was frac of a step ago: an even trail, not clumps
 		pos = point(emitter, pos) - emitterVel * (frac * kParticleStep);
 		vel = dir(emitter, vel) + emitterVel * p.inheritVelocity;
 	}

@@ -608,13 +608,12 @@ TEST_CASE("a looping sound that spans a loop plays through its seam")
 }
 
 namespace {
-	// The trail effect: a track this long, up this high where it is not
-	// driven, whose particles live this long.
+	// trailEffect: track length, authored height, particle life
 	constexpr float kTrailLength = 5.f;
 	constexpr float kAuthoredHeight = 5.f;
 	constexpr float kTrailLife = 2.f;
 
-	// One particle track: a point emitter, `rate` a second, particles that stay put.
+	// One point emitter, `rate` a second, motionless particles.
 	Effect trailEffect(float rate)
 	{
 		Effect e;
@@ -639,16 +638,14 @@ namespace {
 
 TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
 {
-	// A shot at kSpeed units a second, drawn at kFrameDt: 0.2 a frame, far
-	// more than a particle step.
+	// 0.2 units a frame: far more than a particle step
 	constexpr float kRate = 600.f;
 	constexpr float kSpeed = 6.f;
 	constexpr float kFrameDt = 1.f / 30.f;
 	constexpr int kFrames = 15;
-	// Particles are kSpeed / kRate apart along an even trail; one clump a
-	// frame would leave gaps of a whole frame's travel.
+	// an even trail is kSpeed / kRate apart; clumps leave frame-sized gaps
 	constexpr float kMaxGap = 5.f * kSpeed / kRate;
-	constexpr float kMinShare = 0.9f;	// of the particles emitted, those the check needs
+	constexpr float kMinShare = 0.9f;	// of those emitted
 	constexpr float kEndTolerance = 0.02f;
 	constexpr float kBehindStart = -1e-3f;	// rounding below x = 0
 	constexpr float kLetGo = 0.1f;	// played after undrive
@@ -680,7 +677,7 @@ TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
 	for (size_t k = 1; k < xs.size(); ++k) gap = std::max(gap, xs[k] - xs[k - 1]);
 	CHECK(gap < kMaxGap);
 
-	// Let go: new particles come from the authored place again.
+	// undriven: new particles at the authored place
 	player.undrive("head");
 	CHECK_FALSE(player.driven("head"));
 	player.advance(kLetGo);
@@ -693,7 +690,7 @@ TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
 TEST_CASE("a driven line emitter scaled along X spans the distance: a beam")
 {
 	constexpr float kRate = 2000.f;
-	constexpr float kLife = 0.05f;	// short: only this frame's beam is left
+	constexpr float kLife = 0.05f;	// only this frame's beam lives
 	constexpr float kFrameDt = 1.f / 60.f;
 	constexpr int kFrames = 6;
 	constexpr size_t kMinParticles = 50;
@@ -703,13 +700,13 @@ TEST_CASE("a driven line emitter scaled along X spans the distance: a beam")
 	Effect e = trailEffect(kRate);
 	auto& p = e.tracks[0].as<ParticleTrackData>()->emitter;
 	p.shape = EmitterShape::Line;
-	p.length = 1.f;	// one unit, so the X scale is the beam's length
+	p.length = 1.f;	// X scale = beam length
 	p.lifeMin = p.lifeMax = FloatCurve(kLife);
 	EffectPlayer player;
 	player.bind(&e, nullptr);
 	player.play();
 	const glm::vec3 a(1.f, 0.f, 2.f), b(1.f, 0.f, 9.f);	// along +Z
-	// the line's +X turned onto +Z, stretched from a to b
+	// +X onto +Z, scaled from a to b
 	const glm::mat4 beam = glm::translate(glm::mat4(1.f), (a + b) * 0.5f)
 		* glm::rotate(glm::mat4(1.f), -glm::half_pi<float>(), glm::vec3(0.f, 1.f, 0.f))
 		* glm::scale(glm::mat4(1.f), glm::vec3(glm::distance(a, b), 1.f, 1.f));

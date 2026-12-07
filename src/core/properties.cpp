@@ -9,7 +9,7 @@
 namespace fx {
 
 namespace {
-	/// How far one drag notch moves a start angle, degrees.
+	/// Start-angle drag step, degrees.
 	constexpr float kAngleStep = 5.f;
 
 	struct Builder {
