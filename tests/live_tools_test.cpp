@@ -90,6 +90,7 @@ struct Window : LiveHost {
 	json camera() const override { return json::object(); }
 	bool editing() const override { return false; }
 	bool focused() const override { return true; }
+	void moveCamera(const CameraMove&) override {}
 	void endField() override {}
 	bool save(std::string&) override { return true; }
 	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string&) override

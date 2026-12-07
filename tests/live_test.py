@@ -190,6 +190,16 @@ def main(editors, logs):
     finally:
         shutil.rmtree(open_to_all)
 
+    # the camera is part of the view: it turns for one window, and turns back
+    home = call("editor_state", **a)["camera"]
+    front = picture(a)
+    moved = call("editor_view", camera={"yaw": home["yaw"] + 90, "pitch": 200, "distance": 9}, **a)["camera"]
+    check(abs(moved["distance"] - 9) < 1e-3 and 80 < moved["pitch"] <= 90 and moved["target"] == home["target"],
+          "a client moves the camera, within the limits the mouse has")
+    check(picture(a) != front, "and the picture is taken from there")
+    call("editor_view", camera={k: home[k] for k in ("target", "distance", "yaw", "pitch")}, **a)
+    check(picture(a) == front, "moving it back brings the same picture")
+
     # a window that dies
     editors[1].kill()
     editors[1].wait()

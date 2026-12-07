@@ -124,6 +124,8 @@ struct FakeHost : LiveHost {
 	std::vector<uint32_t> viewSolo() const override { return soloed; }
 	void setViewSolo(std::vector<uint32_t> ids) override { soloed = std::move(ids); }
 	json camera() const override { return { { "yaw", 35 } }; }
+	std::vector<CameraMove> moves;
+	void moveCamera(const CameraMove& move) override { moves.push_back(move); }
 	bool editing() const override { return busy || dragging; }
 	bool focused() const override { return keyboard; }
 	void endField() override
@@ -379,6 +381,27 @@ TEST_CASE("an undo label is a short line of text")
 	std::string cyrillic;
 	for (int i = 0; i < 100; ++i) cyrillic += "\u0434";
 	CHECK(code(h.apply(ops, 0, cyrillic)) == "ok");
+}
+
+TEST_CASE("view moves the camera, the parts named and no others")
+{
+	FakeHost h;
+	const uint64_t r = h.d.revision();
+	REQUIRE(code(h.ask("view", { { "camera", { { "yaw", 90 }, { "target", { 1, 2, 3 } } } } })) == "ok");
+	REQUIRE(h.moves.size() == 1);
+	CHECK(h.moves[0].yaw == 90.f);
+	CHECK(h.moves[0].target == std::array<float, 3>{ 1.f, 2.f, 3.f });
+	CHECK_FALSE(h.moves[0].pitch);
+	CHECK_FALSE(h.moves[0].distance);
+	CHECK(h.d.revision() == r);	// the view is not the effect
+
+	for (const json& bad : { json(5), json{ { "fov", 30 } }, json{ { "yaw", "left" } }, json{ { "yaw", 1e39 } },
+			json{ { "distance", 0 } }, json{ { "target", { 1, 2 } } }, json{ { "target", { 1, 2, "z" } } } }) {
+		CAPTURE(bad.dump());
+		CHECK(code(h.ask("view", { { "camera", bad }, { "timeS", 1.0 } })) == "bad_request");
+	}
+	CHECK(h.moves.size() == 1);
+	CHECK(h.at == 0.f);	// and nothing else of a refused request happened
 }
 
 TEST_CASE("an old document id is unavailable")

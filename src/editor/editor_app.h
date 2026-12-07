@@ -111,6 +111,7 @@ public:
 	std::vector<uint32_t> viewSolo() const override { return m_player.viewSolo(); }
 	void setViewSolo(std::vector<uint32_t> ids) override { m_player.setViewSolo(std::move(ids)); }
 	nlohmann::json camera() const override;
+	void moveCamera(const CameraMove& move) override;
 	// an open list will act on the selection or the playhead when picked from
 	bool editing() const override { return m_capture != nullptr || m_inspector.wantsKeyboard() || m_gui.menuVisible(); }
 	bool focused() const override;

@@ -9,11 +9,19 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace fx {
+
+/// Where a client wants a window to look from: the parts it names.
+struct CameraMove {
+	std::optional<std::array<float, 3>> target;
+	std::optional<float> distance, yaw, pitch;	///< angles in degrees
+};
 
 /// The editor, as the requests see it.
 struct LiveHost {
@@ -29,6 +37,8 @@ struct LiveHost {
 	virtual std::vector<uint32_t> viewSolo() const = 0;
 	virtual void setViewSolo(std::vector<uint32_t> ids) = 0;
 	virtual nlohmann::json camera() const = 0;
+	/// Within the limits the mouse has; the rest of the camera stays.
+	virtual void moveCamera(const CameraMove& move) = 0;
 	/// A drag, a text field or an open list: nothing may change under it.
 	virtual bool editing() const = 0;
 	/// The window has the keyboard, or is run by a script that stands for it.

@@ -109,9 +109,38 @@ void checkRevision(const Document& doc, const json& params)
 		throw Refused{ "revision_conflict", "the document changed since that revision; read it again" };
 }
 
+float cameraNumber(const json& value, const char* key)
+{
+	const float v = value.is_number() ? value.get<float>() : std::numeric_limits<float>::quiet_NaN();
+	if (!std::isfinite(v))
+		throw Refused{ "bad_request", std::string("camera: \"") + key + "\" is a number" };
+	return v;
+}
+
+CameraMove cameraMove(const json& camera)
+{
+	if (!camera.is_object())
+		throw Refused{ "bad_request", "\"camera\" is { \"target\", \"distance\", \"yaw\", \"pitch\" }, any of them" };
+	onlyKeys(camera, { "target", "distance", "yaw", "pitch" }, "bad_request", "camera: ");
+	CameraMove move;
+	if (const auto it = camera.find("target"); it != camera.end()) {
+		if (!it->is_array() || it->size() != 3)
+			throw Refused{ "bad_request", "camera: \"target\" is [x, y, z]" };
+		move.target = { cameraNumber((*it)[0], "target"), cameraNumber((*it)[1], "target"), cameraNumber((*it)[2], "target") };
+	}
+	if (const auto it = camera.find("distance"); it != camera.end()) {
+		move.distance = cameraNumber(*it, "distance");
+		if (*move.distance <= 0.f)
+			throw Refused{ "bad_request", "camera: \"distance\" is more than zero" };
+	}
+	if (const auto it = camera.find("yaw"); it != camera.end()) move.yaw = cameraNumber(*it, "yaw");
+	if (const auto it = camera.find("pitch"); it != camera.end()) move.pitch = cameraNumber(*it, "pitch");
+	return move;
+}
+
 json view(LiveHost& host, const std::string& session, const json& params)
 {
-	onlyKeys(params, { "document", "pause", "play", "timeS", "frame", "select", "solo" }, "bad_request", "");
+	onlyKeys(params, { "document", "pause", "play", "timeS", "frame", "select", "solo", "camera" }, "bad_request", "");
 	const Effect& effect = host.doc().effect;
 	// everything is checked before anything changes
 	auto flag = [&](const char* key) {
@@ -130,6 +159,9 @@ json view(LiveHost& host, const std::string& session, const json& params)
 			throw Refused{ "bad_request", "\"timeS\" is a number of seconds" };
 		time = it->get<float>();
 	}
+	std::optional<CameraMove> camera;
+	if (const auto it = params.find("camera"); it != params.end())
+		camera = cameraMove(*it);
 	std::optional<std::vector<uint32_t>> select, solo;
 	if (const auto it = params.find("select"); it != params.end())
 		select = trackIds(*it, effect, "select: ");
@@ -152,6 +184,7 @@ json view(LiveHost& host, const std::string& session, const json& params)
 	if (select) host.doc().selectTracks(*select);
 	if (time) host.seek(*time);
 	if (play || pause) host.setPlaying(play);
+	if (camera) host.moveCamera(*camera);
 	return stateOf(host, session);
 }
 

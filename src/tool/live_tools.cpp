@@ -125,11 +125,15 @@ void addLiveTools(std::vector<Tool>& list)
 
 	list.push_back({ "editor_view",
 		"Changes what the window shows and leaves the effect and its file alone: seek (which pauses), play or "
-		"pause, select tracks, solo tracks or a group (null clears the solo). Returns the new state.",
+		"pause, select tracks, solo tracks or a group (null clears the solo), move the camera. Returns the new state.",
 		schema({ kSession, kDocument,
 			R"("timeS": { "type": "number", "description": "Seek here, in seconds." })",
 			R"("play": { "type": "boolean" })", R"("pause": { "type": "boolean" })",
 			R"("select": { "type": "array", "items": { "type": "integer" }, "description": "Track ids." })",
+			R"("camera": { "type": "object", "description": "Where to look from; the parts left out stay. editor_state gives the present one.", "properties": {
+				"target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+				"distance": { "type": "number" }, "yaw": { "type": "number", "description": "Degrees around +Y." },
+				"pitch": { "type": "number", "description": "Degrees above the horizon." } } })",
 			R"("solo": { "type": ["object", "null"], "description": "{\"trackIds\": [..]}, {\"group\": name} or null." })" },
 			{ "session", "document" }), true,
 		[](const json& args, const Context&) { return ask("view", args); } });

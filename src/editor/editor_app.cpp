@@ -958,6 +958,16 @@ nlohmann::json EditorApp::camera() const
 		{ "pitch", c.pitch }, { "fov", c.fov } };
 }
 
+void EditorApp::moveCamera(const CameraMove& move)
+{
+	m_viewport.stopTurn();	// it would carry the angles on from where they were
+	OrbitCamera& c = m_viewport.camera;
+	if (move.target) c.target = { (*move.target)[0], (*move.target)[1], (*move.target)[2] };
+	if (move.distance) c.distance = std::clamp(*move.distance, OrbitCamera::kMinDistance, OrbitCamera::kMaxDistance);
+	if (move.yaw) c.yaw = *move.yaw;
+	if (move.pitch) c.pitch = std::clamp(*move.pitch, -gizmo::kMaxPitch, gizmo::kMaxPitch);
+}
+
 void EditorApp::groupMarked()
 {
 	const std::vector<uint32_t> ids = m_doc.selected();
