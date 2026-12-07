@@ -5,17 +5,17 @@ Editor = {
 	menuId = "",
 }
 
+gui:loadStyles("editor/editor.styles", "app")
+
 -- With `anchor` (x, top, bottom, width of a field) the menu is that field's
 -- drop-down list: under it and as wide, or over it when there is more room
 -- there. A list taller than the room it gets scrolls (wheel, arrows).
 function Editor.menu(id, items, anchor)
 	Editor.menuId = id
-	-- The library's menu wears its light skin. Here it gets the editor's dark
-	-- theme: the skin's images are near white, so the back colour tints them,
-	-- and the items carry the editor's text colours.
+	-- The library's menu wears its light skin. editor.styles darkens it; the
+	-- items, which no style reaches, carry the editor's text colours here.
 	local menu = gui.menu
 	menu:clear()
-	menu.backcolor = Color(0.24, 0.25, 0.285, 1)
 	for _, text in ipairs(items) do
 		local item = MenuItem()
 		item.text = text
@@ -55,6 +55,14 @@ function Editor.menu(id, items, anchor)
 	x = math.max(0, math.min(x, root.width - margin - width))
 	y = math.max(0, math.min(y, root.height - margin - height))
 	gui.menu.area = Rect(Point(x, y), Size(width, height))
+	-- It fades in, sliding the last few units away from what opened it. Only
+	-- the drawing moves: a click lands on the items' final places from the
+	-- start. "run": a menu closed at once must not leave a paused animation,
+	-- which would keep the editor from idling.
+	menu.opacity = 0
+	menu.translate = Point(0, above and 4 or -4)
+	menu:animate{ Opacity = 1, Translate = Point(0, 0), duration = 0.1,
+		easing = "ease-out", whenHidden = "run" }
 	gui.menu:addScriptEventHandler("On_MenuClicked", "Editor.onMenu()")
 end
 

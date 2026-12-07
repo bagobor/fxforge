@@ -418,6 +418,8 @@ bool GuiHost::menuVisible() const
 	return m && m->getVisible();
 }
 
+bool GuiHost::animating() const { return m_system->animator().hasTracks(); }
+
 void GuiHost::hideMenu()
 {
 	if (menuVisible())

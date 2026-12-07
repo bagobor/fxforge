@@ -224,6 +224,11 @@ frame's render pass before the GUI, so the overlay draws over it. The app routes
 itself: presses over a custom view go to that view until release, and everything else goes to
 gamegui.
 
+The context menu is the one library widget on screen. Its colours come from a gamegui style sheet
+(`data/editor/editor.styles`; item text colours stay in `layout.lua`, as no style reaches them),
+and it fades in over 0.1 s as a gamegui animation, which counts as busy for the idle loop. The
+custom views take their colours from `theme::` in `draw2d.h`.
+
 - **Toolbar**: new, open, save, save as, undo / redo, play / pause, stop, add track (menu), duplicate,
   delete, bake, unbake, Godot export. Status messages appear in the toolbar, in the place of
   the program's name while they show.
