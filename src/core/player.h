@@ -129,6 +129,22 @@ public:
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
 
+	/// Moves a track along a path the caller works out each frame, such as a
+	/// projectile's flight: from now on the track's transform (in effect
+	/// space) is `transform` instead of its authored animation, which stays
+	/// as the preview in the editor. Call it after advance() and before
+	/// collect(). An emitter moves from where the last drive put it to here
+	/// over the time advanced since, so a fast one leaves an even trail. A
+	/// line emitter driven with an X scale spans that distance: a beam
+	/// between two points. Particle, baked and mesh tracks follow; forces
+	/// and colliders keep their animation. It moves the track of that name
+	/// and every track named it, a space and more: "packet" moves "packet
+	/// core" and "packet trail" too. False when none matches.
+	bool drive(const std::string& track, const glm::mat4& transform);
+	/// The track goes back to its authored animation.
+	void undrive(const std::string& track);
+	bool driven(const std::string& track) const;
+
 	/// Every mesh node the effect's enabled mesh tracks can draw, whether or
 	/// not they play now: what a renderer can get ready before a track
 	/// starts. One MeshDraw per track, fully opaque, every node at the
@@ -162,6 +178,16 @@ private:
 	/// Stops the voices, except those of sounds that run through the loop
 	/// from keepStart to keepEnd (when keepEnd > keepStart).
 	void stopSounds(float keepStart = 0.f, float keepEnd = -1.f);
+
+	/// The track's transform at a track-local time: driven, or authored.
+	glm::mat4 transformAt(const Track& t, float local) const;
+
+	/// A driven track: where the last collect left it, and where it is now.
+	struct Drive {
+		glm::mat4 from{ 1.f }, to{ 1.f };
+	};
+	std::map<uint32_t, Drive> m_drives;
+	float m_sinceCollect = 0.f;	///< seconds advanced since the last collect
 
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;

@@ -123,6 +123,7 @@ struct EmitterParams {
 	FloatCurve turbulence{ 0.f };		///< strength of a smooth swirl
 	FloatCurve speedOverLife{ 1.f };	///< multiplies a particle's speed, over normalised age
 	float spinMin = -90.f, spinMax = 90.f;	///< degrees per second
+	float rotationMin = 0.f, rotationMax = 360.f;	///< a sprite's angle at birth, degrees; 0..0 keeps square pixels square
 	FloatCurve spinOverLife{ 1.f };		///< multiplies the spin, over normalised age
 	bool worldSpace = true;				///< particles stay where they were emitted
 	float inheritVelocity = 0.f;		///< share of the emitter's motion

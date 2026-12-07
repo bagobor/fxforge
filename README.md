@@ -18,6 +18,8 @@ A game effects editor. An effect is a set of tracks on one timeline:
 
 An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over. A looping sound that spans the whole loop plays straight through the seam instead of restarting each lap.
 
+A game can **drive** tracks along paths it works out itself, such as a projectile's flight (`Player::drive(name, transform)`). The track called that name moves, and so does every track called the name, a space and more: driving "packet" moves "packet core" and "packet trail" too. The keys you set in the editor stay as the preview. A moving emitter spreads its particles along its path between frames, so a fast shot leaves an even trail, and a line emitter driven with an X scale spans two points: a beam.
+
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
 It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device. The 3D viewport goes through a small renderer interface with two backends: [vsd-render](https://github.com/bagobor/vsd-render) (the default: lit, shadowed, tonemapped HDR) and fxforge's own forward renderer (`classic`).
@@ -49,7 +51,7 @@ An emitter is set up in the inspector, section by section.
   - Radius, cone angle, arc and box size are curves over the track's time, so the shape can grow, open or sweep.
   - Sphere, hemisphere, box and torus can emit from their surface only.
   - Direction says where new particles head: as the shape says, outward, inward, up, or anywhere.
-- **Motion**: lifetime, speed, gravity, drag and turbulence are curves over the track's time. Speed and spin also have curves over each particle's life.
+- **Motion**: lifetime, speed, gravity, drag and turbulence are curves over the track's time. Speed and spin also have curves over each particle's life. A start angle range sets each sprite's angle at birth; 0 to 0 keeps square pixels square.
 - **Forces and collisions**: how strongly force tracks push these particles, whether they collide, and their collision radius.
 - **Look**: size, colour and erosion over life, and a texture, which is a builtin one or an image file.
   - Mesh: a glTF model drawn for every particle instead of a sprite.

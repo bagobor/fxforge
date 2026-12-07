@@ -5,6 +5,8 @@
 #include "core/player.h"
 #include "core/serialize.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <cstdio>
 #include <filesystem>
 
@@ -602,4 +604,113 @@ TEST_CASE("a looping sound that spans a loop plays through its seam")
 	m.start = 0.f;
 	m.end = 3.f;
 	CHECK_FALSE(soundRunsThroughLoop(m, 0.5f, 1.5f));
+}
+
+namespace {
+	// One particle track: a point emitter, `rate` a second, particles that stay put.
+	Effect trailEffect(float rate)
+	{
+		Effect e;
+		e.duration = 5.f;
+		e.loop = false;
+		Track& t = e.addTrack(TrackType::Particles, "head");
+		t.start = 0.f;
+		t.end = 5.f;
+		t.transform.position = Vec3Curve(glm::vec3(0.f, 5.f, 0.f));	// authored: up out of the way
+		EmitterParams& p = t.as<ParticleTrackData>()->emitter;
+		p.shape = EmitterShape::Point;
+		p.rate = FloatCurve(rate);
+		p.lifeMin = p.lifeMax = FloatCurve(2.f);
+		p.speedMin = p.speedMax = FloatCurve(0.f);
+		p.gravity = Vec3Curve(glm::vec3(0.f));
+		p.drag = FloatCurve(0.f);
+		p.collide = false;
+		return e;
+	}
+	glm::mat4 at(glm::vec3 p) { return glm::translate(glm::mat4(1.f), p); }
+}
+
+TEST_CASE("a driven emitter follows the caller's path and leaves an even trail")
+{
+	Effect e = trailEffect(600.f);
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	CHECK_FALSE(player.drive("nope", at(glm::vec3(0.f))));
+	player.play();
+	// 6 units a second at 30 frames a second: 0.2 a frame, far more than a particle step
+	float time = 0.f;
+	RenderList list;
+	for (int f = 0; f < 15; ++f) {
+		if (f) player.advance(1.f / 30.f), time += 1.f / 30.f;
+		REQUIRE(player.drive("head", at(glm::vec3(6.f * time, 0.f, 0.f))));
+		list.clear();
+		player.collect(list);
+	}
+	CHECK(player.driven("head"));
+	std::vector<float> xs;
+	for (const ParticleVisual& v : list.particles) {
+		CHECK(v.pos.y == doctest::Approx(0.f));	// never at the authored place
+		xs.push_back(v.pos.x);
+	}
+	REQUIRE(xs.size() > 250);
+	std::sort(xs.begin(), xs.end());
+	CHECK(xs.front() > -1e-3f);
+	CHECK(xs.back() == doctest::Approx(6.f * time).epsilon(0.02));
+	float gap = 0.f;
+	for (size_t k = 1; k < xs.size(); ++k) gap = std::max(gap, xs[k] - xs[k - 1]);
+	CHECK(gap < 0.05f);	// 10 particles a step spread over the 0.1 it moved, not one clump per step
+
+	// Let go: new particles come from the authored place again.
+	player.undrive("head");
+	CHECK_FALSE(player.driven("head"));
+	player.advance(0.1f);
+	list.clear();
+	player.collect(list);
+	CHECK(std::any_of(list.particles.begin(), list.particles.end(), [](const ParticleVisual& v) { return v.pos.y > 4.9f; }));
+}
+
+TEST_CASE("a driven line emitter scaled along X spans the distance: a beam")
+{
+	Effect e = trailEffect(2000.f);
+	auto& p = e.tracks[0].as<ParticleTrackData>()->emitter;
+	p.shape = EmitterShape::Line;
+	p.length = 1.f;
+	p.lifeMin = p.lifeMax = FloatCurve(0.05f);
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	player.play();
+	const glm::vec3 a(1.f, 0.f, 2.f), b(1.f, 0.f, 9.f);	// along +Z: 7 apart
+	const glm::mat4 beam = glm::translate(glm::mat4(1.f), (a + b) * 0.5f)
+		* glm::rotate(glm::mat4(1.f), -glm::half_pi<float>(), glm::vec3(0.f, 1.f, 0.f)) * glm::scale(glm::mat4(1.f), glm::vec3(7.f, 1.f, 1.f));
+	RenderList list;
+	for (int f = 0; f < 6; ++f) {
+		if (f) player.advance(1.f / 60.f);
+		player.drive("head", beam);
+		list.clear();
+		player.collect(list);
+	}
+	REQUIRE(list.particles.size() > 50);
+	float lo = 1e9f, hi = -1e9f;
+	for (const ParticleVisual& v : list.particles) {
+		CHECK(v.pos.x == doctest::Approx(1.f).epsilon(0.001));
+		lo = std::min(lo, v.pos.z);
+		hi = std::max(hi, v.pos.z);
+	}
+	CHECK(lo == doctest::Approx(2.f).epsilon(0.05));
+	CHECK(hi == doctest::Approx(9.f).epsilon(0.05));
+}
+
+TEST_CASE("drive moves the named track and the tracks named after it")
+{
+	Effect e = trailEffect(60.f);
+	e.tracks[0].name = "packet";
+	e.addTrack(TrackType::Particles, "packet trail");
+	e.addTrack(TrackType::Particles, "packets");	// not "packet" and a space: left alone
+	EffectPlayer player;
+	player.bind(&e, nullptr);
+	CHECK(player.drive("packet", glm::mat4(1.f)));
+	CHECK(player.driven("packet trail"));
+	CHECK_FALSE(player.driven("packets"));
+	player.undrive("packet");
+	CHECK_FALSE(player.driven("packet trail"));
 }

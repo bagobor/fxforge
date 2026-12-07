@@ -369,12 +369,14 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 	const float speed = m_rng.range(now.speedMin, now.speedMax);
 	pt.life = std::max(0.01f, m_rng.range(now.lifeMin, now.lifeMax));
 	pt.sizeScale = 1.f + m_rng.range(-p.sizeRandom, p.sizeRandom);
-	pt.rotation = m_rng.range(0.f, 360.f);
+	pt.rotation = m_rng.range(p.rotationMin, p.rotationMax);
 	pt.spin = m_rng.range(p.spinMin, p.spinMax);
 
 	glm::vec3 vel = heading * speed;
 	if (p.worldSpace) {
-		pos = point(emitter, pos);
+		// Born frac of a step ago, where the emitter was then: a fast emitter
+		// leaves an even trail instead of one clump per step.
+		pos = point(emitter, pos) - emitterVel * (frac * kParticleStep);
 		vel = dir(emitter, vel) + emitterVel * p.inheritVelocity;
 	}
 	pt.pos = pos;

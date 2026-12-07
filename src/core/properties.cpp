@@ -163,6 +163,8 @@ namespace {
 		b.fcurve("turbulence", "turbulence", &e.turbulence, 0.f, 1000.f, 0.1f);
 		b.num("spinMin", "spin min", &e.spinMin, -10000.f, 10000.f, 5.f);
 		b.num("spinMax", "spin max", &e.spinMax, -10000.f, 10000.f, 5.f);
+		b.num("rotationMin", "start angle min", &e.rotationMin, -360.f, 360.f, 5.f);
+		b.num("rotationMax", "start angle max", &e.rotationMax, -360.f, 360.f, 5.f);
 		overLife(b.fcurve("spinOverLife", "spin over life", &e.spinOverLife, -100.f, 100.f, 0.05f));
 		b.flag("worldSpace", "world space", &e.worldSpace);
 		b.num("inheritVelocity", "inherit velocity", &e.inheritVelocity, 0.f, 10.f, 0.05f);
