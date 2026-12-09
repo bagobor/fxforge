@@ -4,6 +4,10 @@
 // gamegui host, the player and the document, routes input between gamegui
 // and the custom views, and runs the commands of the toolbar, menus and
 // shortcuts.
+//
+// Compiled with FXFORGE_NO_VULKAN (the browser build, web/), it draws
+// through web::Backend instead: WebGPU or WebGL 2, the 3D in the viewport
+// panel's rect and gamegui over it, one frame per animation frame.
 
 #include "core/assets.h"
 #include "core/audio.h"
@@ -18,8 +22,12 @@
 #include "editor/timeline_view.h"
 #include "editor/toolbar_view.h"
 #include "editor/viewport_view.h"
+#ifndef FXFORGE_NO_VULKAN
 #include "render/viewport_renderer.h"
 #include "render/vk_context.h"
+#else
+#include "render/line_vertex.h"
+#endif
 
 #include <functional>
 #include <future>
@@ -33,6 +41,12 @@ struct GLFWwindow;
 namespace sfx {
 class Reloader;
 }
+
+#ifdef FXFORGE_NO_VULKAN
+namespace fx::web {
+class Backend;
+}
+#endif
 
 namespace fx {
 
@@ -123,6 +137,11 @@ public:
 	bool save(std::string& error) override { return saveTo(m_doc.path, &error); }
 	bool snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error) override;
 
+#ifdef FXFORGE_NO_VULKAN
+	/// One animation frame of the browser build's loop (see run()).
+	void webStep();
+#endif
+
 	// input (from GLFW, or from EditorOptions::input)
 	void onCursor(double x, double y);
 	void onButton(int button, int action, int mods);
@@ -139,7 +158,12 @@ private:
 	void layout();
 	void draw(const std::string& panel, const Box& area);
 	void drawToolbar(Painter& p, const Box& area);
+#ifndef FXFORGE_NO_VULKAN
 	VkRect2D viewportPixels(float left, float top, float right, float bottom) const;
+#else
+	/// x, y, width, height in the frame's pixels
+	glm::ivec4 viewportPixels(float left, float top, float right, float bottom) const;
+#endif
 	void menuChosen(const std::string& id, int index);
 	View* viewFor(const std::string& window);
 	void openEffect(const std::string& path);
@@ -192,8 +216,18 @@ private:
 	void applyShaders(bool ok, const std::vector<std::string>& errors, bool announce);
 
 	GLFWwindow* m_window = nullptr;
+#ifndef FXFORGE_NO_VULKAN
 	vk::Context m_ctx;
 	std::unique_ptr<ViewportRenderer> m_renderer;
+#else
+	std::unique_ptr<web::Backend> m_web;
+	std::shared_ptr<const Model> m_ground;	///< vsd's ground, under the grid
+	std::vector<LineVertex> m_grid;
+	std::vector<LineVertex> m_sceneLines;	///< the grid, then the gizmos
+	double m_webLast = 0.0, m_webFpsTime = 0.0;	///< glfwGetTime() of the last frame, of the fps count's start
+	int m_webFpsFrames = 0;
+	bool m_webWasIdle = false;
+#endif
 	std::vector<LineVertex> m_gizmoLines;
 	GuiHost m_gui;
 	AssetCache m_assets;

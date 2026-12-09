@@ -14,7 +14,7 @@ stages. Three programs are built:
 | `build/fxtool` | Read, check and change effect files; MCP server (`fxtool mcp`) | nothing: no GPU, no display |
 | `build/fxplay` | Draw an effect alone: window, or `--headless` stills, contact sheets, video | a Vulkan device |
 | `build/fxforge` | The editor; scriptable with `--cmd` and `--input`, `--headless` too | a Vulkan device |
-| `build/web/site` | The browser player (`web/build.sh`, Emscripten), published to GitHub Pages from `main` | Emscripten 7 and Ninja to build; WebGPU or WebGL 2 to run |
+| `build/web/site` | The browser player and editor (`web/build.sh`, Emscripten), published to GitHub Pages from `main` | Emscripten 7 and Ninja to build; WebGPU or WebGL 2 to run |
 
 ## Build and test
 
@@ -106,6 +106,11 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   `Module.UTF8ToString(Module._fxweb_state())` in the page's console seek and report. Its
   shaders port `fx.slang` (WGSL in `scene_shaders.h`, GLSL in `scene_shaders_gl.h`): a change
   to how `fx.slang` draws goes in all three.
+- Browser editor (`web/editor.html`, target `fxedit`): `src/editor` built with
+  `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
+  and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs
+  an editor command from the console. Clicks without a mouse move before them (headless
+  tools, taps) work only because `editor.html` sends one: keep that listener.
 - The live session: its requests and tools are unit tests (`tests/live_*_test.cpp`);
   `tests/live_test.py` drives two headless editors (`ctest -R editor_live`, with the render
   tests on). A new request goes in `src/editor/live_commands.cpp`, not in the app.

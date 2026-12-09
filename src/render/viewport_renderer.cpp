@@ -46,16 +46,6 @@ private:
 
 } // namespace
 
-void frameCamera(OrbitCamera& camera, const RenderList& list)
-{
-	glm::vec3 mn(1e30f), mx(-1e30f);
-	if (!growBounds(list, mn, mx)) {
-		mn = glm::vec3(-1.f, 0.f, -1.f);
-		mx = glm::vec3(1.f, 2.f, 1.f);
-	}
-	camera.frame(mn, mx);
-}
-
 std::vector<std::string> viewportRendererNames()
 {
 #if FXFORGE_WITH_VSD

@@ -1,6 +1,5 @@
 #include "editor/viewport_view.h"
 
-#include "render/viewport_renderer.h"
 
 #include "core/properties.h"
 
@@ -667,7 +666,12 @@ void ViewportView::drawViewGizmo(Painter& p)
 
 void ViewportView::frame(const RenderList& list)
 {
-	frameCamera(camera, list);
+	glm::vec3 mn(1e30f), mx(-1e30f);
+	if (!growBounds(list, mn, mx)) {
+		mn = glm::vec3(-1.f, 0.f, -1.f);
+		mx = glm::vec3(1.f, 2.f, 1.f);
+	}
+	camera.frame(mn, mx);
 }
 
 void ViewportView::eventFired(const FiredEvent& e, double wallTime)

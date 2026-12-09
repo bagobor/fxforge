@@ -29,6 +29,18 @@ struct SceneFrame {
 	const std::vector<fx::LineVertex>* lines = nullptr;	///< may be null
 	glm::vec3 background{ 0.f };	///< display colour behind the scene
 	uint32_t width = 0, height = 0;	///< the pass's pixels
+	/// Where in the pass the scene goes, in pixels from its top left: x, y,
+	/// width, height. Zero width or height: the whole pass. A rect is
+	/// filled with `background` before the scene (the editor's viewport
+	/// panel); the whole pass is cleared to it by the backend.
+	glm::ivec4 rect{ 0 };
+
+	bool hasRect() const { return rect.z > 0 && rect.w > 0; }
+	float aspect() const
+	{
+		if (hasRect()) return float(rect.z) / float(rect.w);
+		return height ? float(width) / float(height) : 1.f;
+	}
 };
 
 /// The shaders' camera block (std140 and WGSL's uniform layout agree).

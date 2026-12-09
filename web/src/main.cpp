@@ -8,6 +8,7 @@
 // Keys: Space play/pause, R restart, N next stage, F frame, G grid, M sound.
 
 #include "backend.h"
+#include "stage.h"
 #include "web_gpu.h"
 
 #include <core/audio.h>
@@ -46,8 +47,6 @@ public:
 private:
 	void measureEffect();
 	void frameEffect();
-	void buildGrid();
-	void buildGround();
 	void restart();
 
 	static WebPlayer* of(GLFWwindow* w) { return static_cast<WebPlayer*>(glfwGetWindowUserPointer(w)); }
@@ -65,7 +64,7 @@ private:
 	fx::RenderList m_list;
 	fx::OrbitCamera m_camera;
 	std::vector<fx::LineVertex> m_grid;
-	std::shared_ptr<fx::Model> m_ground;
+	std::shared_ptr<const fx::Model> m_ground;
 	bool m_showGrid = true;
 	std::string m_name;
 	glm::vec3 m_boundsMin{ -1.f, 0.f, -1.f }, m_boundsMax{ 1.f, 2.f, 1.f };
@@ -107,8 +106,8 @@ bool WebPlayer::init(std::string& error)
 	if (!m_backend) return false;
 
 	m_assets.addSearchPath("/samples");
-	buildGrid();
-	buildGround();
+	fx::web::addGrid(m_grid);
+	m_ground = fx::web::groundModel();
 	m_last = glfwGetTime();
 	return true;
 }
@@ -192,56 +191,6 @@ void WebPlayer::frameEffect()
 	if (w > 0 && h > w) m_camera.distance *= std::min(float(h) / float(w), 2.f);
 }
 
-/// A 10 m ground grid, 1 m apart, brighter on the axes.
-void WebPlayer::buildGrid()
-{
-	m_grid.clear();
-	constexpr int kHalf = 10;
-	const glm::vec4 line(0.32f, 0.34f, 0.40f, 0.35f), axisX(0.75f, 0.30f, 0.30f, 0.6f), axisZ(0.30f, 0.45f, 0.80f, 0.6f);
-	for (int i = -kHalf; i <= kHalf; ++i) {
-		const float f = float(i), e = float(kHalf);
-		const glm::vec4 cx = i == 0 ? axisX : line, cz = i == 0 ? axisZ : line;
-		// a hair above the ground, so the ground's depth does not hide them
-		constexpr float y = 0.002f;
-		m_grid.push_back({ { -e, y, f }, cx });
-		m_grid.push_back({ { e, y, f }, cx });
-		m_grid.push_back({ { f, y, -e }, cz });
-		m_grid.push_back({ { f, y, e }, cz });
-	}
-}
-
-/// The native player's ground: a dark 20 m square under the grid, lit like
-/// vsd-render's ground plane. It hides whatever an effect draws below it.
-void WebPlayer::buildGround()
-{
-	constexpr float h = 10.f;
-	auto m = std::make_shared<fx::Model>();
-	m->path = "<ground>";
-	for (const glm::vec2 c : { glm::vec2(-h, -h), glm::vec2(h, -h), glm::vec2(h, h), glm::vec2(-h, h) }) {
-		fx::ModelVertex v;
-		v.pos = glm::vec3(c.x, 0.f, c.y);
-		v.uv = (c / h + 1.f) * 0.5f;
-		m->vertices.push_back(v);
-	}
-	m->indices = { 0, 2, 1, 0, 3, 2 };	// counter-clockwise from above
-	fx::ModelMaterial mat;
-	mat.name = "ground";
-	mat.baseColor = glm::vec4(0.03f, 0.03f, 0.03f, 1.f);
-	m->materials.push_back(mat);
-	fx::ModelPrimitive prim;
-	prim.indexCount = 6;
-	prim.material = 0;
-	m->meshes.push_back({ "ground", { prim } });
-	fx::ModelNode node;
-	node.name = "ground";
-	node.mesh = 0;
-	m->nodes.push_back(node);
-	m->roots = { 0 };
-	m->boundsMin = glm::vec3(-h, 0.f, -h);
-	m->boundsMax = glm::vec3(h, 0.f, h);
-	m_ground = std::move(m);
-}
-
 void WebPlayer::frame()
 {
 	const double now = glfwGetTime();
@@ -259,12 +208,7 @@ void WebPlayer::frame()
 
 	m_list.clear();
 	m_player.collect(m_list);
-	if (m_showGrid) {
-		fx::MeshDraw ground;
-		ground.model = m_ground;
-		ground.nodes.push_back({ .node = 0, .mesh = 0 });
-		m_list.meshes.insert(m_list.meshes.begin(), std::move(ground));
-	}
+	if (m_showGrid) fx::web::addGround(m_list, m_ground);
 
 	// The window follows the page's size. emscripten_glfw_make_canvas_resizable
 	// does this too, but only from a ResizeObserver, which a page in a hidden

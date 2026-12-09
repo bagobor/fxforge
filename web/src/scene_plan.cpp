@@ -116,7 +116,7 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 
 	// camera: fxforge's projection flips Y for Vulkan; clip space here is
 	// y-up, as OpenGL's, so it flips back
-	const float aspect = frame.height ? float(frame.width) / float(frame.height) : 1.f;
+	const float aspect = frame.aspect();
 	const glm::mat4 view = cam.view();
 	const glm::mat4 flip = glm::scale(glm::mat4(1.f), glm::vec3(1.f, -1.f, 1.f));
 	CameraUBO& ubo = out.camera;

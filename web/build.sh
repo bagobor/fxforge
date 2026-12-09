@@ -10,10 +10,12 @@ site=${2:-$build/site}
 
 # shellcheck disable=SC2086
 emcmake cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release ${FXWEB_CMAKE_ARGS:-}
-cmake --build "$build" --target fxweb
+cmake --build "$build" --target fxweb fxedit
 
 mkdir -p "$site"
-cp "$build/web/fxweb.js" "$build/web/fxweb.wasm" "$build/web/fxweb.data" "$site/"
-cp "$root/web/index.html" "$site/index.html"
+for f in fxweb fxedit; do
+	cp "$build/web/$f.js" "$build/web/$f.wasm" "$build/web/$f.data" "$site/"
+done
+cp "$root/web/index.html" "$root/web/editor.html" "$site/"
 cp "$root/docs/fireball.png" "$site/preview.png" 2>/dev/null || true
 echo "site in $site"

@@ -32,6 +32,9 @@ endif()
 
 include(FetchContent)
 
+# gamegui (bagobor/gamegui), for the editor and its browser build
+set(FXFORGE_GAMEGUI_TAG 9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
+
 # Windows: every program here takes and gives paths in UTF-8, as GLFW, gamegui
 # and the file dialogs do. The manifest makes UTF-8 the process's code page;
 # see cmake/utf8.manifest.
@@ -206,7 +209,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
 	FetchContent_Declare(gamegui
 		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
-		GIT_TAG        9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
+		GIT_TAG        ${FXFORGE_GAMEGUI_TAG})
 
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)

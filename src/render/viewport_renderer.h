@@ -69,10 +69,6 @@ public:
 	virtual bool reloadShaders(const sfx::Package& package, std::string& error) = 0;
 };
 
-/// Points the camera at everything in a render list (or at a default box when
-/// it is empty), keeping its angles.
-void frameCamera(OrbitCamera& camera, const RenderList& list);
-
 /// The backends this build has, the default first.
 std::vector<std::string> viewportRendererNames();
 

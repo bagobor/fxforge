@@ -6,10 +6,19 @@
 //
 //   beginFrame, prepareScene, drawScene, endFrame
 //
+// Built with FXWEB_GUI (the editor), a backend also makes the gamegui render
+// device that draws over the scene in the same frame:
+//
+//   beginFrame, prepareScene, (gui update), drawScene, (gui render), endFrame
+//
 // Both give the same picture: ScenePlanner decides what the scene draws, and
 // each backend's shaders port the same WGSL.
 
 #include "scene_plan.h"
+
+#ifdef FXWEB_GUI
+#include <guilib/guilib.h>
+#endif
 
 #include <memory>
 #include <string>
@@ -22,6 +31,10 @@ public:
 
 	/// "WebGPU" or "WebGL 2"
 	virtual const char* name() const = 0;
+#ifdef FXWEB_GUI
+	/// The gamegui device that draws into this backend's frames.
+	virtual std::shared_ptr<gui::RenderDevice> createGuiDevice(gui::filesystem_ptr fs) = 0;
+#endif
 
 	/// Starts a frame `width` x `height` device pixels big, cleared to
 	/// `clear`; false when there is nothing to draw in this time.
@@ -35,6 +48,8 @@ public:
 
 	virtual uint32_t width() const = 0;
 	virtual uint32_t height() const = 0;
+	/// Draw calls of the last drawScene().
+	virtual size_t drawCalls() const = 0;
 };
 
 /// The WebGPU backend when requestWebGpu() found a device and the canvas

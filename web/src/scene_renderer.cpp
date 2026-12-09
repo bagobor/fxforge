@@ -101,6 +101,13 @@ struct SceneRenderer::Impl {
 	uint64_t assetGeneration = 0;
 	ScenePlanner planner;
 
+	// the editor's viewport: a rect of the pass, filled with the background
+	wgpu::RenderPipeline fill;
+	wgpu::Buffer fillColor;
+	wgpu::BindGroup fillGroup;
+	glm::ivec4 rect{ 0 };
+	glm::uvec2 passSize{ 0 };
+
 	// this frame
 	ScenePlan plan;
 	std::vector<Draw> draws;
@@ -260,6 +267,48 @@ void SceneRenderer::Impl::build()
 	px.rgba = { 255, 255, 255, 255 };
 	white = texture(px, false);
 
+	// The fill: one triangle over the viewport in one colour, behind
+	// everything (depth 1, no depth write).
+	static const char* kFillWgsl = R"(
+@group(0) @binding(0) var<uniform> color : vec4f;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(p * 2.0 - 1.0, 1.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return color; }
+)";
+	const wgpu::ShaderModule fillModule = shaderModule(dev, "fill", kFillWgsl);
+	wgpu::ColorTargetState fillTarget{};
+	fillTarget.format = gpu->format();
+	wgpu::FragmentState fillFragment{};
+	fillFragment.module = fillModule;
+	fillFragment.entryPoint = "fs";
+	fillFragment.targetCount = 1;
+	fillFragment.targets = &fillTarget;
+	wgpu::DepthStencilState fillDepth{};
+	fillDepth.format = Gpu::kDepthFormat;
+	fillDepth.depthWriteEnabled = wgpu::OptionalBool::False;
+	fillDepth.depthCompare = wgpu::CompareFunction::Always;
+	wgpu::RenderPipelineDescriptor fd2{};
+	fd2.label = "fill";
+	fd2.vertex.module = fillModule;
+	fd2.vertex.entryPoint = "vs";
+	fd2.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+	fd2.depthStencil = &fillDepth;
+	fd2.multisample.count = Gpu::kSamples;
+	fd2.fragment = &fillFragment;
+	fill = dev.CreateRenderPipeline(&fd2);
+	fillColor = buffer(16, wgpu::BufferUsage::Uniform, "fill colour");
+	wgpu::BindGroupEntry fe2{};
+	fe2.binding = 0;
+	fe2.buffer = fillColor;
+	fe2.size = 16;
+	wgpu::BindGroupDescriptor fgd{};
+	fgd.layout = fill.GetBindGroupLayout(0);
+	fgd.entryCount = 1;
+	fgd.entries = &fe2;
+	fillGroup = dev.CreateBindGroup(&fgd);
+
 	line = pipeline("lines", Kind::Mesh, "lineVS", "lineFS", int(BlendMode::Alpha), false, true);
 	meshOpaque = pipeline("mesh opaque", Kind::Mesh, "meshVS", "meshFS", -1, true);
 	body = pipeline("body", Kind::Mesh, "meshVS", "bodyFS", -1, true);
@@ -369,6 +418,12 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	r.draws.clear();
 	r.pushData.clear();
 	m_drawCalls = 0;
+	r.rect = frame.hasRect() ? frame.rect : glm::ivec4(0);
+	r.passSize = { frame.width, frame.height };
+	if (frame.hasRect()) {
+		const glm::vec4 c(frame.background, 1.f);
+		queue.WriteBuffer(r.fillColor, 0, &c, sizeof(c));
+	}
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
@@ -466,6 +521,31 @@ void SceneRenderer::record(const wgpu::RenderPassEncoder& pass)
 {
 	Impl& r = *m_impl;
 	if (!r.frameGroup) return;
+	// a viewport rect: draw only there, over the background, then give the
+	// rest of the pass back whole
+	const bool inRect = r.rect.z > 0 && r.rect.w > 0;
+	if (inRect) {
+		const glm::ivec4 c = glm::clamp(r.rect, glm::ivec4(0), glm::ivec4(r.passSize, r.passSize));
+		const uint32_t x = uint32_t(c.x), y = uint32_t(c.y);
+		const uint32_t w = std::min(uint32_t(c.z), r.passSize.x - x), h = std::min(uint32_t(c.w), r.passSize.y - y);
+		if (!w || !h) return;
+		pass.SetViewport(float(x), float(y), float(w), float(h), 0.f, 1.f);
+		pass.SetScissorRect(x, y, w, h);
+		pass.SetPipeline(r.fill);
+		pass.SetBindGroup(0, r.fillGroup);
+		pass.Draw(3);
+	}
+	struct Restore {
+		const wgpu::RenderPassEncoder& pass;
+		glm::uvec2 size;
+		bool on;
+		~Restore()
+		{
+			if (!on) return;
+			pass.SetViewport(0.f, 0.f, float(size.x), float(size.y), 0.f, 1.f);
+			pass.SetScissorRect(0, 0, size.x, size.y);
+		}
+	} restore{ pass, r.passSize, inRect };
 	const wgpu::RenderPipeline* bound = nullptr;
 	const Impl::Model* boundModel = nullptr;
 	const wgpu::BindGroup* boundTex = nullptr;

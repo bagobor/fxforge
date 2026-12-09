@@ -12,7 +12,7 @@
 #include "core/player.h"
 #include "editor/view.h"
 #include "render/camera.h"
-#include "render/renderer3d.h"
+#include "render/line_vertex.h"
 
 #include <deque>
 

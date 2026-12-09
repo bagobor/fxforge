@@ -90,8 +90,9 @@
 		gap: 6px;
 		flex-wrap: wrap;
 	}
-	select, button {
+	select, button, a.button {
 		font: inherit;
+		text-decoration: none;
 		color: var(--text);
 		background: rgba(255, 255, 255, 0.05);
 		border: 1px solid var(--line);
@@ -102,7 +103,11 @@
 	select {
 		padding-right: 6px;
 	}
-	button:hover, select:hover {
+	a.button {
+		color: var(--accent);
+		border-color: rgba(255, 138, 61, 0.4);
+	}
+	button:hover, select:hover, a.button:hover {
 		background: rgba(255, 255, 255, 0.1);
 	}
 	button[aria-pressed="true"] {
@@ -218,6 +223,7 @@
 		<button id="sound" title="Sound (M)" aria-pressed="false">Sound</button>
 		<button id="grid" title="Ground grid (G)" aria-pressed="true">Grid</button>
 		<button id="frame" title="Frame the effect (F)">Frame</button>
+		<a id="edit" class="button" href="editor.html?effect=fireball" title="Open this effect in the FX Forge editor, in the browser">Open in editor</a>
 	</div>
 	<div class="row">
 		<div id="track" style="flex: 1" title="Click or drag to scrub"><div id="fill"></div></div>
@@ -257,6 +263,7 @@
 		$('stage').hidden = state.stages.length < 2;
 		$('nodecals').hidden = !state.decals;
 		$('effect').value = state.effect;
+		$('edit').href = 'editor.html?effect=' + encodeURIComponent(state.effect);
 		const d = Math.max(state.duration, 1e-3);
 		$('fill').style.width = (Math.min(state.time / d, 1) * 100).toFixed(2) + '%';
 		$('time').textContent = state.time.toFixed(2) + ' / ' + state.duration.toFixed(2) + ' s';

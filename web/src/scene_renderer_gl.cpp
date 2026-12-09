@@ -72,6 +72,10 @@ void applyBlend(int blend)
 } // namespace
 
 struct GlSceneRenderer::Impl {
+	// the editor's viewport: a rect of the frame, cleared to the background
+	glm::ivec4 rect{ 0 };
+	glm::uvec2 passSize{ 0 };
+	glm::vec3 background{ 0.f };
 	struct Texture {
 		GLuint tex = 0;
 		~Texture()
@@ -313,6 +317,9 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 	fx::AssetCache& assets = *frame.assets;
 	r.draws.clear();
 	m_drawCalls = 0;
+	r.rect = frame.hasRect() ? frame.rect : glm::ivec4(0);
+	r.passSize = { frame.width, frame.height };
+	r.background = frame.background;
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
@@ -372,6 +379,28 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 void GlSceneRenderer::draw()
 {
 	Impl& r = *m_impl;
+	// a viewport rect: draw only there, over the background, then give the
+	// rest of the frame back whole (GL counts rows from the bottom)
+	const bool inRect = r.rect.z > 0 && r.rect.w > 0;
+	if (inRect) {
+		const GLint x = r.rect.x, y = GLint(r.passSize.y) - r.rect.y - r.rect.w;
+		glViewport(x, y, r.rect.z, r.rect.w);
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(x, y, r.rect.z, r.rect.w);
+		glDepthMask(GL_TRUE);
+		glClearColor(r.background.r, r.background.g, r.background.b, 1.f);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	}
+	struct Restore {
+		glm::uvec2 size;
+		bool on;
+		~Restore()
+		{
+			if (!on) return;
+			glViewport(0, 0, GLsizei(size.x), GLsizei(size.y));
+			glDisable(GL_SCISSOR_TEST);
+		}
+	} restore{ r.passSize, inRect };
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LEQUAL);
 	glDisable(GL_CULL_FACE);
