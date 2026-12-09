@@ -16,7 +16,24 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Under Emscripten (web/build.sh) only fxcore and the browser player build:
+# no Vulkan, no editor, no tools. See web/CMakeLists.txt.
+if(EMSCRIPTEN)
+	set(FXFORGE_BUILD_EDITOR OFF CACHE BOOL "" FORCE)
+	set(FXFORGE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	# nlohmann/json reports bad files with C++ exceptions, which the loaders
+	# catch: WebAssembly's exception handling in every object file.
+	add_compile_options(-fwasm-exceptions)
+	add_link_options(-fwasm-exceptions)
+	# No C++ modules here; the scanner would run without the --use-port
+	# flags and miss the ports' headers.
+	set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+endif()
+
 include(FetchContent)
+
+# gamegui (bagobor/gamegui), for the editor and its browser build
+set(FXFORGE_GAMEGUI_TAG 9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
 
 # Windows: every program here takes and gives paths in UTF-8, as GLFW, gamegui
 # and the file dialogs do. The manifest makes UTF-8 the process's code page;
@@ -100,6 +117,11 @@ if(MSVC)
 	target_compile_options(fxcore PRIVATE /W4)
 else()
 	target_compile_options(fxcore PRIVATE -Wall -Wextra)
+endif()
+
+if(EMSCRIPTEN)
+	add_subdirectory(web)
+	return()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -187,7 +209,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
 	FetchContent_Declare(gamegui
 		GIT_REPOSITORY https://github.com/bagobor/gamegui.git
-		GIT_TAG        9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
+		GIT_TAG        ${FXFORGE_GAMEGUI_TAG})
 
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)

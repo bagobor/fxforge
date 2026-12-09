@@ -15,6 +15,21 @@
 
 #if FXFORGE_HOT_RELOAD
 #include <sfx/reload.h>
+#else
+// Without hot reload the editor holds no reloader, but its members still
+// name one: a complete, empty type lets them be destroyed.
+namespace sfx {
+class Reloader {};
+}
+#endif
+
+#ifdef FXFORGE_NO_VULKAN
+// the browser build (web/): its backend and the native viewport's ground
+#include "backend.h"
+#include "stage.h"
+
+#include <GLFW/emscripten_glfw3.h>
+#include <emscripten/emscripten.h>
 #endif
 
 #include <algorithm>
@@ -138,7 +153,9 @@ EditorApp::~EditorApp() { shutdown(); }
 bool EditorApp::init(const EditorOptions& o, std::string& error)
 {
 	m_samplesDir = FXFORGE_SAMPLES_DIR;
+#ifndef FXFORGE_NO_VULKAN
 	glfwInitVulkanLoader(vkGetInstanceProcAddr);
+#endif
 	// Headless, GLFW's null platform stands in for the display: its window
 	// only carries the size, and frames go to an offscreen image.
 	if (o.headless)
@@ -157,12 +174,20 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
 	}
+#ifdef FXFORGE_NO_VULKAN
+	// the canvas at the browser's pixel density
+	glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+#endif
 	m_window = glfwCreateWindow(o.width, o.height, "FX Forge", nullptr, nullptr);
 	if (!m_window) {
 		error = "could not open a window";
 		return false;
 	}
 	glfwSetWindowUserPointer(m_window, this);
+#ifdef FXFORGE_NO_VULKAN
+	// the canvas fills the page and follows its size (see webStep too)
+	emscripten_glfw_make_canvas_resizable(m_window, "window", nullptr);
+#endif
 	// The system's file dialogs only where somebody can answer one. They
 	// start before the sound does: see FileDialogs::attach.
 	m_dialogsOn = m_liveInput && !o.headless && !o.noDialogs;
@@ -192,6 +217,7 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		if (!focused && appOf(w)->m_liveInput) appOf(w)->onKey(-1, GLFW_RELEASE, 0);
 	});
 
+#ifndef FXFORGE_NO_VULKAN
 	// vsync off for timed runs so frames are not throttled
 	const float scale = std::clamp(o.scale, 0.25f, 4.f);
 	if (o.headless) {
@@ -226,6 +252,20 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 
 	if (!m_gui.init(m_ctx, { FXFORGE_DATA_DIR, GAMEGUI_DATA_DIR }, m_width, m_height, m_pixelScale, error))
 		return false;
+#else
+	m_web = web::createBackend(error);
+	if (!m_web)
+		return false;
+	m_ground = web::groundModel();
+	web::addGrid(m_grid);
+	glfwGetWindowSize(m_window, &m_width, &m_height);
+	int fbw = 0, fbh = 0;
+	glfwGetFramebufferSize(m_window, &fbw, &fbh);
+	m_pixelScale = m_width > 0 ? float(fbw) / float(m_width) : 1.f;
+	const auto makeDevice = [this](std::shared_ptr<gui::filesystem> fs) { return m_web->createGuiDevice(std::move(fs)); };
+	if (!m_gui.init(makeDevice, { FXFORGE_DATA_DIR, GAMEGUI_DATA_DIR }, m_width, m_height, m_pixelScale, error))
+		return false;
+#endif
 	m_gui.showCursor(!m_liveInput);	// the system's cursor is enough where there is one
 	m_gui.setCommandHandler([this](const std::string& name, const std::vector<std::string>& args) { command(name, args); });
 	m_gui.setDrawHandler([this](const std::string& panel, const Box& area) { draw(panel, area); });
@@ -378,7 +418,9 @@ void EditorApp::shutdown()
 	if (!m_window)
 		return;
 	m_live.close();
+#ifndef FXFORGE_NO_VULKAN
 	m_ctx.waitIdle();
+#endif
 	m_player.bind(nullptr, nullptr, nullptr);
 	m_gui.shutdown();
 	// The first cook cannot be cut short: quitting while it runs waits for it
@@ -387,9 +429,13 @@ void EditorApp::shutdown()
 		m_shaderStart.wait();
 	m_shaderStart = {};
 	m_shaders.reset();
+#ifndef FXFORGE_NO_VULKAN
 	if (m_renderer) m_renderer->shutdown();
 	m_renderer.reset();
 	m_ctx.shutdown();
+#else
+	m_web.reset();
+#endif
 	glfwDestroyWindow(m_window);
 	glfwTerminate();
 	m_window = nullptr;
@@ -460,6 +506,13 @@ int EditorApp::run(const EditorOptions& o)
 		&& o.headless && o.listen && o.frames <= 0)
 		return 1;	// it would stay up with nothing able to reach it
 
+#ifdef FXFORGE_NO_VULKAN
+	// The browser owns the loop: one step per animation frame, and run()
+	// returns at once with the editor still running (see webStep).
+	m_webLast = m_webFpsTime = m_lastInput = glfwGetTime();
+	emscripten_set_main_loop_arg([](void* app) { static_cast<EditorApp*>(app)->webStep(); }, this, 0, false);
+	return 0;
+#else
 	double last = glfwGetTime();
 	double fpsTime = last;
 	int fpsFrames = 0;
@@ -648,7 +701,51 @@ int EditorApp::run(const EditorOptions& o)
 	}
 	shutdown();
 	return exitCode;
+#endif
 }
+
+#ifdef FXFORGE_NO_VULKAN
+void EditorApp::webStep()
+{
+	// The window follows the page's size. emscripten_glfw_make_canvas_resizable
+	// does this too, but only from a ResizeObserver, which a page in a hidden
+	// tab may not run.
+	const int pageW = EM_ASM_INT({ return window.innerWidth; }), pageH = EM_ASM_INT({ return window.innerHeight; });
+	int winW = 0, winH = 0;
+	glfwGetWindowSize(m_window, &winW, &winH);
+	if (pageW > 0 && pageH > 0 && (pageW != winW || pageH != winH)) {
+		glfwSetWindowSize(m_window, pageW, pageH);
+		m_redraw = true;
+	}
+
+	// With nothing moving, no frame: the canvas keeps showing the last one.
+	const double now = glfwGetTime();
+	const bool idle = !busy(now);
+	if (idle) {
+		if (!m_webWasIdle) m_redraw = true;	// the last frame of a fade, say
+		m_audio.suspendWhenSilent();
+	}
+	m_webWasIdle = idle;
+	if (idle && !m_redraw) {
+		m_webLast = now;	// the wait is not effect time
+		return;
+	}
+	m_redraw = false;
+	const float dt = std::min(float(now - m_webLast), 0.1f);
+	m_webLast = now;
+	if (idle) {
+		m_webFpsFrames = 0;
+		m_webFpsTime = now;
+	}
+	++m_webFpsFrames;
+	if (now - m_webFpsTime >= 0.5) {
+		m_fps = float(m_webFpsFrames / (now - m_webFpsTime));
+		m_webFpsFrames = 0;
+		m_webFpsTime = now;
+	}
+	frame(dt, false);
+}
+#endif
 
 bool EditorApp::frame(float dt, bool capture, bool bare)
 {
@@ -672,7 +769,11 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 	m_viewport.setNow(glfwGetTime());
 	m_viewport.stats.fps = m_fps;
 	m_viewport.stats.particles = m_player.particleCount();
+#ifndef FXFORGE_NO_VULKAN
 	m_viewport.stats.drawCalls = m_renderer->drawCalls();
+#else
+	m_viewport.stats.drawCalls = m_web->drawCalls();
+#endif
 	m_viewport.stats.problems.clear();
 	// a broken shader edit: each error's first line, under the effect's own problems
 	for (size_t i = 0; i < m_shaderErrors.size() && i < 4; ++i)
@@ -683,6 +784,44 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 	}
 	updateTitle();
 
+#ifdef FXFORGE_NO_VULKAN
+	(void)capture;
+	int fbw = 0, fbh = 0;
+	glfwGetFramebufferSize(m_window, &fbw, &fbh);
+	if (!m_web->beginFrame(uint32_t(std::max(fbw, 0)), uint32_t(std::max(fbh, 0)), glm::vec3(theme::bg)))
+		return false;
+	m_pixelScale = m_width > 0 ? float(m_web->width()) / float(m_width) : 1.f;
+	{
+		const Box vp = m_gui.area("Viewport");
+		m_viewport.update(dt);
+		m_gizmoLines = bare ? std::vector<LineVertex>() : m_viewport.gizmos();
+		// the native viewport's ground and grid (vsd-render's), under the gizmos
+		m_sceneLines.clear();
+		const bool ground = m_viewport.showGrid;
+		if (ground) {
+			web::addGround(m_list, m_ground);
+			m_sceneLines = m_grid;
+		}
+		m_sceneLines.insert(m_sceneLines.end(), m_gizmoLines.begin(), m_gizmoLines.end());
+		web::SceneFrame sf;
+		sf.list = &m_list;
+		sf.assets = &m_assets;
+		sf.camera = &m_viewport.camera;
+		sf.lines = &m_sceneLines;
+		sf.background = m_doc.effect.previewBackground;
+		sf.width = m_web->width();
+		sf.height = m_web->height();
+		sf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);
+		if (!sf.hasRect()) sf.rect = glm::ivec4(0, 0, 1, 1);	// no room: one pixel, not the whole frame
+		m_web->prepareScene(sf);
+		// the list is the effect's again: framing and picking read it
+		if (ground) m_list.meshes.erase(m_list.meshes.begin());
+		m_gui.update(dt);
+		m_web->drawScene();
+		if (!bare) m_gui.render();
+		m_web->endFrame();
+	}
+#else
 	if (!m_ctx.beginFrame(bare))
 		return false;
 	m_gui.beginFrame(m_ctx.cmd(), m_ctx.frameIndex(), m_ctx.extent());
@@ -706,6 +845,7 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 	if (!bare) m_gui.render();
 	m_gui.endFrame();
 	m_ctx.endFrame(capture);
+#endif
 
 	// One undo step per finished gesture. Edits come only from input (the
 	// handlers and the dialogs it opens count it in noteInput), so the effect
@@ -742,6 +882,20 @@ bool EditorApp::busy(double now) const
 	return !m_status.empty() && age >= kStatusShown && age <= kStatusShown + kStatusFade;
 }
 
+#ifdef FXFORGE_NO_VULKAN
+glm::ivec4 EditorApp::viewportPixels(float left, float top, float right, float bottom) const
+{
+	const int fw = int(m_web->width()), fh = int(m_web->height());
+	const float s = m_pixelScale;
+	const int x0 = std::clamp(int(std::lround(left * s)), 0, fw);
+	const int y0 = std::clamp(int(std::lround(top * s)), 0, fh);
+	const int x1 = std::clamp(int(std::lround(right * s)), 0, fw);
+	const int y1 = std::clamp(int(std::lround(bottom * s)), 0, fh);
+	if (x1 <= x0 || y1 <= y0)
+		return glm::ivec4(x0, y0, 0, 0);
+	return glm::ivec4(x0, y0, x1 - x0, y1 - y0);
+}
+#else
 VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bottom) const
 {
 	const VkExtent2D ext = m_ctx.extent();
@@ -754,6 +908,7 @@ VkRect2D EditorApp::viewportPixels(float left, float top, float right, float bot
 		return VkRect2D{ { x0, y0 }, { 0, 0 } };
 	return VkRect2D{ { x0, y0 }, { uint32_t(x1 - x0), uint32_t(y1 - y0) } };
 }
+#endif
 
 void EditorApp::draw(const std::string& panel, const Box& area)
 {
@@ -780,9 +935,10 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	if (a > 0.f) {
 		const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
 		p.text({ m_toolbar.contentRight() + 16.f, area.y0, area.x1 - 12.f, area.y1 }, m_status, c, Align::Left, true);
-	} else {
+	} else if (const char* name = "FX FORGE"; m_toolbar.contentRight() + 16.f + p.textWidth(name) <= area.x1 - 12.f) {
+		// the name only where the buttons leave room for it
 		const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
-		p.text(brand, "FX FORGE", theme::accent, Align::Right);
+		p.text(brand, name, theme::accent, Align::Right);
 	}
 }
 
@@ -921,6 +1077,13 @@ void EditorApp::setPlaying(bool on)
 
 bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, std::string& error)
 {
+#ifdef FXFORGE_NO_VULKAN
+	(void)image;
+	(void)width;
+	(void)height;
+	error = "the browser build takes no pictures";
+	return false;
+#else
 	// a frame of its own, with no time passing, drawn aside: the window keeps
 	// showing what it did
 	std::vector<uint8_t> window;
@@ -950,6 +1113,7 @@ bool EditorApp::snapshot(std::string& image, uint32_t& width, uint32_t& height, 
 	}
 	image = file;
 	return true;
+#endif
 }
 
 nlohmann::json EditorApp::camera() const
@@ -1349,6 +1513,11 @@ bool EditorApp::saveTo(const std::string& path, std::string* why)
 	if (!moved) {
 		if (!m_doc.save(path, error)) return failed(error);
 		status("Saved " + path);
+#ifdef FXFORGE_NO_VULKAN
+	// the page offers the file as a download: the browser's file system
+	// is gone with the tab
+	EM_ASM({ if (Module.effectSaved) Module.effectSaved(UTF8ToString($0)); }, path.c_str());
+#endif
 		return true;
 	}
 	// Written from a copy first: the effect keeps its names if the file
@@ -1365,6 +1534,11 @@ bool EditorApp::saveTo(const std::string& path, std::string* why)
 	m_assets.setBaseDir(dir);
 	m_doc.refresh();
 	status("Saved " + path);
+#ifdef FXFORGE_NO_VULKAN
+	// the page offers the file as a download: the browser's file system
+	// is gone with the tab
+	EM_ASM({ if (Module.effectSaved) Module.effectSaved(UTF8ToString($0)); }, path.c_str());
+#endif
 	return true;
 }
 

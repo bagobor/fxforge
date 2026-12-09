@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#121317">
+<title>FX Forge: effect player</title>
+<meta name="description" content="Game effects made in FX Forge, played in the browser with WebGPU or WebGL 2.">
+<meta property="og:title" content="FX Forge: effect player">
+<meta property="og:description" content="Game effects made in FX Forge, played in the browser with WebGPU or WebGL 2.">
+<meta property="og:image" content="preview.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121317'/%3E%3Cpath d='M16 5c3 5 8 8 8 14a8 8 0 0 1-16 0c0-3 2-5 3-6 0 3 2 4 3 4-1-5 1-9 2-12z' fill='%23ff8a3d'/%3E%3C/svg%3E">
+<style>
+	:root {
+		--bg: #121317;
+		--panel: rgba(22, 23, 28, 0.86);
+		--line: rgba(255, 255, 255, 0.09);
+		--text: #d9dbe2;
+		--dim: #8b8f9c;
+		--accent: #ff8a3d;
+	}
+	html, body {
+		margin: 0;
+		height: 100%;
+		overflow: hidden;
+		background: var(--bg);
+		color: var(--text);
+		font: 14px/1.4 Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
+	}
+	#canvas {
+		display: block;
+		width: 100vw;
+		height: 100vh;
+		height: 100dvh;
+		outline: none;
+		touch-action: none;
+	}
+	header {
+		position: fixed;
+		top: 14px;
+		left: 16px;
+		right: 16px;
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		pointer-events: none;
+	}
+	header h1 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 600;
+		letter-spacing: 0.01em;
+	}
+	header h1 span {
+		color: var(--accent);
+	}
+	header .info {
+		color: var(--dim);
+		font-size: 13px;
+	}
+	header a {
+		margin-left: auto;
+		color: var(--dim);
+		font-size: 13px;
+		text-decoration: none;
+		pointer-events: auto;
+	}
+	header a:hover {
+		color: var(--text);
+	}
+	#controls {
+		position: fixed;
+		left: 50%;
+		bottom: max(16px, env(safe-area-inset-bottom));
+		transform: translateX(-50%);
+		width: min(760px, calc(100vw - 24px));
+		box-sizing: border-box;
+		display: grid;
+		gap: 8px;
+		padding: 10px 12px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+	select, button, a.button {
+		font: inherit;
+		text-decoration: none;
+		color: var(--text);
+		background: rgba(255, 255, 255, 0.05);
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		padding: 5px 10px;
+		cursor: pointer;
+	}
+	select {
+		padding-right: 6px;
+	}
+	a.button {
+		color: var(--accent);
+		border-color: rgba(255, 138, 61, 0.4);
+	}
+	button:hover, select:hover, a.button:hover {
+		background: rgba(255, 255, 255, 0.1);
+	}
+	button[aria-pressed="true"] {
+		border-color: rgba(255, 138, 61, 0.6);
+		color: #ffd2b3;
+	}
+	button:focus-visible, select:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	.spacer {
+		flex: 1;
+	}
+	#time {
+		font-variant-numeric: tabular-nums;
+		color: var(--dim);
+		min-width: 92px;
+		text-align: right;
+	}
+	#track {
+		position: relative;
+		height: 4px;
+		cursor: pointer;
+		/* a taller target than the bar it draws */
+		border-top: 6px solid transparent;
+		border-bottom: 6px solid transparent;
+		background-clip: padding-box;
+		border-radius: 2px;
+		background: rgba(255, 255, 255, 0.1);
+	}
+	#fill {
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		width: 0;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+	.mark {
+		position: absolute;
+		top: -3px;
+		width: 2px;
+		height: 10px;
+		background: rgba(255, 255, 255, 0.45);
+	}
+	#hint {
+		color: var(--dim);
+		font-size: 12px;
+	}
+	#status {
+		position: fixed;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		gap: 10px;
+		text-align: center;
+		background: var(--bg);
+		transition: opacity 0.3s;
+	}
+	#status.gone {
+		opacity: 0;
+		pointer-events: none;
+	}
+	#bar {
+		width: min(260px, 60vw);
+		height: 3px;
+		margin: 0 auto;
+		background: rgba(255, 255, 255, 0.08);
+		overflow: hidden;
+	}
+	#bar > div {
+		width: 0;
+		height: 100%;
+		background: var(--accent);
+		transition: width 0.2s;
+	}
+	#status.error #bar {
+		display: none;
+	}
+	#status.error #message {
+		color: #ff9a9a;
+	}
+	@media (max-width: 560px) {
+		#hint, header .info {
+			display: none;
+		}
+	}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+<header>
+	<h1><span>FX</span> Forge</h1>
+	<div class="info" id="info"></div>
+	<a href="https://github.com/bagobor/fxforge">GitHub</a>
+</header>
+
+<div id="controls" hidden>
+	<div class="row">
+		<select id="effect" aria-label="Effect">
+			<option value="fireball">Fireball</option>
+			<option value="fire_fountain">Fire fountain</option>
+			<option value="gravity_well">Gravity well</option>
+			<option value="arcane_burst">Arcane burst</option>
+			<option value="tentacle_summon">Tentacle summon</option>
+		</select>
+		<button id="play" title="Play or pause (Space)">Pause</button>
+		<button id="restart" title="From the start (R)">Restart</button>
+		<button id="stage" title="Next stage (N)" hidden>Next stage</button>
+		<span class="spacer"></span>
+		<button id="sound" title="Sound (M)" aria-pressed="false">Sound</button>
+		<button id="grid" title="Ground grid (G)" aria-pressed="true">Grid</button>
+		<button id="frame" title="Frame the effect (F)">Frame</button>
+		<a id="edit" class="button" href="editor.html?effect=fireball" title="Open this effect in the FX Forge editor, in the browser">Open in editor</a>
+	</div>
+	<div class="row">
+		<div id="track" style="flex: 1" title="Click or drag to scrub"><div id="fill"></div></div>
+		<span id="time">0.00 / 0.00 s</span>
+	</div>
+	<div id="hint">Drag to orbit, right-drag to pan, scroll to zoom.<span id="nodecals" hidden> This effect's decals are not drawn in the browser yet.</span></div>
+</div>
+
+<div id="status">
+	<div id="message">Loading the player…</div>
+	<div id="bar"><div></div></div>
+</div>
+
+<script>
+	const $ = (id) => document.getElementById(id);
+	const params = new URLSearchParams(location.search);
+	const status = $('status');
+	const message = $('message');
+
+	function fail(text) {
+		status.classList.add('error');
+		status.classList.remove('gone');
+		message.textContent = text;
+	}
+
+	function call(fn, arg) {
+		return Module.ccall(fn, fn === 'fxweb_load' ? 'number' : 'undefined', ['string'], [arg]);
+	}
+
+	let state = null;
+	let marks = '';
+	function refresh() {
+		state = JSON.parse(Module.UTF8ToString(Module._fxweb_state()));
+		$('play').textContent = state.playing ? 'Pause' : 'Play';
+		$('sound').setAttribute('aria-pressed', state.sound);
+		$('grid').setAttribute('aria-pressed', state.grid);
+		$('stage').hidden = state.stages.length < 2;
+		$('nodecals').hidden = !state.decals;
+		$('effect').value = state.effect;
+		$('edit').href = 'editor.html?effect=' + encodeURIComponent(state.effect);
+		const d = Math.max(state.duration, 1e-3);
+		$('fill').style.width = (Math.min(state.time / d, 1) * 100).toFixed(2) + '%';
+		$('time').textContent = state.time.toFixed(2) + ' / ' + state.duration.toFixed(2) + ' s';
+		const stage = state.stage >= 0 && state.stages.length > 1 ? ' · ' + state.stages[state.stage].name : '';
+		$('info').textContent = state.name + stage + ' · ' + state.particles + ' particles · ' + state.renderer;
+		setMarks(d);
+	}
+
+	// a tick on the time bar where each stage after the first starts
+	function setMarks(duration) {
+		if (marks === state.effect) return;
+		marks = state.effect;
+		document.querySelectorAll('.mark').forEach((m) => m.remove());
+		for (const s of state.stages.slice(1)) {
+			const m = document.createElement('div');
+			m.className = 'mark';
+			m.title = s.name;
+			m.style.left = (100 * s.start / duration).toFixed(2) + '%';
+			$('track').appendChild(m);
+		}
+	}
+
+	var Module = {
+		canvas: $('canvas'),
+		firstEffect: params.get('effect') || 'fireball',
+		print: (t) => console.log(t),
+		printErr: (t) => console.warn(t),
+		setStatus: (t) => {
+			const m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(t);
+			if (m) $('bar').firstElementChild.style.width = (100 * m[1] / m[2]) + '%';
+		},
+		noGraphics: () => fail('This browser has neither WebGPU nor WebGL 2, so the player cannot draw here.'),
+		playerFailed: () => { if (!status.classList.contains('error')) fail('The player did not start. The console says why.'); },
+		playerStarted: () => {
+			status.classList.add('gone');
+			$('controls').hidden = false;
+			refresh();
+			setInterval(refresh, 100);
+		},
+		stateChanged: () => refresh(),
+	};
+
+	$('effect').addEventListener('change', (e) => {
+		if (call('fxweb_load', e.target.value)) {
+			const url = new URL(location.href);
+			url.searchParams.set('effect', e.target.value);
+			history.replaceState(null, '', url);
+		}
+		refresh();
+		e.target.blur();
+	});
+	for (const [id, cmd] of [['play', 'toggle'], ['restart', 'restart'], ['stage', 'stage'], ['sound', 'sound'], ['grid', 'grid'], ['frame', 'frame']]) {
+		$(id).addEventListener('click', (e) => {
+			call('fxweb_command', cmd);
+			refresh();
+			e.currentTarget.blur();
+		});
+	}
+	// click or drag on the time bar to scrub
+	function scrub(e) {
+		if (!state) return;
+		const r = $('track').getBoundingClientRect();
+		const f = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
+		Module._fxweb_seek(f * state.duration);
+		refresh();
+	}
+	$('track').addEventListener('pointerdown', (e) => {
+		$('track').setPointerCapture(e.pointerId);
+		scrub(e);
+	});
+	$('track').addEventListener('pointermove', (e) => {
+		if ($('track').hasPointerCapture(e.pointerId)) scrub(e);
+	});
+	window.addEventListener('error', (e) => fail('The player stopped: ' + e.message));
+</script>
+<script async src="fxweb.js" onerror="fail('Could not load fxweb.js.')"></script>
+</body>
+</html>
