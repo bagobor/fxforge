@@ -88,6 +88,10 @@ struct RenderList {
 	}
 };
 
+/// Grows the box mn..mx to hold everything in a render list; false when the
+/// list draws nothing. Start with mn = +big and mx = -big.
+bool growBounds(const RenderList& list, glm::vec3& mn, glm::vec3& mx);
+
 struct FiredEvent {
 	uint32_t trackId = 0;
 	std::string name;

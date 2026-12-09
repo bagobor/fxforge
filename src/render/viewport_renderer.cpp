@@ -46,40 +46,6 @@ private:
 
 } // namespace
 
-bool growBounds(const RenderList& list, glm::vec3& mn, glm::vec3& mx)
-{
-	bool any = false;
-	for (const ParticleVisual& p : list.particles) {
-		mn = glm::min(mn, p.pos - glm::vec3(p.size));
-		mx = glm::max(mx, p.pos + glm::vec3(p.size));
-		any = true;
-	}
-	for (const MeshDraw& d : list.meshes) {
-		if (!d.model) continue;
-		for (const MeshNodeDraw& n : d.nodes) {
-			for (int i = 0; i < 8; ++i) {
-				const glm::vec3 c{ (i & 1) ? d.model->boundsMax.x : d.model->boundsMin.x,
-					(i & 2) ? d.model->boundsMax.y : d.model->boundsMin.y,
-					(i & 4) ? d.model->boundsMax.z : d.model->boundsMin.z };
-				const glm::vec3 w = glm::vec3(n.world * glm::vec4(c, 1.f));
-				mn = glm::min(mn, w);
-				mx = glm::max(mx, w);
-			}
-			any = true;
-		}
-	}
-	// a decal's picture, flat across the middle of its box
-	for (const DecalDraw& d : list.decals) {
-		for (int i = 0; i < 4; ++i) {
-			const glm::vec3 w = glm::vec3(d.world * glm::vec4((i & 1) ? 0.5f : -0.5f, 0.f, (i & 2) ? 0.5f : -0.5f, 1.f));
-			mn = glm::min(mn, w);
-			mx = glm::max(mx, w);
-		}
-		any = true;
-	}
-	return any;
-}
-
 void frameCamera(OrbitCamera& camera, const RenderList& list)
 {
 	glm::vec3 mn(1e30f), mx(-1e30f);

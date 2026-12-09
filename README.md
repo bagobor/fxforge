@@ -1,6 +1,7 @@
 # FX Forge
 
 [![CI](https://github.com/bagobor/fxforge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bagobor/fxforge/actions/workflows/ci.yml)
+[![Web player](https://github.com/bagobor/fxforge/actions/workflows/pages.yml/badge.svg?branch=main)](https://bagobor.github.io/fxforge/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg?logo=cplusplus)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-AC162C.svg?logo=vulkan)
@@ -30,6 +31,8 @@ Three programs are built:
 - **`fxforge`**, the editor.
 - **`fxplay`**, a [standalone player](#player-fxplay): the effect alone, in a window or offscreen, with stills, contact sheets and video.
 - **`fxtool`**, a [command-line tool](#effect-files-from-the-command-line-fxtool) that reads, checks and changes effect files with no GPU, and serves the same tools to AI agents as an [MCP server](#mcp-server).
+
+The sample effects also play in a browser: **[bagobor.github.io/fxforge](https://bagobor.github.io/fxforge/)** (see [In the browser](#in-the-browser)).
 
 All three can run with no window and report in JSON, so scripts and AI agents can work on effects and see the result: see [For scripts and AI agents](#for-scripts-and-ai-agents).
 
@@ -258,6 +261,24 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 | `--no-grid`, `--renderer NAME`, `--loop`, `--once`, `--mute`, `--validation` | As they read |
 | `--json` | Print one JSON object describing the run: the files written, the camera used, particle counts, events fired and problems |
 
+## In the browser
+
+`web/` builds a player for the browser with Emscripten: `fxcore` plays the effect and draws it with WebGPU, or with WebGL 2 where the browser has no WebGPU (Firefox and Chrome on Linux, for now; `?renderer=webgl` forces it). It plays the sample effects, packed into the page: pick one from the list, or open the page with `?effect=gravity_well`. Drag to orbit, right-drag to pan, scroll to zoom; Space pauses, R restarts, N goes to the next stage, F frames the effect, G hides the grid and M turns on the sound (browsers allow sound only after a click). The time bar scrubs.
+
+Every push to `main` rebuilds it and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To build it yourself you need Emscripten 7 (`emcmake` on the PATH) and Ninja:
+
+```bash
+./web/build.sh
+```
+
+The page is then in `build/web/site`. Serve that folder over `http://localhost` (WebGPU needs a secure context, which plain http on another address is not):
+
+```bash
+python3 -m http.server 8750 --directory build/web/site
+```
+
+The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It does not draw decal tracks yet.
+
 ## Effect files from the command line: fxtool
 
 `fxtool` works on `.fxeffect` files directly. It needs no GPU and no display, and is built even with `-DFXFORGE_BUILD_EDITOR=OFF`.
@@ -406,6 +427,7 @@ Limits of the Godot export:
 | `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
+| `web` | `fxweb`, the player for the browser: its page, build script and WebGPU / WebGL 2 renderer |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
@@ -416,6 +438,7 @@ Limits of the Godot export:
 ## Known limits
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
+- The browser player does not draw decal tracks or shadows, and plays only the samples packed into the page.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
 - The `editor_*` tools take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
 - Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
