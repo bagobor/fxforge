@@ -10,6 +10,10 @@ namespace {
 	constexpr float kPadX = 8.f;
 	constexpr float kGap = 6.f;		///< icon to label
 	constexpr float kGroupGap = 10.f;
+	constexpr float kMargin = 8.f;		///< left and right of the buttons
+	constexpr float kRowHeight = 36.f;	///< one compact row, as tall as the labelled bar
+	/// A compact button: the icon and its padding.
+	constexpr float kIconButton = kPadX + kIcon + kPadX + 2.f;
 
 	const glm::vec4 kGroupBg{ 0.145f, 0.152f, 0.172f, 1.f };
 	const glm::vec4 kHover{ 0.235f, 0.245f, 0.28f, 1.f };
@@ -35,7 +39,43 @@ ToolbarView::ToolbarView(EditorServices& app) : View(app)
 	add("delete", "Delete", Icon::Delete);
 	add("bake", "Bake", Icon::Bake, true);
 	add("unbake", "Unbake", Icon::Unbake);
+#ifndef FXFORGE_NO_VULKAN
+	// the browser has no folder to export into
 	add("export-godot", "Godot", Icon::Export, true);
+#endif
+}
+
+int ToolbarView::placeCompact(const Box& area, float rowHeight)
+{
+	const float right = area.x1 - kMargin;
+	float x = area.x0 + kMargin;
+	int row = 0;
+	for (size_t i = 0; i < m_buttons.size(); ++i) {
+		if (m_buttons[i].groupStart && i > 0) {
+			// the group's width, to move it to the next row whole
+			size_t end = i + 1;
+			while (end < m_buttons.size() && !m_buttons[end].groupStart) ++end;
+			const float groupW = float(end - i) * kIconButton;
+			x += kGroupGap;
+			if (x + groupW > right) {
+				++row;
+				x = area.x0 + kMargin;
+			}
+		}
+		const float y0 = area.y0 + float(row) * rowHeight + std::floor((rowHeight - kHeight) * 0.5f);
+		m_buttons[i].box = { x, y0, x + kIconButton, y0 + kHeight };
+		x += kIconButton;
+	}
+	return row + 1;
+}
+
+int ToolbarView::rows(float width) const
+{
+	if (!m_compact)
+		return 1;
+	// a copy, so asking moves no button
+	ToolbarView copy = *this;
+	return copy.placeCompact({ 0.f, 0.f, width, kRowHeight }, kRowHeight);
 }
 
 bool ToolbarView::enabled(const Button& b)
@@ -61,22 +101,35 @@ int ToolbarView::hit(glm::vec2 pos) const
 void ToolbarView::draw(Painter& p, const Box& area)
 {
 	m_area = area;
-	const float y0 = area.y0 + std::floor((area.h() - kHeight) * 0.5f);
-	float x = area.x0 + 8.f;
+	// labelled, when the row fits; icons alone otherwise (all of them still
+	// in one row unless compact: a window too wide for the compact layout fits them)
+	m_iconsOnly = m_compact;
+	if (!m_compact) {
+		const float y0 = area.y0 + std::floor((area.h() - kHeight) * 0.5f);
+		float x = area.x0 + kMargin;
+		for (size_t i = 0; i < m_buttons.size(); ++i) {
+			Button& b = m_buttons[i];
+			if (b.groupStart && i > 0) x += kGroupGap;
+			const std::string& label = b.command == "play" && m_app.playing() ? std::string("Pause") : b.label;
+			const float w = std::ceil(kPadX + kIcon + kGap + p.textWidth(label) + kPadX + 2.f);
+			b.box = { x, y0, x + w, y0 + kHeight };
+			x += w;
+		}
+		m_iconsOnly = x > area.x1 - kMargin;
+	}
+	const int rows = m_iconsOnly ? placeCompact(area, m_compact ? kRowHeight : area.h()) : 1;
+	m_right = m_buttons.back().box.x1;
+	const float rowH = m_compact ? kRowHeight : area.h();
+	const float rowY0 = area.y0 + float(rows - 1) * rowH;
+	m_spare = { m_right, rowY0, area.x1, rowY0 + rowH };
 
-	// lay out, one group background behind each run of buttons
+	// one group background behind each run of buttons
 	std::vector<Box> groups;
 	for (size_t i = 0; i < m_buttons.size(); ++i) {
-		Button& b = m_buttons[i];
-		if (b.groupStart && i > 0) x += kGroupGap;
-		const std::string& label = b.command == "play" && m_app.playing() ? std::string("Pause") : b.label;
-		const float w = std::ceil(kPadX + kIcon + kGap + p.textWidth(label) + kPadX + 2.f);
-		b.box = { x, y0, x + w, y0 + kHeight };
+		const Button& b = m_buttons[i];
 		if (b.groupStart || groups.empty()) groups.push_back(b.box);
 		else groups.back().x1 = b.box.x1;
-		x += w;
 	}
-	m_right = x;
 
 	for (const Box& g : groups) {
 		p.roundRect(g, kGroupBg, theme::radius + 1.f, theme::border);
@@ -98,7 +151,8 @@ void ToolbarView::draw(Painter& p, const Box& area)
 		const glm::vec4 iconColor = !on ? fg : playing ? theme::accent : glm::vec4(0.78f, 0.8f, 0.86f, 1.f);
 		const glm::vec2 at{ b.box.x0 + kPadX, b.box.y0 + (kHeight - kIcon) * 0.5f };
 		drawIcon(p, playing ? Icon::Pause : b.icon, at, iconColor, bg);
-		p.text({ at.x + kIcon + kGap, b.box.y0, b.box.x1, b.box.y1 }, playing ? "Pause" : b.label, fg);
+		if (!m_iconsOnly)
+			p.text({ at.x + kIcon + kGap, b.box.y0, b.box.x1, b.box.y1 }, playing ? "Pause" : b.label, fg);
 	}
 }
 

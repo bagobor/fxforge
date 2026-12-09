@@ -267,6 +267,8 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 
 **Open in editor** opens the effect in the editor, which also runs in the page (`editor.html`, or `editor.html?effect=NAME`). It is the native editor built for the browser: the same toolbar, timeline, curves and inspector, drawn by gamegui over the same WebGPU or WebGL 2 renderer. Open lists the samples, and a `.fxeffect` file dropped on the page opens too (its models, textures and sounds are looked up among the samples). Save writes into the page and downloads the file, because the page's files are gone when the tab closes. Godot export, baking to disk, shader hot reload and the `fxtool` editor link do not work in the browser.
 
+On a phone, or in any window narrower than 720 pixels, the editor stacks its panels: the viewport on top, the tracks under it, and Inspector and Curves sharing the bottom behind two tabs. A tap on an animated property's name opens its curve, and a drag up or down scrolls the inspector, since a touch screen has no wheel. Where the labelled toolbar doesn't fit, its buttons show icons only.
+
 Every push to `main` rebuilds it and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To build it yourself you need Emscripten 7 (`emcmake` on the PATH) and Ninja:
 
 ```bash

@@ -102,6 +102,8 @@ public:
 	gui::WindowBase* find(const std::string& name) const;
 	void setText(const std::string& window, const std::string& text);
 	void setArea(const std::string& window, const Box& b);
+	/// Shows or hides a window: a hidden one draws nothing and takes no clicks.
+	void setVisible(const std::string& window, bool visible);
 	Box area(const std::string& window) const;	///< in root (window) coordinates
 
 	gui::System& system() { return *m_system; }

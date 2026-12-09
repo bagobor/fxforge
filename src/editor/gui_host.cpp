@@ -466,6 +466,13 @@ void GuiHost::setArea(const std::string& window, const Box& b)
 		w->setArea(gui::Rect(b.x0, b.y0, b.x1, b.y1));
 }
 
+void GuiHost::setVisible(const std::string& window, bool visible)
+{
+	if (gui::WindowBase* w = find(window))
+		if (w->getVisible() != visible)
+			w->setVisible(visible);
+}
+
 Box GuiHost::area(const std::string& window) const
 {
 	gui::WindowBase* w = find(window);
