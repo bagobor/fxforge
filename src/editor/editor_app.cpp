@@ -126,8 +126,12 @@ Modifiers modsOf(int m)
 	return r;
 }
 
-constexpr float kToolbarHeight = 36.f;
+constexpr float kToolbarHeight = 36.f;	///< a row of the toolbar
 constexpr float kInspectorWidth = 360.f;
+/// Narrower windows stack the panels: the side inspector would leave the
+/// viewport less than its own width.
+constexpr float kNarrowWidth = 2.f * kInspectorWidth;
+constexpr float kPanelTabsHeight = 30.f;
 
 // A status message shows this long, then fades out over kStatusFade.
 constexpr double kStatusShown = 6.0;
@@ -444,15 +448,49 @@ void EditorApp::shutdown()
 void EditorApp::layout()
 {
 	const float W = float(m_width), H = float(m_height);
+	m_narrow = W < kNarrowWidth;
+	m_toolbar.setCompact(m_narrow);
+	const float top = kToolbarHeight * float(m_toolbar.rows(W));
+	m_gui.setArea("ToolbarBg", { 0.f, 0.f, W, top });
+	m_gui.setVisible("PanelTabs", m_narrow);
+	if (m_narrow) {
+		// top to bottom: viewport, timeline, the tabs, then Inspector or
+		// Curves in the rest
+		const float rest = std::max(H - top, 0.f);
+		const float viewY1 = top + std::round(rest * 0.36f);
+		const float timelineY1 = viewY1 + std::round(std::clamp(rest * 0.24f, 96.f, 220.f));
+		const float tabsY1 = timelineY1 + kPanelTabsHeight;
+		m_gui.setArea("Viewport", { 0.f, top, W, viewY1 });
+		m_gui.setArea("ViewportOverlay", { 0.f, top, W, viewY1 });
+		m_gui.setArea("Timeline", { 0.f, viewY1, W, timelineY1 });
+		m_gui.setArea("PanelTabs", { 0.f, timelineY1, W, tabsY1 });
+		m_gui.setArea("Inspector", { 0.f, tabsY1, W, std::max(H, tabsY1) });
+		m_gui.setArea("Curves", { 0.f, tabsY1, W, std::max(H, tabsY1) });
+		m_gui.setVisible("Inspector", !m_curvesTab);
+		m_gui.setVisible("Curves", m_curvesTab);
+		return;
+	}
+	m_gui.setVisible("Inspector", true);
+	m_gui.setVisible("Curves", true);
 	const float bottom = std::min(380.f, H * 0.45f);
 	const float timelineH = bottom * 0.55f;
 	const float left = W - kInspectorWidth;
-	m_gui.setArea("ToolbarBg", { 0.f, 0.f, W, kToolbarHeight });
-	m_gui.setArea("Inspector", { left, kToolbarHeight, W, H });
-	m_gui.setArea("Viewport", { 0.f, kToolbarHeight, left, H - bottom });
-	m_gui.setArea("ViewportOverlay", { 0.f, kToolbarHeight, left, H - bottom });
+	m_gui.setArea("Inspector", { left, top, W, H });
+	m_gui.setArea("Viewport", { 0.f, top, left, H - bottom });
+	m_gui.setArea("ViewportOverlay", { 0.f, top, left, H - bottom });
 	m_gui.setArea("Timeline", { 0.f, H - bottom, left, H - bottom + timelineH });
 	m_gui.setArea("Curves", { 0.f, H - bottom + timelineH, left, H });
+}
+
+void EditorApp::showCurvesTab(bool curves)
+{
+	if (curves == m_curvesTab)
+		return;
+	if (curves)
+		m_inspector.commitEdit();
+	m_curvesTab = curves;
+	layout();
+	m_redraw = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -918,6 +956,23 @@ void EditorApp::draw(const std::string& panel, const Box& area)
 	else if (panel == "Curves") m_curves.draw(p, area);
 	else if (panel == "Inspector") m_inspector.draw(p, area);
 	else if (panel == "ViewportOverlay") m_viewport.draw(p, area);
+	else if (panel == "PanelTabs") drawPanelTabs(p, area);
+}
+
+void EditorApp::drawPanelTabs(Painter& p, const Box& area)
+{
+	p.rect(area, theme::header);
+	p.line({ area.x0, area.y1 - 0.5f }, { area.x1, area.y1 - 0.5f }, theme::border);
+	const char* names[] = { "Inspector", "Curves" };
+	const float w = (area.x1 - area.x0) * 0.5f;
+	for (int i = 0; i < 2; ++i) {
+		const Box b{ area.x0 + w * float(i), area.y0, area.x0 + w * float(i + 1), area.y1 };
+		const bool on = (i == 1) == m_curvesTab;
+		if (on)
+			p.rect({ b.x0 + 12.f, b.y1 - 3.f, b.x1 - 12.f, b.y1 - 1.f }, theme::accent);
+		p.text(b, names[i], on ? theme::text : theme::dim, Align::Center);
+	}
+	p.line({ area.x0 + w, area.y0 + 7.f }, { area.x0 + w, area.y1 - 7.f }, theme::border);
 }
 
 void EditorApp::drawToolbar(Painter& p, const Box& area)
@@ -927,6 +982,8 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	m_toolbar.draw(p, area);
 	// A message takes the name's place while it shows: the buttons leave it
 	// too little room beside the name.
+	// right of the buttons (of their last row, when they wrap)
+	const Box spare = m_toolbar.spare();
 	float a = 0.f;
 	if (!m_status.empty()) {
 		const double age = glfwGetTime() - m_statusTime;
@@ -934,10 +991,10 @@ void EditorApp::drawToolbar(Painter& p, const Box& area)
 	}
 	if (a > 0.f) {
 		const glm::vec4 c = m_statusError ? glm::vec4(1.f, 0.5f, 0.45f, a) : theme::withAlpha(theme::text, a);
-		p.text({ m_toolbar.contentRight() + 16.f, area.y0, area.x1 - 12.f, area.y1 }, m_status, c, Align::Left, true);
-	} else if (const char* name = "FX FORGE"; m_toolbar.contentRight() + 16.f + p.textWidth(name) <= area.x1 - 12.f) {
+		p.text({ spare.x0 + 16.f, spare.y0, spare.x1 - 12.f, spare.y1 }, m_status, c, Align::Left, true);
+	} else if (const char* name = "FX FORGE"; spare.x0 + 16.f + p.textWidth(name) <= spare.x1 - 12.f) {
 		// the name only where the buttons leave room for it
-		const Box brand{ area.x1 - kInspectorWidth, area.y0, area.x1 - 12.f, area.y1 };
+		const Box brand{ std::max(spare.x0 + 16.f, area.x1 - kInspectorWidth), spare.y0, spare.x1 - 12.f, spare.y1 };
 		p.text(brand, name, theme::accent, Align::Right);
 	}
 }
@@ -1884,6 +1941,12 @@ void EditorApp::onButton(int button, int action, int mods)
 			m_gui.mouseButton(button, true);
 			return;
 		}
+		if (w == "PanelTabs") {
+			m_gui.hideMenu();
+			const Box a = m_gui.area("PanelTabs");
+			showCurvesTab(m_mouse.x >= (a.x0 + a.x1) * 0.5f);
+			return;
+		}
 		if (View* v = viewFor(w)) {
 			m_gui.hideMenu();
 			if (v != &m_inspector)
@@ -1906,6 +1969,10 @@ void EditorApp::onButton(int button, int action, int mods)
 			View* v = m_capture;
 			m_capture = nullptr;
 			v->mouseUp(e);
+			// a tap on an animated property's name shows its curve: beside
+			// the inspector, or on the Curves tab in the narrow layout
+			if (v == &m_inspector && m_inspector.takeCurvePick() && m_narrow)
+				showCurvesTab(true);
 			m_doc.refresh();
 			return;
 		}

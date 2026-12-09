@@ -40,6 +40,16 @@
 				<On_Draw>fx.draw("Inspector")</On_Draw>
 			</Events>
 		</Panel>
+		<!-- Inspector or Curves, where the two share the place under the
+		     timeline: in a narrow window (a phone). Hidden otherwise. -->
+		<Panel name="PanelTabs" file="editor\view.xml">
+			<Properties>
+				<Area>0 0 100 100</Area>
+			</Properties>
+			<Events>
+				<On_Draw>fx.draw("PanelTabs")</On_Draw>
+			</Events>
+		</Panel>
 		<Panel name="ToolbarBg" file="editor\view.xml">
 			<Properties>
 				<Area>0 0 100 100</Area>

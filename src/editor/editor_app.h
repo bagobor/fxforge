@@ -158,6 +158,9 @@ private:
 	void layout();
 	void draw(const std::string& panel, const Box& area);
 	void drawToolbar(Painter& p, const Box& area);
+	/// The Inspector and Curves tabs of the narrow layout.
+	void drawPanelTabs(Painter& p, const Box& area);
+	void showCurvesTab(bool curves);
 #ifndef FXFORGE_NO_VULKAN
 	VkRect2D viewportPixels(float left, float top, float right, float bottom) const;
 #else
@@ -245,6 +248,10 @@ private:
 
 	std::string m_samplesDir;
 	int m_width = 0, m_height = 0;		///< window units
+	/// The window is too narrow for the side inspector (a phone): the panels
+	/// stack, and Inspector and Curves share the bottom behind tabs.
+	bool m_narrow = false;
+	bool m_curvesTab = false;			///< in the narrow layout, Curves shows
 	float m_pixelScale = 1.f;
 
 	// input

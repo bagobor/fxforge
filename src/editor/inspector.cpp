@@ -341,6 +341,9 @@ void Inspector::commitEdit()
 void Inspector::mouseDown(const MouseEvent& e)
 {
 	Document& doc = m_app.doc();
+	m_panArmed = m_panning = m_labelPress = false;
+	m_pressPos = e.pos;
+	m_pressScroll = m_scroll;
 	if (e.button == 2)
 		return;
 	const Hit* hit = nullptr;
@@ -350,8 +353,10 @@ void Inspector::mouseDown(const MouseEvent& e)
 	// a click anywhere ends a text edit, unless it is on the same field
 	if (m_edit.active && !(hit && hit->what == What::Field && hit->prop == m_edit.prop && hit->component == m_edit.component))
 		commitEdit();
-	if (!hit)
+	if (!hit) {
+		m_panArmed = e.button == 0;
 		return;
+	}
 	if (hit->what == What::EffectButton) {
 		doc.select(0);
 		return;
@@ -377,7 +382,9 @@ void Inspector::mouseDown(const MouseEvent& e)
 		if (isCurve(*prop)) {
 			doc.sel.prop = prop->id;
 			doc.sel.key = -1;
+			m_labelPress = true;
 		}
+		m_panArmed = true;
 		break;
 	case What::Key: {
 		doc.sel.prop = prop->id;
@@ -458,6 +465,16 @@ void Inspector::mouseDrag(const MouseEvent& e)
 		m_edit.field.moveTo(caretAt(e.pos.x), true);
 		return;
 	}
+	const glm::vec2 d = e.pos - m_pressPos;
+	if (!m_panning && (m_panArmed || (m_dragging && !m_moved)) && std::abs(d.y) > 6.f && std::abs(d.y) > 1.5f * std::abs(d.x)) {
+		m_panning = true;
+		m_dragging = false;
+	}
+	if (m_panning) {
+		// draw() keeps it in range
+		m_scroll = m_pressScroll - d.y;
+		return;
+	}
 	if (!m_dragging)
 		return;
 	const Property* prop = find(m_dragProp);
@@ -477,6 +494,8 @@ void Inspector::mouseDrag(const MouseEvent& e)
 void Inspector::mouseUp(const MouseEvent&)
 {
 	m_edit.selecting = false;
+	m_curvePicked = m_labelPress && !m_panning;
+	m_panArmed = m_panning = m_labelPress = false;
 	if (m_dragging && !m_moved) {
 		// a click: type a value
 		if (const Property* prop = find(m_dragProp))

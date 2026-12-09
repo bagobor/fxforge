@@ -28,6 +28,9 @@ public:
 	void mouseDrag(const MouseEvent& e) override;
 	void mouseUp(const MouseEvent& e) override;
 	void wheel(glm::vec2 pos, float delta, const Modifiers& mods) override;
+	/// True once after a tap (no drag) on an animated property's name: the
+	/// app shows that curve.
+	bool takeCurvePick() { const bool r = m_curvePicked; m_curvePicked = false; return r; }
 	void menu(const std::string& id, int index) override;
 
 	bool wantsKeyboard() const override { return m_edit.active; }
@@ -74,6 +77,15 @@ private:
 	Edit m_edit;
 
 	// dragging a number
+	// A drag mostly up or down scrolls the list (touch screens have no
+	// wheel): from a name or an empty spot at once, from a number once the
+	// drag turns out vertical rather than a horizontal scrub.
+	bool m_panArmed = false;
+	bool m_panning = false;
+	glm::vec2 m_pressPos{ 0.f };
+	float m_pressScroll = 0.f;
+	bool m_labelPress = false;	///< the press was on an animated property's name
+	bool m_curvePicked = false;
 	bool m_dragging = false;
 	bool m_moved = false;
 	std::string m_dragProp;
