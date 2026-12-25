@@ -26,6 +26,7 @@ class Reloader {};
 #ifdef FXFORGE_NO_VULKAN
 // the browser build (web/): its backend and the native viewport's ground
 #include "backend.h"
+#include "page.h"
 #include "stage.h"
 
 #include <GLFW/emscripten_glfw3.h>
@@ -292,6 +293,12 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 	else
 		m_audio.init(o.mute || o.headless || !o.screenshot.empty() || !o.record.empty());
 	m_assets.addSearchPath(m_samplesDir);
+#ifdef FXFORGE_NO_VULKAN
+	// a sample saved from the page and dropped back on it is in /uploads, with
+	// its files still named from the samples' folder ("../models/x.glb")
+	m_assets.addSearchPath(m_samplesDir + "/effects");
+	web::followVisibility(m_audio);
+#endif
 	m_player.bind(&m_doc.effect, &m_assets, &m_audio);
 	m_player.setEventHandler([this](const FiredEvent& e) {
 		m_viewport.eventFired(e, glfwGetTime());
@@ -781,7 +788,7 @@ void EditorApp::webStep()
 		m_webFpsFrames = 0;
 		m_webFpsTime = now;
 	}
-	frame(dt, false);
+	if (!frame(dt, false)) m_redraw = true;	// the canvas was not ready for it: try again
 }
 #endif
 

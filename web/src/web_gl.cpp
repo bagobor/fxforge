@@ -1,5 +1,7 @@
 #include "web_gl.h"
 
+#include "page.h"
+
 #include <emscripten/html5.h>
 
 #include <algorithm>
@@ -87,6 +89,11 @@ bool Gl::init(std::string& error)
 		return false;
 	}
 	m_context = context;
+	emscripten_set_webglcontextlost_callback("#canvas", nullptr, false, [](int, const void*, void*) {
+		std::cerr << "WebGL context lost\n";
+		graphicsLost();
+		return false;
+	});
 	GLint maxSamples = 0;
 	glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
 	m_samples = std::clamp(int(maxSamples), 1, 4);
