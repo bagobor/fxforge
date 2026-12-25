@@ -9,6 +9,7 @@
 add_executable(fxweb
 	src/main.cpp
 	src/stage.h src/stage.cpp
+	src/page.h src/page.cpp
 	src/backend.h src/backend.cpp
 	src/scene_plan.h src/scene_plan.cpp
 	src/web_gpu.h src/web_gpu.cpp
@@ -51,6 +52,7 @@ add_executable(fxedit
 	src/editor_main.cpp
 	src/file_dialog_web.cpp
 	src/stage.h src/stage.cpp
+	src/page.h src/page.cpp
 	src/backend.h src/backend.cpp
 	src/scene_plan.h src/scene_plan.cpp
 	src/web_gpu.h src/web_gpu.cpp

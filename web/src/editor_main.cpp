@@ -42,6 +42,9 @@ EMSCRIPTEN_KEEPALIVE void fxedit_command(const char* line)
 	else g_app->command(c.substr(0, space), { c.substr(space + 1) });
 }
 
+/// Whether leaving the page would lose edits.
+EMSCRIPTEN_KEEPALIVE int fxedit_unsaved() { return g_app && g_app->unsaved(); }
+
 }
 
 int main()

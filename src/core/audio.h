@@ -40,6 +40,9 @@ public:
 	/// Stops the output device while no sound plays, so an idle program
 	/// costs the system no audio work; the next play() starts it again.
 	void suspendWhenSilent();
+	/// Stops the output device with the sounds where they are, until
+	/// hold(false). Sounds started meanwhile are heard after it.
+	void hold(bool on);
 	bool playing(SoundId id) const;
 	void setMasterVolume(float v);
 
