@@ -118,6 +118,7 @@ std::unique_ptr<Backend> createBackend(std::string& error)
 		auto b = std::make_unique<WebGpuBackend>();
 		if (b->init(gpuError)) return chosen(std::move(b));
 		std::cerr << "fxweb: WebGPU did not start (" << gpuError << "), trying WebGL 2\n";
+		gpu().device().Destroy();	// nothing draws with it: losing it later is no loss
 	}
 	std::string glError;
 	auto b = std::make_unique<WebGlBackend>();

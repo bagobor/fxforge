@@ -110,7 +110,7 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
   and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs
   an editor command from the console. Clicks without a mouse move before them (headless
-  tools, taps) work only because `editor.html` sends one: keep that listener.
+  tools, taps) work only because `editor.html` and `index.html` send one: keep those listeners.
 - The live session: its requests and tools are unit tests (`tests/live_*_test.cpp`);
   `tests/live_test.py` drives two headless editors (`ctest -R editor_live`, with the render
   tests on). A new request goes in `src/editor/live_commands.cpp`, not in the app.

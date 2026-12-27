@@ -69,6 +69,16 @@
 	#status a {
 		color: var(--accent);
 	}
+	#save {
+		justify-self: center;
+		padding: 6px 14px;
+		font: inherit;
+		color: var(--accent);
+		background: none;
+		border: 1px solid var(--accent);
+		border-radius: 4px;
+		cursor: pointer;
+	}
 	#drop {
 		position: fixed;
 		inset: 0;
@@ -91,6 +101,7 @@
 
 <div id="status">
 	<div id="message">Loading the editor…</div>
+	<button id="save" hidden>Save the effect</button>
 	<div id="bar"><div></div></div>
 </div>
 
@@ -174,7 +185,17 @@
 			$('canvas').focus();
 		},
 		effectSaved: (path) => download(path),
+		// nothing draws any more, but the effect is still there to save
+		graphicsLost: () => {
+			fail('The browser took the graphics away from this page. Save the effect, then reload the page.');
+			$('save').hidden = false;
+		},
 	};
+	$('save').addEventListener('click', () => command('save'));
+	// closing or reloading the tab loses what is not saved: the browser asks
+	window.addEventListener('beforeunload', (e) => {
+		if (started && Module._fxedit_unsaved()) e.preventDefault();
+	});
 	window.addEventListener('error', (e) => {
 		if (!started) fail('The editor stopped: ' + e.message);
 	});

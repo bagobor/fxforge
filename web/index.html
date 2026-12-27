@@ -131,6 +131,7 @@
 		position: relative;
 		height: 4px;
 		cursor: pointer;
+		touch-action: none;	/* a finger scrubs: no panning takes it over */
 		/* a taller target than the bar it draws */
 		border-top: 6px solid transparent;
 		border-bottom: 6px solid transparent;
@@ -304,7 +305,20 @@
 			setInterval(refresh, 100);
 		},
 		stateChanged: () => refresh(),
+		graphicsLost: () => fail('The browser took the graphics away from this page. Reload it to play on.'),
+		onAbort: (why) => fail('The player stopped: ' + why),
 	};
+
+	// GLFW learns where the mouse is from mousemove alone, and a click with no
+	// move before it presses where the last move was: a move to the press
+	// point goes first. Not for a second finger, which would turn the camera.
+	window.addEventListener('pointerdown', (e) => {
+		if (e.target !== $('canvas') || !e.isPrimary) return;
+		$('canvas').dispatchEvent(new MouseEvent('mousemove', {
+			clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+			bubbles: true, cancelable: true, view: window,
+		}));
+	}, true);
 
 	$('effect').addEventListener('change', (e) => {
 		if (call('fxweb_load', e.target.value)) {
@@ -337,7 +351,12 @@
 	$('track').addEventListener('pointermove', (e) => {
 		if ($('track').hasPointerCapture(e.pointerId)) scrub(e);
 	});
-	window.addEventListener('error', (e) => fail('The player stopped: ' + e.message));
+	// Once the player runs, only an error of its own stops it: the browser and
+	// extensions report others here too.
+	window.addEventListener('error', (e) => {
+		const own = e.error instanceof WebAssembly.RuntimeError || /\/fxweb\.js$/.test(e.filename);
+		if (!state || own) fail('The player stopped: ' + e.message);
+	});
 </script>
 <script async src="fxweb.js" onerror="fail('Could not load fxweb.js.')"></script>
 </body>
