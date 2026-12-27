@@ -16,6 +16,31 @@ namespace fx::vk {
 
 namespace {
 
+#ifndef VK_KHR_portability_subset
+// Vulkan's headers dropped the extension in 1.4.370; MoltenVK still has it.
+// The declaration they had, whose layout and value drivers know:
+constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR = VkStructureType(1000163000);
+struct VkPhysicalDevicePortabilitySubsetFeaturesKHR {
+	VkStructureType sType;
+	void* pNext;
+	VkBool32 constantAlphaColorBlendFactors;
+	VkBool32 events;
+	VkBool32 imageViewFormatReinterpretation;
+	VkBool32 imageViewFormatSwizzle;
+	VkBool32 imageView2DOn3DImage;
+	VkBool32 multisampleArrayImage;
+	VkBool32 mutableComparisonSamplers;
+	VkBool32 pointPolygons;
+	VkBool32 samplerMipLodBias;
+	VkBool32 separateStencilMaskRef;
+	VkBool32 shaderSampleRateInterpolationFunctions;
+	VkBool32 tessellationIsolines;
+	VkBool32 tessellationPointMode;
+	VkBool32 triangleFans;
+	VkBool32 vertexAttributeAccessBeyondStride;
+};
+#endif
+
 // An environment switch: 1, true, yes or on (any case) turn it on.
 bool envFlag(const char* name)
 {
