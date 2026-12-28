@@ -291,7 +291,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/render/vk_context.h src/render/vk_context.cpp
 		src/render/vk_utils.h src/render/vk_utils.cpp
 		src/render/gpu_particles.h src/render/gpu_particles.cpp
-		src/render/fluid_surface.h src/render/fluid_surface.cpp
+		src/render/fluid_screen.h src/render/fluid_surface.h src/render/fluid_surface.cpp
 		src/render/renderer3d.h src/render/renderer3d.cpp
 		src/render/viewport_renderer.h src/render/viewport_renderer.cpp
 		src/render/camera.h

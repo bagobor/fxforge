@@ -14,8 +14,10 @@ add_executable(fxweb
 	src/scene_plan.h src/scene_plan.cpp
 	src/web_gpu.h src/web_gpu.cpp
 	src/scene_renderer.h src/scene_renderer.cpp src/scene_shaders.h
+	src/fluid_renderer.h src/fluid_renderer.cpp src/fluid_shaders.h
 	src/web_gl.h src/web_gl.cpp
-	src/scene_renderer_gl.h src/scene_renderer_gl.cpp src/scene_shaders_gl.h)
+	src/scene_renderer_gl.h src/scene_renderer_gl.cpp src/scene_shaders_gl.h
+	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp src/fluid_shaders_gl.h)
 target_include_directories(fxweb PRIVATE src ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(fxweb PRIVATE fxcore)
 set(FXWEB_PORTS --use-port=emdawnwebgpu --use-port=contrib.glfw3)
@@ -58,9 +60,11 @@ add_executable(fxedit
 	src/web_gpu.h src/web_gpu.cpp
 	src/gui_device.h src/gui_device.cpp
 	src/scene_renderer.h src/scene_renderer.cpp src/scene_shaders.h
+	src/fluid_renderer.h src/fluid_renderer.cpp src/fluid_shaders.h
 	src/web_gl.h src/web_gl.cpp
 	src/gui_device_gl.h src/gui_device_gl.cpp
 	src/scene_renderer_gl.h src/scene_renderer_gl.cpp src/scene_shaders_gl.h
+	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp src/fluid_shaders_gl.h
 	${FX_EDITOR_DIR}/editor_app.h ${FX_EDITOR_DIR}/editor_app.cpp
 	${FX_EDITOR_DIR}/editor_state.h ${FX_EDITOR_DIR}/editor_state.cpp
 	${FX_EDITOR_DIR}/live_commands.h ${FX_EDITOR_DIR}/live_commands.cpp

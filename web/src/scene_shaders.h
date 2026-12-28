@@ -150,6 +150,12 @@ struct MeshOut {
 	return o;
 }
 
+// Only the depth, for what lies in front of the liquid.
+@fragment fn solidFS(i: MeshOut) {
+	let alpha = textureSample(baseTex, baseSampler, i.uv).a * meshColor().a;
+	if (meshInfo().y == BLEND_CUTOUT && alpha < kCutoutAlpha) { discard; }
+}
+
 @fragment fn meshFS(i: MeshOut) -> @location(0) vec4f {
 	let base = textureSample(baseTex, baseSampler, i.uv) * meshColor();
 	let info = meshInfo();

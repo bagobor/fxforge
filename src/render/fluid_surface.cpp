@@ -1,6 +1,7 @@
 #include "render/fluid_surface.h"
 
 #include "fluid_sfxpkg.h"
+#include "render/fluid_screen.h"
 #include "render/gpu_particles.h"
 
 #include <sfx/vk.h>
@@ -13,30 +14,6 @@
 namespace fx {
 
 namespace {
-
-struct FluidFrame {
-	glm::mat4 view;
-	glm::vec4 proj, size, light, sky, tiles;
-};
-struct FluidPush {
-	glm::vec4 tint, ball;
-};
-
-/// A ball's radius over its sprite's size. The sprite is cut to a soft dot
-/// that looks about this large.
-constexpr float kBallRadius = 0.38f;
-/// How far the depth is blurred, in ball radii, at no and at full smoothing.
-constexpr float kBlurLeast = 0.15f, kBlurMost = 2.6f;
-/// The blurs, wide to narrow: the narrow ones clean up what the wide ones'
-/// two separate directions leave. Even in number of draws, so that the last
-/// one ends where the first one started.
-constexpr float kBlurs[] = { 1.f, 0.7f, 0.35f };
-/// How far the sums are blurred, in ball radii.
-constexpr float kSoften = 0.65f;
-/// Tiles along the longer side of the picture. A rectangle for each row of
-/// them is drawn and not one for each tile: thousands of corners in every
-/// pass cost what the empty pixels had.
-constexpr uint32_t kTiles = 64;
 
 constexpr VkFormat kSumFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kMapFormat = VK_FORMAT_R32G32_SFLOAT;
@@ -93,7 +70,7 @@ bool FluidSurface::init(vk::Context& ctx, std::string& error)
 	const sfx::PassRec* surface = m_fx->pass("surface");
 	const sfx::vk::PassLayout* layout = surface ? m_fx->layout(*surface) : nullptr;
 	const VkDescriptorSetLayout setLayout = m_fx->setLayout(0);
-	if (!layout || !setLayout || layout->pushSize < sizeof(FluidPush)) return fail("package layouts: " + m_fx->error());
+	if (!layout || !setLayout || layout->pushSize < sizeof(fluid::Push)) return fail("package layouts: " + m_fx->error());
 	m_layout = layout->pipelineLayout;
 	m_pushStages = layout->pushStages;
 
@@ -141,7 +118,7 @@ bool FluidSurface::init(vk::Context& ctx, std::string& error)
 	dpci.pPoolSizes = sizes;
 	ok = ok && vkCreateDescriptorPool(m_dev.device, &dpci, nullptr, &m_pool) == VK_SUCCESS;
 	for (uint32_t f = 0; ok && f < vk::Context::kFramesInFlight; ++f) {
-		ok = m_frames[f].create(m_dev, sizeof(FluidFrame), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+		ok = m_frames[f].create(m_dev, sizeof(fluid::Frame), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
 		const VkDescriptorSetLayout layouts[kSetCount] = { setLayout, setLayout };
 		VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
 		ai.descriptorPool = m_pool;
@@ -282,9 +259,8 @@ void FluidSurface::destroyImage(Image& i)
 bool FluidSurface::createTargets(VkExtent2D extent)
 {
 	m_extent = extent;
-	// even: the pixels whose values a shader compares come in twos
-	m_tileSize = std::max(((std::max(extent.width, extent.height) + kTiles - 1) / kTiles + 1) & ~1u, 8u);
-	m_tiles = { (extent.width + m_tileSize - 1) / m_tileSize, (extent.height + m_tileSize - 1) / m_tileSize };
+	const fluid::Tiles tiles = fluid::tilesFor(extent.width, extent.height);
+	m_tiles = { tiles.across, tiles.down };
 	constexpr VkImageUsageFlags target = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 	constexpr VkImageAspectFlags color = VK_IMAGE_ASPECT_COLOR_BIT;
 	for (int i = 0; i < 2; ++i)
@@ -362,14 +338,7 @@ void FluidSurface::destroyTargets()
 
 void FluidSurface::writeFrame(const View& v, bool backdrop)
 {
-	FluidFrame f;
-	f.view = v.view;
-	f.proj = glm::vec4(v.proj[0][0], v.proj[1][1], v.proj[2][2], v.proj[3][2]);
-	const glm::vec2 size(float(m_extent.width), float(m_extent.height));
-	f.size = glm::vec4(size, 1.f / size);
-	f.light = glm::vec4(glm::normalize(v.lightDir), 0.f);
-	f.sky = glm::vec4(v.background, backdrop ? 1.f : 0.f);
-	f.tiles = glm::vec4(float(m_tiles.width), float(m_tiles.height), float(m_tileSize), 0.f);
+	const fluid::Frame f = fluid::frameFor(v.view, v.proj, v.lightDir, v.background, backdrop, m_extent.width, m_extent.height);
 	std::memcpy(m_frames[m_ctx->frameIndex()].mapped, &f, sizeof(f));
 }
 
@@ -421,7 +390,7 @@ bool FluidSurface::measure(VkCommandBuffer cmd, const View& view, std::span<cons
 		bind(p, FromFirst);
 		for (const Balls& b : balls) {
 			if (!b.count || !b.instances) continue;
-			const FluidPush push{ b.tint, glm::vec4(kBallRadius, b.stretch, b.emissive, 0.f) };
+			const fluid::Push push = fluid::ballPush(b.tint, b.stretch, b.emissive);
 			vkCmdPushConstants(cmd, m_layout, m_pushStages, 0, sizeof(push), &push);
 			const VkDeviceSize zero = 0;
 			vkCmdBindVertexBuffers(cmd, 0, 1, &b.instances, &zero);
@@ -445,30 +414,17 @@ bool FluidSurface::measure(VkCommandBuffer cmd, const View& view, std::span<cons
 	// The rows leave the rest of a target as it is, and it has to be empty.
 	// The first of a pair is, from the balls; the second is cleared when it is
 	// first drawn to. Another clear each time would cost more than the rows save.
-	auto blur = [&](const VkRenderPass* passes, bool first, const VkFramebuffer* targets, VkPipeline p, float scale, float cracks = 0.f) {
-		for (int way = 0; way < 2; ++way) {
-			begin(passes[first && way == 0 ? 0 : 1], targets[1 - way], m_extent);
-			bind(p, way == 0 ? FromFirst : FromSecond);
-			const FluidPush push{ glm::vec4(way == 0 ? 1.f : 0.f, way == 0 ? 0.f : 1.f, scale, float(way)), glm::vec4(cracks, 0.f, 0.f, 0.f) };
-			vkCmdPushConstants(cmd, m_layout, m_pushStages, 0, sizeof(push), &push);
+	auto blur = [&](const VkRenderPass* passes, const VkFramebuffer* targets, VkPipeline p, std::span<const fluid::Push> pushes) {
+		for (size_t i = 0; i < pushes.size(); ++i) {
+			begin(passes[i == 0 ? 0 : 1], targets[1 - i % 2], m_extent);
+			bind(p, i % 2 == 0 ? FromFirst : FromSecond);
+			vkCmdPushConstants(cmd, m_layout, m_pushStages, 0, sizeof(fluid::Push), &pushes[i]);
 			drawRows(cmd);
 			vkCmdEndRenderPass(cmd);
 		}
 	};
-	// one body, one blur: the tracks' own, by how many balls they have
-	float smoothing = 0.f, count = 0.f;
-	for (const Balls& b : balls) {
-		smoothing += std::clamp(b.smoothing, 0.f, 1.f) * float(b.count);
-		count += float(b.count);
-	}
-	const float width = glm::mix(kBlurLeast, kBlurMost, count > 0.f ? smoothing / count : 0.f);
-	bool first = true;
-	for (const float scale : kBlurs) {
-		blur(m_smoothPass, first, m_smoothTarget, m_smooth, width * scale);
-		first = false;
-	}
-	blur(m_smoothPass, false, m_smoothTarget, m_smooth, 0.f, 1.f);
-	blur(m_softenPass, true, m_softenTarget, m_soften, kSoften);
+	blur(m_smoothPass, m_smoothTarget, m_smooth, fluid::smoothPushes(fluid::blurWidth(balls)));
+	blur(m_softenPass, m_softenTarget, m_soften, fluid::softenPushes());
 	return true;
 }
 

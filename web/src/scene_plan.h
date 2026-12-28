@@ -3,8 +3,8 @@
 // What the browser build's 3D picture draws this frame, worked out once for
 // both backends (WebGPU in scene_renderer.cpp, WebGL 2 in
 // scene_renderer_gl.cpp): the camera block, one push block a draw, the
-// particle instances, and the draws in order with the shader, blend and
-// depth write each needs.
+// particle instances, the draws in order with the shader, blend and depth
+// write each needs, and the fluid tracks that make one liquid surface.
 //
 // The order follows the native vsd backend: the solid meshes vsd takes
 // ("body", lit by vsd's lighting), the lines, the other opaque meshes, the
@@ -12,6 +12,7 @@
 
 #include <core/player.h>
 #include <render/camera.h>
+#include <render/fluid_screen.h>
 #include <render/line_vertex.h>
 
 #include <array>
@@ -88,6 +89,19 @@ struct SceneDraw {
 	uint32_t firstInstance = 0, instances = 1;
 };
 
+/// The balls of a fluid track that is drawn as a surface.
+struct SurfaceBalls {
+	glm::vec4 tint{ 1.f };
+	float stretch = 0.f, emissive = 0.f, smoothing = 0.f;
+	uint32_t first = 0, count = 0;	///< in ScenePlan::instances
+};
+
+/// The uniform block of the liquid's shaders (std140 and WGSL's agree).
+struct FluidUBO {
+	fx::fluid::Frame frame;
+	glm::vec4 backdrop;	///< the scene in the backdrop texture: corner and size, 0..1
+};
+
 struct ScenePlan {
 	CameraUBO camera{};
 	std::vector<SceneDraw> draws;
@@ -97,7 +111,23 @@ struct ScenePlan {
 	std::vector<std::shared_ptr<const fx::Model>> models;
 	/// The lines go in before draws[lineDrawIndex] (after the body meshes).
 	size_t lineDrawIndex = 0;
+	/// The liquid of the frame, all of it one surface. It goes in before
+	/// draws[surfaceDrawIndex] and shows what was drawn until then through it.
+	std::vector<SurfaceBalls> surface;
+	size_t surfaceDrawIndex = 0;
+	glm::mat4 view{ 1.f }, proj{ 1.f };	///< fxforge's own, y-down in clip space
+	glm::vec3 background{ 0.f };
+
+	/// The liquid's uniforms for a scene `size` pixels big, at `corner` in a
+	/// frame of `frame` pixels. `rowsUp`: the backend counts rows from the bottom.
+	FluidUBO fluidUniforms(glm::uvec2 size, glm::uvec2 corner, glm::uvec2 frame, bool rowsUp) const;
 };
+
+/// What can hide the liquid: the solid meshes, by the depth they write.
+inline bool hidesLiquid(const SceneDraw& d)
+{
+	return d.depthWrite && (d.shader == SceneDraw::Shader::Mesh || d.shader == SceneDraw::Shader::Body);
+}
 
 /// A model whose geometry a backend can draw.
 inline bool drawable(const fx::Model* m)
@@ -107,7 +137,9 @@ inline bool drawable(const fx::Model* m)
 
 class ScenePlanner {
 public:
-	void plan(const SceneFrame& frame, ScenePlan& out);
+	/// `surfaces`: the backend can draw liquid surfaces. Without it their
+	/// tracks are sprites, as any other.
+	void plan(const SceneFrame& frame, ScenePlan& out, bool surfaces);
 
 private:
 	bool opaqueImage(const std::shared_ptr<const fx::Model>& m, int image);

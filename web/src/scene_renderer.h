@@ -9,8 +9,8 @@
 // renderer keeps that split in one pass: the meshes vsd would take go through
 // a "body" shader that does vsd's lighting, tonemap and encode itself (no
 // shadows), and the rest goes through a port of Renderer3D's fx.slang
-// (blend modes, skinning, sprites, mesh particles, lines). ScenePlanner
-// decides what to draw; GlSceneRenderer draws the same plan with WebGL 2.
+// (blend modes, skinning, sprites, mesh particles, lines). FluidRenderer does
+// the liquid surfaces. ScenePlanner decides what to draw; GlSceneRenderer draws the same plan with WebGL 2.
 
 #include "scene_plan.h"
 #include "web_gpu.h"
@@ -30,7 +30,7 @@ public:
 	/// Uploads what the frame needs; before record(), in the same frame.
 	void prepare(const SceneFrame& frame);
 	/// Draws into the frame's pass (Gpu::pass()).
-	void record(const wgpu::RenderPassEncoder& pass);
+	void record();
 
 	size_t drawCalls() const { return m_drawCalls; }
 

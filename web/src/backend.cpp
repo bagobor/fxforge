@@ -39,7 +39,7 @@ public:
 		return true;
 	}
 	void prepareScene(const SceneFrame& frame) override { m_scene.prepare(frame); }
-	void drawScene() override { m_scene.record(m_gpu.pass()); }
+	void drawScene() override { m_scene.record(); }
 	void endFrame() override
 	{
 #ifdef FXWEB_GUI

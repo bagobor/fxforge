@@ -99,7 +99,17 @@ bool ScenePlanner::drawnByVsd(const fx::MeshDraw& md, const fx::MeshNodeDraw& nd
 	return true;
 }
 
-void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
+FluidUBO ScenePlan::fluidUniforms(glm::uvec2 size, glm::uvec2 corner, glm::uvec2 frame, bool rowsUp) const
+{
+	glm::mat4 p = proj;
+	if (rowsUp) p[1][1] = -p[1][1];
+	FluidUBO u;
+	u.frame = fx::fluid::frameFor(view, p, glm::vec3(camera.lightDir), background, true, size.x, size.y);
+	u.backdrop = glm::vec4(glm::vec2(corner) / glm::vec2(frame), glm::vec2(size) / glm::vec2(frame));
+	return u;
+}
+
+void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 {
 	const fx::RenderList& list = *frame.list;
 	const fx::OrbitCamera& cam = *frame.camera;
@@ -107,6 +117,8 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 	out.pushes.clear();
 	out.instances.clear();
 	out.models.clear();
+	out.surface.clear();
+	out.surfaceDrawIndex = SIZE_MAX;
 	for (auto it = m_opaqueImages.begin(); it != m_opaqueImages.end();)
 		it = it->second.first.expired() ? m_opaqueImages.erase(it) : std::next(it);
 
@@ -118,9 +130,12 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 	// y-up, as OpenGL's, so it flips back
 	const float aspect = frame.aspect();
 	const glm::mat4 view = cam.view();
+	out.view = view;
+	out.proj = cam.projection(aspect);
+	out.background = frame.background;
 	const glm::mat4 flip = glm::scale(glm::mat4(1.f), glm::vec3(1.f, -1.f, 1.f));
 	CameraUBO& ubo = out.camera;
-	ubo.viewProj = flip * cam.projection(aspect) * view;
+	ubo.viewProj = flip * out.proj * view;
 	const glm::vec3 eye = cam.position();
 	ubo.camPos = glm::vec4(eye, 1.f);
 	ubo.camRight = glm::vec4(view[0][0], view[1][0], view[2][0], 0.f);
@@ -208,7 +223,10 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 		if (b.count == 0 || b.first + b.count > list.particles.size()) continue;
 		order.resize(b.count);
 		std::iota(order.begin(), order.end(), uint32_t(b.first));
-		if (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied) {
+		const bool meshed = drawable(b.mesh.get());
+		const bool surface = surfaces && b.surface && !meshed;
+		// a surface adds its particles up: any order will do
+		if (!surface && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied)) {
 			depth.resize(list.particles.size());
 			for (uint32_t i : order) depth[i] = glm::dot(list.particles[i].pos - eye, list.particles[i].pos - eye);
 			std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t c) { return depth[a] > depth[c]; });
@@ -218,8 +236,6 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 		pp.params = glm::vec4(b.stretch, float(int(b.blend)), float(int(b.orient)), float(int(b.shading)));
 		pp.up = glm::vec4(b.up, b.emissive);
 		pp.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
-		const bool meshed = drawable(b.mesh.get());
-
 		const uint32_t start = uint32_t(inst.size());
 		auto write = [&](uint32_t i) {
 			const fx::ParticleVisual& v = list.particles[i];
@@ -231,6 +247,12 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out)
 			inst.push_back({ glm::vec4(v.pos, v.size), v.color, turn, glm::vec4(v.frame, v.erosion, fx::particleRandom(v.id), 0.f) });
 		};
 
+		if (surface) {
+			for (uint32_t i : order) write(i);
+			if (out.surface.empty()) out.surfaceDrawIndex = out.draws.size();
+			out.surface.push_back({ b.tint, b.stretch, b.emissive, b.smoothing, start, b.count });
+			continue;
+		}
 		if (!meshed) {
 			for (uint32_t i : order) write(i);
 			SceneDraw d{};

@@ -1,5 +1,6 @@
 #include "scene_renderer_gl.h"
 
+#include "fluid_renderer_gl.h"
 #include "scene_shaders_gl.h"
 
 #include <algorithm>
@@ -19,6 +20,21 @@ constexpr int kJointsPerRow = 256;
 const void* offset(size_t bytes)
 {
 	return reinterpret_cast<const void*>(bytes);
+}
+
+/// Points the bound vertex array's first attributes at a model's vertices.
+void meshAttribs(GLuint buffer, int32_t baseVertex, bool skin)
+{
+	const GLsizei stride = sizeof(fx::ModelVertex);
+	const size_t base = size_t(std::max(baseVertex, 0)) * stride;
+	glBindBuffer(GL_ARRAY_BUFFER, buffer);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, pos)));
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, normal)));
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, uv)));
+	if (skin) {
+		glVertexAttribIPointer(3, 4, GL_UNSIGNED_SHORT, stride, offset(base + offsetof(fx::ModelVertex, joints)));
+		glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, weights)));
+	}
 }
 
 /// Colour blending for -1 (opaque) or a BlendMode, as SceneRenderer's
@@ -73,7 +89,8 @@ void applyBlend(int blend)
 
 struct GlSceneRenderer::Impl {
 	// the editor's viewport: a rect of the frame, cleared to the background
-	glm::ivec4 rect{ 0 };
+	bool inRect = false;
+	glm::ivec2 corner{ 0 }, size{ 0 };	///< the scene's part of the frame, from the bottom left
 	glm::uvec2 passSize{ 0 };
 	glm::vec3 background{ 0.f };
 	struct Texture {
@@ -106,6 +123,7 @@ struct GlSceneRenderer::Impl {
 
 	Gl* gl = nullptr;
 	Program line, mesh, body, sprites, meshParticles;
+	Program solid;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
 	GLuint vaoLine = 0, vaoMesh = 0, vaoSprites = 0, vaoMeshParticles = 0;
 	GLuint camera = 0, instances = 0, lines = 0, joints = 0;
 	int jointRows = 0;
@@ -116,12 +134,14 @@ struct GlSceneRenderer::Impl {
 	std::map<const fx::Model*, std::unique_ptr<Model>> models;
 	uint64_t assetGeneration = 0;
 	ScenePlanner planner;
+	GlFluidRenderer fluid;
 
 	// this frame
 	ScenePlan plan;
 	std::vector<Draw> draws;
 	uint32_t lineCount = 0;
 	size_t lineDrawIndex = 0;	///< lines go in before draws[lineDrawIndex]
+	size_t surfaceDrawIndex = 0;	///< and the liquid before draws[surfaceDrawIndex]
 
 	~Impl()
 	{
@@ -139,7 +159,7 @@ struct GlSceneRenderer::Impl {
 			glDeleteBuffers(3, buffers);
 		}
 		if (joints) glDeleteTextures(1, &joints);
-		for (Program* p : { &line, &mesh, &body, &sprites, &meshParticles })
+		for (Program* p : { &line, &mesh, &body, &sprites, &meshParticles, &solid })
 			if (p->id) glDeleteProgram(p->id);
 	}
 
@@ -150,6 +170,11 @@ struct GlSceneRenderer::Impl {
 	Model* model(const std::shared_ptr<const fx::Model>& m);
 	void uploadJoints(const std::vector<glm::mat4>& all);
 	const Program& programFor(const SceneDraw& d) const;
+	bool liquidReady();
+	void bindShared() const;
+	void setPush(const Program& p, const SceneDraw& s) const;
+	void drawMesh(const Draw& d) const;
+	void measureLiquid();
 };
 
 bool GlSceneRenderer::Impl::program(Program& p, const char* label, const char* vs, const char* fs, std::string& error)
@@ -317,8 +342,11 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 	fx::AssetCache& assets = *frame.assets;
 	r.draws.clear();
 	m_drawCalls = 0;
-	r.rect = frame.hasRect() ? frame.rect : glm::ivec4(0);
 	r.passSize = { frame.width, frame.height };
+	// GL counts rows from the bottom
+	r.inRect = frame.hasRect();
+	r.corner = r.inRect ? glm::ivec2(frame.rect.x, int(frame.height) - frame.rect.y - frame.rect.w) : glm::ivec2(0);
+	r.size = r.inRect ? glm::ivec2(frame.rect.z, frame.rect.w) : glm::ivec2(r.passSize);
 	r.background = frame.background;
 
 	if (assets.generation() != r.assetGeneration) {
@@ -329,7 +357,9 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		it = it->second->source.expired() ? r.models.erase(it) : std::next(it);
 
 	ScenePlan& plan = r.plan;
-	r.planner.plan(frame, plan);
+	const bool liquid = std::any_of(list.batches.begin(), list.batches.end(),
+		[](const fx::ParticleBatch& b) { return b.surface && b.count; });
+	r.planner.plan(frame, plan, liquid && r.liquidReady());
 
 	// The plan's clip space has WebGPU's depth, 0 at the near plane to 1 at
 	// the far one; GL's runs from -1. z' = 2z - w keeps the depth values.
@@ -346,10 +376,11 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 
 	std::map<const fx::Model*, Impl::Model*> resolved;
 	for (const std::shared_ptr<const fx::Model>& m : plan.models) resolved[m.get()] = r.model(m);
-	r.lineDrawIndex = SIZE_MAX;
+	r.lineDrawIndex = r.surfaceDrawIndex = SIZE_MAX;
 	for (size_t i = 0; i < plan.draws.size(); ++i) {
 		const SceneDraw& s = plan.draws[i];
 		if (i == plan.lineDrawIndex) r.lineDrawIndex = r.draws.size();
+		if (i == plan.surfaceDrawIndex) r.surfaceDrawIndex = r.draws.size();
 		Impl::Draw d{ &s, nullptr, r.white->tex };
 		if (s.shader == SceneDraw::Shader::Sprites) {
 			d.texture = r.particleTexture(*s.texture, assets);
@@ -361,7 +392,8 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		}
 		r.draws.push_back(d);
 	}
-	if (r.lineDrawIndex == SIZE_MAX) r.lineDrawIndex = r.draws.size();
+	r.lineDrawIndex = std::min(r.lineDrawIndex, r.draws.size());
+	r.surfaceDrawIndex = std::min(r.surfaceDrawIndex, r.draws.size());
 
 	if (!plan.instances.empty()) {
 		glBindBuffer(GL_ARRAY_BUFFER, r.instances);
@@ -374,19 +406,68 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(r.lineCount * sizeof(fx::LineVertex)), frame.lines->data(), GL_STREAM_DRAW);
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	if (!plan.surface.empty()) r.measureLiquid();
+}
+
+/// Whether liquid surfaces can be drawn in this frame's size.
+bool GlSceneRenderer::Impl::liquidReady()
+{
+	if (!fluid.ready(*gl, size)) return false;
+	std::string error;	// glProgram() has logged it
+	return solid.id || program(solid, "solids", kGlMeshVS, kGlSolidFS, error);
+}
+
+/// What all programs read: the camera, and the joints on unit 1.
+void GlSceneRenderer::Impl::bindShared() const
+{
+	glBindBufferBase(GL_UNIFORM_BUFFER, 0, camera);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, joints);
+	glActiveTexture(GL_TEXTURE0);
+}
+
+void GlSceneRenderer::Impl::setPush(const Program& p, const SceneDraw& s) const
+{
+	const PushBlock& push = plan.pushes[s.push];
+	glUniform4fv(p.pc, 8, &push[0].x);
+	if (s.shader == SceneDraw::Shader::Mesh || s.shader == SceneDraw::Shader::Body) {
+		glm::ivec4 info;
+		std::memcpy(&info, &push[offsetof(MeshPush, info) / sizeof(glm::vec4)], sizeof(info));
+		glUniform4iv(p.pcInfo, 1, &info.x);
+	}
+}
+
+void GlSceneRenderer::Impl::drawMesh(const Draw& d) const
+{
+	glBindVertexArray(vaoMesh);
+	meshAttribs(d.model->vertices, d.s->baseVertex, true);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
+	glDrawElements(GL_TRIANGLES, GLsizei(d.s->count), GL_UNSIGNED_INT, offset(size_t(d.s->first) * 4));
+}
+
+void GlSceneRenderer::Impl::measureLiquid()
+{
+	fluid.measure(plan, corner, passSize, instances, [&] {
+		bindShared();
+		glUseProgram(solid.id);
+		for (const Draw& d : draws) {
+			if (!hidesLiquid(*d.s)) continue;
+			setPush(solid, *d.s);
+			glBindTexture(GL_TEXTURE_2D, d.texture);
+			drawMesh(d);
+		}
+	});
 }
 
 void GlSceneRenderer::draw()
 {
 	Impl& r = *m_impl;
 	// a viewport rect: draw only there, over the background, then give the
-	// rest of the frame back whole (GL counts rows from the bottom)
-	const bool inRect = r.rect.z > 0 && r.rect.w > 0;
-	if (inRect) {
-		const GLint x = r.rect.x, y = GLint(r.passSize.y) - r.rect.y - r.rect.w;
-		glViewport(x, y, r.rect.z, r.rect.w);
+	// rest of the frame back whole
+	if (r.inRect) {
+		glViewport(r.corner.x, r.corner.y, r.size.x, r.size.y);
 		glEnable(GL_SCISSOR_TEST);
-		glScissor(x, y, r.rect.z, r.rect.w);
+		glScissor(r.corner.x, r.corner.y, r.size.x, r.size.y);
 		glDepthMask(GL_TRUE);
 		glClearColor(r.background.r, r.background.g, r.background.b, 1.f);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -400,14 +481,11 @@ void GlSceneRenderer::draw()
 			glViewport(0, 0, GLsizei(size.x), GLsizei(size.y));
 			glDisable(GL_SCISSOR_TEST);
 		}
-	} restore{ r.passSize, inRect };
+	} restore{ r.passSize, r.inRect };
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LEQUAL);
 	glDisable(GL_CULL_FACE);
-	glBindBufferBase(GL_UNIFORM_BUFFER, 0, r.camera);
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, r.joints);
-	glActiveTexture(GL_TEXTURE0);
+	r.bindShared();
 
 	GLuint boundProgram = 0, boundTexture = 0;
 	auto use = [&](const Impl::Program& p) {
@@ -420,18 +498,6 @@ void GlSceneRenderer::draw()
 		if (boundTexture != t) {
 			glBindTexture(GL_TEXTURE_2D, t);
 			boundTexture = t;
-		}
-	};
-	auto meshAttribs = [](GLuint buffer, int32_t baseVertex, bool skin) {
-		const GLsizei stride = sizeof(fx::ModelVertex);
-		const size_t base = size_t(std::max(baseVertex, 0)) * stride;
-		glBindBuffer(GL_ARRAY_BUFFER, buffer);
-		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, pos)));
-		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, normal)));
-		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, uv)));
-		if (skin) {
-			glVertexAttribIPointer(3, 4, GL_UNSIGNED_SHORT, stride, offset(base + offsetof(fx::ModelVertex, joints)));
-			glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, weights)));
 		}
 	};
 	auto instanceAttribs = [&](GLuint loc, uint32_t firstInstance) {
@@ -455,9 +521,18 @@ void GlSceneRenderer::draw()
 		glDrawArrays(GL_LINES, 0, GLsizei(r.lineCount));
 		++m_drawCalls;
 	};
+	auto drawSurface = [&] {
+		if (r.plan.surface.empty()) return;
+		applyBlend(int(BlendMode::Premultiplied));
+		glDepthMask(GL_FALSE);
+		r.fluid.draw();
+		boundProgram = 0;
+		++m_drawCalls;
+	};
 
 	for (size_t i = 0; i < r.draws.size(); ++i) {
 		if (i == r.lineDrawIndex) drawLines();
+		if (i == r.surfaceDrawIndex) drawSurface();
 		const Impl::Draw& d = r.draws[i];
 		const SceneDraw& s = *d.s;
 		if (!s.instances) continue;
@@ -465,13 +540,7 @@ void GlSceneRenderer::draw()
 		use(p);
 		applyBlend(s.blend);
 		glDepthMask(s.depthWrite ? GL_TRUE : GL_FALSE);
-		const PushBlock& push = r.plan.pushes[s.push];
-		glUniform4fv(p.pc, 8, &push[0].x);
-		if (s.shader == SceneDraw::Shader::Mesh || s.shader == SceneDraw::Shader::Body) {
-			glm::ivec4 info;
-			std::memcpy(&info, &push[offsetof(MeshPush, info) / sizeof(glm::vec4)], sizeof(info));
-			glUniform4iv(p.pcInfo, 1, &info.x);
-		}
+		r.setPush(p, s);
 		bindTexture(d.texture);
 		switch (s.shader) {
 		case SceneDraw::Shader::Sprites:
@@ -489,15 +558,13 @@ void GlSceneRenderer::draw()
 			break;
 		case SceneDraw::Shader::Mesh:
 		case SceneDraw::Shader::Body:
-			glBindVertexArray(r.vaoMesh);
-			meshAttribs(d.model->vertices, s.baseVertex, true);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
-			glDrawElements(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4));
+			r.drawMesh(d);
 			break;
 		}
 		++m_drawCalls;
 	}
 	if (r.lineDrawIndex >= r.draws.size()) drawLines();
+	if (r.surfaceDrawIndex >= r.draws.size()) drawSurface();
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
