@@ -1,5 +1,7 @@
 #include "core/particles.h"
 
+#include "core/particle_solver.h"
+
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -10,9 +12,6 @@ namespace fx {
 
 namespace {
 	const glm::vec3 kUp(0.f, 1.f, 0.f);
-	/// Hits slower than this cost no lifetime (unless the loss is all of it),
-	/// so particles can rest on a floor.
-	const float kImpactSpeed = 0.3f;
 
 	bool isOne(const FloatCurve& c) { return !c.animated() && c.constant == 1.f; }
 	bool isZero(const FloatCurve& c) { return !c.animated() && c.constant == 0.f; }
@@ -256,8 +255,15 @@ struct ParticleSystem::Now {
 	float lifeMin, lifeMax, speedMin, speedMax;
 };
 
+ParticleSystem::Solver::Solver() = default;
+ParticleSystem::Solver::~Solver() = default;
+ParticleSystem::Solver::Solver(const Solver&) {}
+
 void ParticleSystem::reset(uint32_t seed, uint32_t firstId)
 {
+	m_stream = m_streamed ? std::make_shared<SolverStream>() : nullptr;
+	m_freeSlots.clear();
+	m_slots = 0;
 	m_particles.clear();
 	m_rng.reseed(seed);
 	m_time = 0.f;
@@ -275,7 +281,7 @@ void ParticleSystem::reset(uint32_t seed, uint32_t firstId)
 void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat4& emitter, const glm::vec3& emitterVel,
 	float frac)
 {
-	if (int(m_particles.size()) >= p.maxParticles) return;
+	if (int(m_particles.size()) >= p.particleCap()) return;
 	Particle pt;
 	pt.id = m_nextId++;
 
@@ -373,7 +379,7 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 	pt.spin = m_rng.range(p.spinMin, p.spinMax);
 
 	glm::vec3 vel = heading * speed;
-	if (p.worldSpace) {
+	if (p.inEffectSpace()) {
 		// where the emitter was frac of a step ago: an even trail, not clumps
 		pos = point(emitter, pos) - emitterVel * (frac * kParticleStep);
 		vel = dir(emitter, vel) + emitterVel * p.inheritVelocity;
@@ -383,6 +389,15 @@ void ParticleSystem::emit(const EmitterParams& p, const Now& now, const glm::mat
 	// Spread particles emitted within one step over that step.
 	pt.age = frac * kParticleStep;
 	pt.pos += pt.vel * pt.age;
+	if (m_stream && p.solved()) {
+		if (m_freeSlots.empty()) {
+			pt.slot = m_slots++;
+		} else {
+			pt.slot = m_freeSlots.back();
+			m_freeSlots.pop_back();
+		}
+		m_stream->steps.back().spawns.push_back(pt);
+	}
 	m_particles.push_back(pt);
 }
 
@@ -410,9 +425,32 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 	const glm::mat4 toEmitter = convert ? glm::inverse(emitter) : glm::mat4(1.f);
 	const float radius = std::max(0.f, p.collisionRadius);
 
+	if (p.solved()) {
+		SolverStep now;
+		now.time = t1;
+		now.gravity = gravity;
+		now.turbulence = turbulence;
+		now.drag = p.drag.eval(t1);
+		if (env) now.environment = *env;
+		if (m_stream) {
+			// What a collider or an attractor kills keeps its slot until its
+			// lifetime is up: only the one solving knows about it.
+			std::erase_if(m_particles, [&](Particle& pt) {
+				pt.age += dt;
+				if (pt.age < pt.life) return false;
+				m_freeSlots.push_back(pt.slot);
+				return true;
+			});
+			m_stream->steps.push_back(std::move(now));
+		} else {
+			if (!m_solver.made) m_solver.made = std::make_unique<ParticleSolver>();
+			m_solver.made->step(m_particles, p, now);
+		}
+	}
+
 	// Age and move the living particles.
-	size_t alive = 0;
-	for (size_t i = 0; i < m_particles.size(); ++i) {
+	size_t alive = p.solved() ? m_particles.size() : 0;
+	for (size_t i = alive; i < m_particles.size(); ++i) {
 		Particle pt = m_particles[i];
 		pt.age += dt;
 		if (pt.age >= pt.life) continue;
@@ -479,7 +517,7 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 			: (interval > 0.f && p.burstTime + interval * float(m_bursts) < t1 + 1e-6f);
 		// A burst that finds the emitter full waits for room rather than
 		// being lost.
-		const int room = std::max(0, p.maxParticles - int(m_particles.size()));
+		const int room = std::max(0, p.particleCap() - int(m_particles.size()));
 		if (due && room > 0) {
 			for (int i = 0, n = std::min(p.burstCount, room); i < n; ++i)
 				emit(p, now, emitter, emitterVel, m_rng.unit());
@@ -489,12 +527,13 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 	const float rate = std::max(0.f, p.rate.eval(t1) * p.rateScale.eval(t1)) * emission;
 	m_emitCarry += rate * dt;
 	// Cap the carry at the free room so a huge rate can't overflow the count.
-	const float room = float(std::max(0, p.maxParticles - int(m_particles.size())));
+	const float room = float(std::max(0, p.particleCap() - int(m_particles.size())));
 	if (!(m_emitCarry <= room)) m_emitCarry = room;
 	const int count = int(m_emitCarry);
 	m_emitCarry -= float(count);
 	for (int i = 0; i < count; ++i)
 		emit(p, now, emitter, emitterVel, (float(i) + 0.5f) / float(count));
+	if (m_stream && p.solved()) m_stream->steps.back().slots = m_slots;
 
 	m_lastXform = emitter;
 	++m_steps;
@@ -522,14 +561,14 @@ void ParticleSystem::absorb(ParticleSystem& other, int maxParticles)
 	m_particles.resize(w);
 }
 
-void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime, bool keepMotion)
+void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime, bool keepMotion, float burstsFrom)
 {
 	m_shift += m_time - trackTime;
 	m_time = trackTime;
 	if (!keepMotion) m_haveLastXform = false;	// no emitter velocity across the jump
 	if (p.burstCount > 0) {
 		const float interval = p.burstInterval > 0.f ? std::max(p.burstInterval, kParticleStep) : 0.f;
-		const float last = trackTime - 1e-6f;	// a burst at exactly trackTime fires on the next step
+		const float last = std::min(trackTime, burstsFrom) - 1e-6f;	// a burst at exactly trackTime fires on the next step
 		int fired = 0;
 		if (p.burstTime < last)
 			fired = interval > 0.f ? int(std::floor((last - p.burstTime) / interval)) + 1 : 1;
@@ -540,7 +579,8 @@ void ParticleSystem::jumpTo(const EmitterParams& p, float trackTime, bool keepMo
 void ParticleSystem::visuals(const EmitterParams& p, const glm::mat4& toEffect, std::vector<ParticleVisual>& out) const
 {
 	const int tiles = std::clamp(p.tilesX, 1, 64) * std::clamp(p.tilesY, 1, 64);
-	const bool speedCurve = !isOne(p.speedOverLife), erode = !isZero(p.erosionOverLife);
+	if (m_stream && p.solved()) return;	// whoever solves them draws them
+	const bool speedCurve = !p.solved() && !isOne(p.speedOverLife), erode = !isZero(p.erosionOverLife);
 	out.reserve(out.size() + m_particles.size());
 	for (const Particle& pt : m_particles) {
 		const float a = std::clamp(pt.age / pt.life, 0.f, 1.f);
@@ -560,7 +600,7 @@ void ParticleSystem::visuals(const EmitterParams& p, const glm::mat4& toEffect, 
 			v.frame = float(std::clamp(frame, 0, tiles - 1));
 		}
 		const glm::vec3 vel = speedCurve ? pt.vel * p.speedOverLife.eval(a) : pt.vel;
-		if (p.worldSpace) {
+		if (p.inEffectSpace()) {
 			v.pos = pt.pos;
 			v.vel = vel;
 		} else {

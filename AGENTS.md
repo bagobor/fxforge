@@ -106,6 +106,10 @@ build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --jso
   `Module.UTF8ToString(Module._fxweb_state())` in the page's console seek and report. Its
   shaders port `fx.slang` (WGSL in `scene_shaders.h`, GLSL in `scene_shaders_gl.h`): a change
   to how `fx.slang` draws goes in all three.
+- Dynamic and fluid particles are solved twice: `src/core/particle_solver.cpp` (CPU) and
+  `src/render/shaders/sim.slang` (GPU). Change both, constants included; `render_headless` compares them.
+- The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) is in the native renderers only: the browser and
+  Godot draw such a track's sprites. After a change to its look, check the sample with `surface` off too.
 - Browser editor (`web/editor.html`, target `fxedit`): `src/editor` built with
   `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
   and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs

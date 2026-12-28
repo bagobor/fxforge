@@ -276,7 +276,7 @@ namespace {
 
 json toJson(const EmitterParams& p)
 {
-	return {
+	json j = {
 		{ "rate", curve(p.rate) }, { "rateScale", curve(p.rateScale) }, { "burstCount", p.burstCount },
 		{ "burstTime", p.burstTime }, { "burstInterval", p.burstInterval },
 		{ "maxParticles", p.maxParticles }, { "seed", p.seed },
@@ -297,6 +297,15 @@ json toJson(const EmitterParams& p)
 		{ "tilesX", p.tilesX }, { "tilesY", p.tilesY }, { "flipMode", toString(p.flipMode) }, { "flipFps", p.flipFps },
 		{ "erosionOverLife", curve(p.erosionOverLife) }, { "softEdge", p.softEdge },
 	};
+	// Free particles that never were anything else keep their files as they were.
+	if (p.solved() || !(p.physics == ParticlePhysics())) {
+		const ParticlePhysics& s = p.physics;
+		j["simulation"] = toString(p.simulation);
+		j["physics"] = { { "radius", s.radius }, { "friction", s.friction }, { "bounce", s.bounce },
+			{ "viscosity", s.viscosity }, { "cohesion", s.cohesion }, { "substeps", s.substeps },
+			{ "iterations", s.iterations }, { "surface", s.surface }, { "smoothing", s.smoothing } };
+	}
+	return j;
 }
 
 void fromJson(const json& j, EmitterParams& p)
@@ -339,6 +348,18 @@ void fromJson(const json& j, EmitterParams& p)
 	get(j, "forceScale", p.forceScale);
 	get(j, "collide", p.collide);
 	get(j, "collisionRadius", p.collisionRadius);
+	get(j, "simulation", p.simulation);
+	if (auto it = j.find("physics"); it != j.end() && it->is_object()) {
+		get(*it, "radius", p.physics.radius);
+		get(*it, "friction", p.physics.friction);
+		get(*it, "bounce", p.physics.bounce);
+		get(*it, "viscosity", p.physics.viscosity);
+		get(*it, "cohesion", p.physics.cohesion);
+		get(*it, "substeps", p.physics.substeps);
+		get(*it, "iterations", p.physics.iterations);
+		get(*it, "surface", p.physics.surface);
+		get(*it, "smoothing", p.physics.smoothing);
+	}
 	get(j, "sizeOverLife", p.sizeOverLife);
 	get(j, "sizeRandom", p.sizeRandom);
 	get(j, "colorOverLife", p.colorOverLife);
@@ -364,6 +385,14 @@ void fromJson(const json& j, EmitterParams& p)
 	limit(p.tilesY, 1, 64);
 	limit(p.flipFps, 0.f, 240.f);
 	limit(p.collisionRadius, 0.f, 1000.f);
+	limit(p.physics.radius, 0.001f, 100.f);
+	limit(p.physics.friction, 0.f, 2.f);
+	limit(p.physics.bounce, 0.f, 1.f);
+	limit(p.physics.viscosity, 0.f, 1.f);
+	limit(p.physics.cohesion, 0.f, 1.f);
+	limit(p.physics.substeps, 1, kMaxPhysicsSubsteps);
+	limit(p.physics.iterations, 1, kMaxPhysicsIterations);
+	limit(p.physics.smoothing, 0.f, 1.f);
 	limit(p.softEdge, 0.f, 1.f);
 }
 

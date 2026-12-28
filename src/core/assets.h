@@ -17,9 +17,10 @@ namespace fx {
 /// Builtin particle textures: dot, spark, smoke, ring, star, shard (64x64
 /// RGBA, white with the shape in alpha) and puffs, a 4x4 atlas of a puff of
 /// smoke coming apart (256x256). Then at 128 texels a tile, with brightness
-/// in the colour: flames (a 4x4 looping flipbook of churning fire), billow
-/// (a 4x4 atlas of lumpy smoke rolling out and breaking up), glow (a soft
-/// halo) and scorch (a burn mark). Unknown names give the dot.
+/// in the colour: flames (a 4x4 looping flipbook of churning fire), tongues
+/// (the same of a flame drawn to a point, for sprites that follow their
+/// motion), billow (a 4x4 atlas of lumpy smoke rolling out and breaking up),
+/// glow (a soft halo) and scorch (a burn mark). Unknown names give the dot.
 ModelImage builtinParticleTexture(const std::string& name);
 bool isBuiltinParticleTexture(const std::string& name);
 const std::vector<std::string>& builtinParticleTextureNames();

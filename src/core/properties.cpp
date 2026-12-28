@@ -131,7 +131,7 @@ namespace {
 		b.integer("burstCount", "burst count", &e.burstCount, 0, 100000);
 		b.num("burstTime", "burst time", &e.burstTime, 0.f, 1000.f, 0.05f);
 		b.num("burstInterval", "burst every", &e.burstInterval, 0.f, 1000.f, 0.05f);
-		b.integer("maxParticles", "max particles", &e.maxParticles, 1, 200000);
+		b.integer("maxParticles", "max particles", &e.maxParticles, 1, e.solved() ? kMaxPhysicsParticles : 200000);
 		Property& seed = b.add(PropKind::Uint, "seed", "seed", &e.seed);
 		seed.min = 0.f;
 		seed.max = 4e9f;
@@ -155,12 +155,33 @@ namespace {
 			b.flag("emitFromSurface", "surface only", &e.emitFromSurface);
 		b.enumeration("direction", "direction", &e.direction);
 
+		// Only the rows the chosen simulation reads.
+		const bool solved = e.solved();
+		b.section("Simulation");
+		b.enumeration("simulation", "particles are", &e.simulation);
+		if (solved) {
+			ParticlePhysics& p = e.physics;
+			b.num("physics.radius", "particle radius", &p.radius, 0.001f, 100.f, 0.005f);
+			if (e.simulation == ParticleSimulation::Dynamic) {
+				b.num("physics.friction", "friction", &p.friction, 0.f, 2.f, 0.05f);
+				b.num("physics.bounce", "bounce", &p.bounce, 0.f, 1.f, 0.05f);
+				b.num("physics.cohesion", "stickiness", &p.cohesion, 0.f, 1.f, 0.05f);
+			} else {
+				b.num("physics.viscosity", "viscosity", &p.viscosity, 0.f, 1.f, 0.05f);
+				b.num("physics.cohesion", "surface tension", &p.cohesion, 0.f, 1.f, 0.05f);
+				b.flag("physics.surface", "draw as liquid", &p.surface);
+				if (p.surface) b.num("physics.smoothing", "smoothing", &p.smoothing, 0.f, 1.f, 0.05f);
+			}
+			b.integer("physics.substeps", "substeps", &p.substeps, 1, kMaxPhysicsSubsteps);
+			b.integer("physics.iterations", "iterations", &p.iterations, 1, kMaxPhysicsIterations);
+		}
+
 		b.section("Motion");
 		b.fcurve("lifeMin", "life min", &e.lifeMin, 0.01f, 1000.f, 0.05f);
 		b.fcurve("lifeMax", "life max", &e.lifeMax, 0.01f, 1000.f, 0.05f);
 		b.fcurve("speedMin", "speed min", &e.speedMin, -1000.f, 1000.f, 0.1f);
 		b.fcurve("speedMax", "speed max", &e.speedMax, -1000.f, 1000.f, 0.1f);
-		overLife(b.fcurve("speedOverLife", "speed over life", &e.speedOverLife, -100.f, 100.f, 0.05f));
+		if (!solved) overLife(b.fcurve("speedOverLife", "speed over life", &e.speedOverLife, -100.f, 100.f, 0.05f));
 		b.vcurve("gravity", "gravity", &e.gravity);
 		b.fcurve("drag", "drag", &e.drag, 0.f, 100.f, 0.05f);
 		b.fcurve("turbulence", "turbulence", &e.turbulence, 0.f, 1000.f, 0.1f);
@@ -169,13 +190,13 @@ namespace {
 		b.num("rotationMin", "start angle min", &e.rotationMin, -kFullTurnDegrees, kFullTurnDegrees, kAngleStep);
 		b.num("rotationMax", "start angle max", &e.rotationMax, -kFullTurnDegrees, kFullTurnDegrees, kAngleStep);
 		overLife(b.fcurve("spinOverLife", "spin over life", &e.spinOverLife, -100.f, 100.f, 0.05f));
-		b.flag("worldSpace", "world space", &e.worldSpace);
+		if (!solved) b.flag("worldSpace", "world space", &e.worldSpace);
 		b.num("inheritVelocity", "inherit velocity", &e.inheritVelocity, 0.f, 10.f, 0.05f);
 
 		b.section("Forces and collisions");
 		b.num("forceScale", "force scale", &e.forceScale, -100.f, 100.f, 0.05f);
 		b.flag("collide", "collide", &e.collide);
-		b.num("collisionRadius", "collision radius", &e.collisionRadius, 0.f, 1000.f, 0.01f);
+		if (!solved) b.num("collisionRadius", "collision radius", &e.collisionRadius, 0.f, 1000.f, 0.01f);
 
 		lookProps(b, e, false);
 	}

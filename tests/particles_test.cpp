@@ -708,24 +708,27 @@ TEST_CASE("builtin particle textures have a shape, and the flame flipbook loops"
 	}
 	// The step from the last frame back to the first is no bigger than the
 	// steps between frames, so a looping flipbook has no seam.
-	const ModelImage f = builtinParticleTexture("flames");
-	const int tile = f.width / 4;
-	auto diff = [&](int a, int b) {
-		double sum = 0.0;
-		for (int y = 0; y < tile; ++y)
-			for (int x = 0; x < tile; ++x) {
-				auto at = [&](int frame) {
-					const int px = (frame % 4) * tile + x, py = (frame / 4) * tile + y;
-					return int(f.rgba[size_t(py * f.width + px) * 4 + 3]);
-				};
-				sum += std::abs(at(a) - at(b));
-			}
-		return sum;
-	};
-	double most = 0.0;
-	for (int i = 0; i + 1 < 16; ++i) most = std::max(most, diff(i, i + 1));
-	CHECK(diff(15, 0) <= most * 1.25);
-	CHECK(diff(0, 8) > most);	// and it does move
+	for (const char* name : { "flames", "tongues" }) {
+		CAPTURE(name);
+		const ModelImage f = builtinParticleTexture(name);
+		const int tile = f.width / 4;
+		auto diff = [&](int a, int b) {
+			double sum = 0.0;
+			for (int y = 0; y < tile; ++y)
+				for (int x = 0; x < tile; ++x) {
+					auto at = [&](int frame) {
+						const int px = (frame % 4) * tile + x, py = (frame / 4) * tile + y;
+						return int(f.rgba[size_t(py * f.width + px) * 4 + 3]);
+					};
+					sum += std::abs(at(a) - at(b));
+				}
+			return sum;
+		};
+		double most = 0.0;
+		for (int i = 0; i + 1 < 16; ++i) most = std::max(most, diff(i, i + 1));
+		CHECK(diff(15, 0) <= most * 1.25);
+		CHECK(diff(0, 8) > most);	// and it does move
+	}
 }
 
 

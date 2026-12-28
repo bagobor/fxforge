@@ -141,7 +141,9 @@ json trackDetail(const Track& t)
 		if (e.burstCount > 0) d["burst"] = e.burstCount;
 		d["texture"] = e.texture;
 		if (!e.mesh.empty()) d["mesh"] = e.mesh;
-		d["maxParticles"] = e.maxParticles;
+		if (e.solved()) d["simulation"] = toString(e.simulation);
+		if (e.simulation == ParticleSimulation::Fluid && e.physics.surface) d["surface"] = true;
+		d["maxParticles"] = e.particleCap();
 	} else if (const auto* b = t.as<BakedParticleTrackData>()) {
 		d["cache"] = b->cacheFile;
 		d["texture"] = b->texture;

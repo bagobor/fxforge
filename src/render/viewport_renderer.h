@@ -63,6 +63,10 @@ public:
 
 	virtual size_t drawCalls() const = 0;
 
+	/// Whether the backend solves dynamic and fluid particles itself, on the
+	/// GPU: the player may then leave them to it (EffectPlayer::setSolve).
+	virtual bool solvesParticles() const = 0;
+
 	/// Hot reload: rebuilds what is drawn with fx.slang from a new cook of it
 	/// (see Renderer3D::reloadShaders). False, drawing on with the old
 	/// shaders, when it cannot.

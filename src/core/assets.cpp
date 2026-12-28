@@ -82,28 +82,56 @@ namespace {
 
 	const int kHiTex = 128;
 
+	// Noise that scrolls down `speed` as t goes 0..1 and ends as it began:
+	// two scrolls of it, crossfaded, with the contrast that costs put back.
+	float loopFbm(float x, float y, float t, float speed, int octaves, float seed)
+	{
+		const float a = fbm(x, y + t * speed, octaves, seed);
+		const float b = fbm(x, y + (t - 1.f) * speed, octaves, seed);
+		const float w = std::sqrt((1.f - t) * (1.f - t) + t * t);
+		return 0.5f + ((a * (1.f - t) + b * t) - 0.5f) / w;
+	}
+
 	// A 4x4 looping flipbook of a churning ball of fire: the last frame runs
 	// into the first. Brighter texels are hotter.
 	ModelImage flameAtlas()
 	{
 		return atlasImage(4, kHiTex, [](float u, float v, int frame, int frames) {
 			const float t = float(frame) / float(frames);
-			// Two scrolls of the same noise, crossfaded, repeat with period 1.
-			auto loopFbm = [t](float x, float y, float speed, int octaves, float seed) {
-				const float a = fbm(x, y + t * speed, octaves, seed);
-				const float b = fbm(x, y + (t - 1.f) * speed, octaves, seed);
-				const float w = std::sqrt((1.f - t) * (1.f - t) + t * t);
-				return 0.5f + ((a * (1.f - t) + b * t) - 0.5f) / w;
-			};
-			const float wx = loopFbm(u * 1.6f, v * 1.6f, 1.4f, 3, 3.1f) - 0.5f;
-			const float wy = loopFbm(u * 1.6f, v * 1.6f, 1.4f, 3, 9.7f) - 0.5f;
-			const float d = loopFbm((u + wx * 0.7f) * 3.2f, (v + wy * 0.7f) * 3.2f, 3.2f, 4, 1.3f);
+			const float wx = loopFbm(u * 1.6f, v * 1.6f, t, 1.4f, 3, 3.1f) - 0.5f;
+			const float wy = loopFbm(u * 1.6f, v * 1.6f, t, 1.4f, 3, 9.7f) - 0.5f;
+			const float d = loopFbm((u + wx * 0.7f) * 3.2f, (v + wy * 0.7f) * 3.2f, t, 3.2f, 4, 1.3f);
 			const float r = std::sqrt(u * u + v * v);
 			const float shape = 1.f - smoothstep(0.1f, 0.95f, r + (d - 0.5f) * 0.8f);
 			const float heat = shape * (0.45f + 1.0f * d);
 			Texel out;
 			out.a = smoothstep(0.04f, 0.3f, heat) * (1.f - smoothstep(0.9f, 1.f, r));
 			out.lum = 0.06f + 0.94f * smoothstep(0.12f, 1.1f, heat);
+			return out;
+		});
+	}
+
+	// A 4x4 looping flipbook of a tongue of flame: a leaf-shaped sheet, wide
+	// low down and drawn to a point, torn into strands that run up it. For
+	// sprites that point along their motion.
+	ModelImage tongueAtlas()
+	{
+		return atlasImage(4, kHiTex, [](float u, float v, int frame, int frames) {
+			const float t = float(frame) / float(frames);
+			const float h = 0.5f - 0.5f * v;	// 0 at the foot, 1 at the tip
+			// the higher up, the further it sways
+			const float sway = (loopFbm(u * 0.7f, v * 1.3f, t, 1.6f, 2, 5.3f) - 0.5f) * (0.15f + 1.1f * h);
+			const float curl = (loopFbm(u * 2.4f, v * 2.0f, t, 2.4f, 3, 8.1f) - 0.5f) * 0.4f;
+			const float x = u + sway + curl;
+			const float width = 0.62f * std::pow(std::max(h, 0.f), 0.45f) * std::pow(std::max(1.f - h, 0.f), 0.75f) * 1.7f;
+			const float body = 1.f - std::abs(x) / std::max(width, 1e-3f);	// 1 along the middle, 0 at the edge
+			const float strand = loopFbm(x * 2.9f, v * 0.9f, t, 2.0f, 4, 2.9f);
+			const float d = body + (strand - 0.5f) * 2.2f - 0.25f * h;
+			const float frame01 = (1.f - smoothstep(0.75f, 0.98f, std::abs(u))) * smoothstep(0.f, 0.14f, h)
+				* (1.f - smoothstep(0.84f, 0.99f, h));
+			Texel out;
+			out.a = smoothstep(0.f, 0.95f, d) * smoothstep(0.f, 0.35f, body) * frame01;
+			out.lum = 0.45f + 0.55f * smoothstep(0.1f, 1.2f, d);
 			return out;
 		});
 	}
@@ -176,7 +204,7 @@ namespace {
 
 const std::vector<std::string>& builtinParticleTextureNames()
 {
-	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs", "flames", "billow", "glow", "scorch" };
+	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs", "flames", "tongues", "billow", "glow", "scorch" };
 	return names;
 }
 
@@ -221,6 +249,7 @@ ModelImage builtinParticleTexture(const std::string& name)
 {
 	if (name == "puffs") return puffAtlas();
 	if (name == "flames") return flameAtlas();
+	if (name == "tongues") return tongueAtlas();
 	if (name == "billow") return billowAtlas();
 	if (name == "glow") return glowImage();
 	if (name == "scorch") return scorchImage();

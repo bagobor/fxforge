@@ -18,6 +18,9 @@
 namespace fx {
 
 inline constexpr float kParticleStep = 1.f / 60.f;
+/// Hits slower than this cost no lifetime (unless the loss is all of it), so
+/// particles can rest on a floor.
+inline constexpr float kImpactSpeed = 0.3f;
 
 struct Particle {
 	glm::vec3 pos{ 0.f };	///< world (effect) space if the emitter is world-space, else emitter space
@@ -28,6 +31,7 @@ struct Particle {
 	float rotation = 0.f;	///< degrees
 	float spin = 0.f;		///< degrees per second
 	uint32_t id = 0;
+	uint32_t slot = 0;		///< its place in a streamed simulation
 };
 
 /// What the renderer draws for one particle, in effect space.
@@ -114,11 +118,22 @@ private:
 	std::vector<float> m_areas;
 };
 
+class ParticleSolver;
+struct SolverStream;
+
 class ParticleSystem {
 public:
+
 	/// Clears all particles and restarts the random sequence from the seed.
 	/// New particles are numbered from `firstId`.
 	void reset(uint32_t seed, uint32_t firstId = 1);
+
+	/// Has dynamic and fluid particles solved elsewhere, from the next reset
+	/// on: the system still emits and ages them, but knows no positions, and
+	/// writes what happens in every step to stream(). A copy writes to the
+	/// same stream until its reset.
+	void setStreamed(bool on) { m_streamed = on; }
+	const std::shared_ptr<SolverStream>& stream() const { return m_stream; }
 
 	/// The surface the mesh shape emits from; none = the emitter's origin.
 	void setEmitSurface(std::shared_ptr<const EmitSurface> surface) { m_surface = std::move(surface); }
@@ -151,10 +166,11 @@ public:
 	/// Moves the track time to `trackTime` without simulating the gap and
 	/// without touching the particles: playback jumped (a looping stage went
 	/// round), and what is in the air carries on. Bursts already due by then
-	/// count as fired.
+	/// count as fired: those before `burstsFrom`, if that is earlier than
+	/// `trackTime`, the rest firing from the next step on.
 	/// keepMotion: the emitter moves on through the jump (a driven one), so
 	/// the next step still sees its motion.
-	void jumpTo(const EmitterParams& p, float trackTime, bool keepMotion = false);
+	void jumpTo(const EmitterParams& p, float trackTime, bool keepMotion = false, float burstsFrom = 1e9f);
 	/// The emitter jumped elsewhere: the next step sees no emitter motion.
 	void forgetMotion() { m_haveLastXform = false; }
 	/// With no step of its own to tell the emitter's motion, takes it from
@@ -189,6 +205,15 @@ public:
 	uint64_t steps() const { return m_steps; }
 
 private:
+	/// Holds only what a step works with, so a copy starts without one.
+	struct Solver {
+		Solver();
+		~Solver();
+		Solver(const Solver&);
+		Solver& operator=(const Solver&) { return *this; }
+		std::unique_ptr<ParticleSolver> made;
+	};
+
 	struct Now;	// the track-time curves at one step
 	bool goesBack(float trackTime) const { return trackTime < m_time - 1e-6f; }
 	float nextStepTime() const { return float(m_steps + 1) * kParticleStep - m_shift; }
@@ -204,6 +229,11 @@ private:
 	float m_shift = 0.f;	///< steps * kParticleStep - track time, after jumps
 	uint32_t m_nextId = 1;
 	int m_bursts = 0;
+	Solver m_solver;	///< made for the first dynamic or fluid step
+	bool m_streamed = false;
+	std::shared_ptr<SolverStream> m_stream;
+	std::vector<uint32_t> m_freeSlots;
+	uint32_t m_slots = 0;
 	bool m_haveLastXform = false;
 	glm::mat4 m_lastXform{ 1.f };
 };

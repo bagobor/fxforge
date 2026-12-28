@@ -64,10 +64,39 @@ An emitter is set up in the inspector, section by section.
   - Shading is unlit, lit (sprites are lit as balls, meshes by their normals) or rim (bright at the silhouette, like a bubble).
   - Emissive adds glow to lit and rim particles.
   - A texture can be an atlas of tiles, played over the particle's life, picked at random per particle, or looped at a frame rate.
-  - The builtin `flames` (churning fire that loops), `billow` (rolling smoke) and `puffs` textures are 4x4 atlases; `glow` is a soft halo and `scorch` a burn mark.
+  - The builtin `flames` (churning fire that loops), `tongues` (looping flames drawn to a point, for sprites that follow their motion), `billow` (rolling smoke) and `puffs` textures are 4x4 atlases; `glow` is a soft halo and `scorch` a burn mark.
   - Erosion dissolves a particle from its faint parts, with a soft edge width.
 
 Any value with a ◇ diamond can be keyed. Click its label to edit the curve.
+
+### Dynamic and fluid particles
+
+An emitter's particles are `free` by default: they fly on their own and pass through each other. Two other kinds feel one another. Pick one with `particles are` in the inspector, or add a track with **Track > Dynamic particles** or **Fluid particles**.
+
+- **Dynamic**: solid balls that collide, slide and pile up. Settings: friction, bounce and stickiness.
+- **Fluid**: a liquid that pours, splashes, fills a container and levels out, or a gas that rises. Settings: viscosity and surface tension.
+
+![Water pour: a fluid track pours from a spout over a boulder and fills a glass tank](docs/water_pour.png)
+
+![Rockfall: a dynamic track of glowing stones heaps up on a block, spills over its sides and cools](docs/rockfall.png)
+
+![Flame and smoke: fluid tracks rising from a brazier, stirred by a swinging sphere](docs/flame_smoke.png)
+
+Both land on collider tracks and feel force tracks, so give them a floor or a container (a box collider with `keep inside`).
+
+- `particle radius` is the size the solver uses. The drawn size is separate; a sprite about 3 to 4 radii across makes a fluid look closed.
+- `draw as liquid` melts a fluid track's particles into one glossy surface that mirrors light and bends what is behind it. New fluid tracks have it on; turn it off for flame, smoke and other gases.
+  - `smoothing` runs from separate beads (0) to a glassy sheet (1).
+  - The particles' colour tints the liquid, and their alpha sets how clear it is: about 0.3 for water, 1 for paint or lava. The size counts too, at 4 to 5 radii across; texture, shading and blending do not.
+  - All liquid tracks of an effect make one surface. The `classic` renderer tints what is behind the liquid and does not bend it.
+  - The browser player and the Godot addon draw the particles as sprites instead.
+- `substeps` and `iterations` trade speed for stiffness. Raise the substeps when fast particles pass through thin colliders, the iterations when a pile sinks into itself.
+- Match a fluid's rate to its speed and the emitter's size. An emitter that puts out more than fits squirts in every direction.
+- For flame or smoke, point a fluid's gravity up (the lift of hot gas) and give it drag (the air around it). Surface tension draws it into tongues, as in the `flame` sample; without it the gas billows, as in `smoke`. Fire looks best with the `tongues` texture on velocity-aligned sprites under screen blending, smoke with lit `puffs`. The solver has no temperature: a particle's colour and size over its life show it cooling.
+- A track holds up to 65,536 of them. Dynamic and fluid tracks do not feel other tracks' particles.
+- They are simulated in effect space, whatever the emitter's space is, and a loop crossfade does not blend their laps.
+
+The editor and `fxplay` solve them in compute shaders. `fxcore` has the same solver on the CPU, which baking, the Godot export, `fxtool`, the browser player and games use, and which takes over on a device without compute (or with `fxplay --physics cpu`). The two match in how they behave but not particle for particle: rounding differs, and a crowd amplifies it. To keep one exact result, bake the track. The CPU solver suits a few thousand particles.
 
 ### Forces and colliders
 
@@ -258,6 +287,7 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 | `--headless` | Draw offscreen, with no window |
 | `--width W --height H` | Size in pixels (default 1280x720; a sheet's frames default to 480x270) |
 | `--camera "X Y Z D YAW PITCH"` | A fixed view. Without it the camera frames the whole effect over its length; `--yaw A`, `--pitch A` and `--zoom F` adjust that framing. |
+| `--physics cpu\|gpu` | Where dynamic and fluid particles are solved (default: the GPU, if it can) |
 | `--no-grid`, `--renderer NAME`, `--loop`, `--once`, `--mute`, `--validation` | As they read |
 | `--json` | Print one JSON object describing the run: the files written, the camera used, particle counts, events fired and problems |
 
@@ -281,7 +311,7 @@ The player and the editor are then in `build/web/site`. Serve that folder over `
 python3 -m http.server 8750 --directory build/web/site
 ```
 
-The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It does not draw decal tracks yet. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
+The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It does not draw decal tracks yet, and it solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
 
 ## Effect files from the command line: fxtool
 
@@ -428,13 +458,13 @@ Limits of the Godot export:
 | Path | Contents |
 |---|---|
 | `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), the Godot export (`godot_export.h`), PNG, contact sheet and video writing (`video.h`) |
-| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`) |
+| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`, the particle solver's `sim.slang`, which `gpu_particles.h` runs, the liquid surface's `fluid.slang`, which `fluid_surface.h` runs) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `web` | `fxweb` and `fxedit`, the player and the editor for the browser: their pages, build script and WebGPU / WebGL 2 renderer |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
-| `samples` | Five effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `samples` | Nine effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
 | `tests` | doctest unit tests for `fxcore` and the live session's requests, an MCP session test, offscreen drawing and editor tests |
 | `docs/DESIGN.md` | Design notes |
@@ -445,8 +475,9 @@ Limits of the Godot export:
 - The browser player and editor do not draw decal tracks or shadows. The player plays only the samples packed into the page; the editor opens those and dropped files, and saves by downloading.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
 - The `editor_*` tools take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
-- Particles are simulated on the CPU, and a seek re-simulates from the start of the track.
-- Particles do not collide with each other or with mesh tracks, only with collider tracks.
+- Free particles are simulated on the CPU, dynamic and fluid ones on the GPU in the editor and `fxplay`. A seek re-simulates from the start of the track.
+- Particles do not collide with mesh tracks, only with collider tracks, and only dynamic and fluid ones collide with each other, within their own track.
+- A fluid is drawn as its particles. There is no smooth liquid surface.
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
 - Mesh particles are drawn in their rest pose: no clips and no skinning.
 - vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows, plus mesh tracks with `glass` above 0, which vsd draws as its see-through glass (blurred by `frost` and glowing by their emissive; the arcane burst's crystals are one). Glass that fades or goes below full alpha, double-sided materials (vsd culls back faces) and meshes vsd cannot take are handed to the classic renderer, and the first glass in a scene builds a new vsd renderer. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer after vsd's frame, in the same colours as the classic backend, hidden behind vsd's solid meshes and ground but not behind its glass: what they draw behind glass shows over it, unblurred. Decals are the exception: glass keeps them off, so a decal behind it does not show at all. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.

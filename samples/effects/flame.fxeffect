@@ -1,0 +1,1320 @@
+{
+  "format": "fxforge.effect",
+  "version": 1,
+  "name": "Flame",
+  "duration": 7.0,
+  "loop": true,
+  "background": [
+    0.03,
+    0.026,
+    0.03
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "brazier",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/brazier.glb"
+      }
+    },
+    {
+      "id": 2,
+      "name": "coals",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/coals.glb",
+        "emissive": 1.4
+      }
+    },
+    {
+      "id": 3,
+      "name": "orb",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        0.9,
+        0.62,
+        0.36,
+        1.0
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": {
+          "value": [
+            -0.9011,
+            1.3,
+            0.6309
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              0.5,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              2.6,
+              [
+                0.9011,
+                1.3,
+                -0.6309
+              ],
+              "smooth"
+            ],
+            [
+              4.7,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              7.0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.64,
+          0.64,
+          0.64
+        ]
+      },
+      "data": {
+        "model": "../models/orb.glb",
+        "emissive": 0.0
+      }
+    },
+    {
+      "id": 4,
+      "name": "orb heat",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": {
+        "value": 0,
+        "keys": [
+          [
+            0,
+            0,
+            "smooth"
+          ],
+          [
+            0.45,
+            1,
+            "smooth"
+          ],
+          [
+            4.5,
+            1,
+            "smooth"
+          ],
+          [
+            4.9,
+            0,
+            "linear"
+          ]
+        ]
+      },
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": {
+          "value": [
+            -0.9011,
+            1.3,
+            0.6309
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              0.5,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              2.6,
+              [
+                0.9011,
+                1.3,
+                -0.6309
+              ],
+              "smooth"
+            ],
+            [
+              4.7,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              7.0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ]
+          ]
+        },
+        "rotation": {
+          "value": [
+            0,
+            5,
+            65
+          ],
+          "keys": [
+            [
+              0,
+              [
+                0,
+                5,
+                65
+              ],
+              "smooth"
+            ],
+            [
+              0.5,
+              [
+                0,
+                5,
+                65
+              ],
+              "smooth"
+            ],
+            [
+              2.6,
+              [
+                0,
+                65,
+                -65
+              ],
+              "smooth"
+            ],
+            [
+              4.7,
+              [
+                0,
+                5,
+                65
+              ],
+              "smooth"
+            ],
+            [
+              7.0,
+              [
+                0,
+                5,
+                65
+              ],
+              "smooth"
+            ]
+          ]
+        },
+        "scale": [
+          0.64,
+          0.64,
+          0.64
+        ]
+      },
+      "data": {
+        "model": "../models/orb_heat.glb",
+        "emissive": 0.0,
+        "unlit": true
+      }
+    },
+    {
+      "id": 5,
+      "name": "floor light",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0.01,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 30,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.2,
+          "lifeMax": 0.3,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "glow",
+          "seed": 7,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "smooth"
+              ],
+              [
+                0.45,
+                1,
+                "smooth"
+              ],
+              [
+                4.5,
+                1,
+                "smooth"
+              ],
+              [
+                4.9,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "sizeOverLife": {
+            "value": 4.2,
+            "keys": [
+              [
+                0,
+                4.2,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1.2,
+              0.42,
+              0.1,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.2,
+                  0.42,
+                  0.1,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  1.2,
+                  0.42,
+                  0.1,
+                  0.13
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.2,
+                  0.42,
+                  0.1,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "horizontal",
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0.12,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "smoke",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.5,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          1.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 26,
+          "shape": "sphere",
+          "radius": 0.16,
+          "coneAngle": 25,
+          "lifeMin": 1.0,
+          "lifeMax": 1.5,
+          "speedMin": 0.9,
+          "speedMax": 1.3,
+          "gravity": [
+            0,
+            1.2,
+            0
+          ],
+          "drag": 0.8,
+          "texture": "billow",
+          "seed": 5,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "smooth"
+              ],
+              [
+                0.45,
+                1,
+                "smooth"
+              ],
+              [
+                4.5,
+                1,
+                "smooth"
+              ],
+              [
+                4.9,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "direction": "up",
+          "turbulence": 1.6,
+          "spinMin": -40,
+          "spinMax": 40,
+          "sizeOverLife": {
+            "value": 0.35,
+            "keys": [
+              [
+                0,
+                0.35,
+                "smooth"
+              ],
+              [
+                1,
+                1.15,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              0.3,
+              0.14,
+              0.07,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.3,
+                  0.14,
+                  0.07,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.45,
+                [
+                  0.16,
+                  0.11,
+                  0.09,
+                  0.2
+                ],
+                "linear"
+              ],
+              [
+                0.65,
+                [
+                  0.12,
+                  0.11,
+                  0.11,
+                  0.18
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.1,
+                  0.1,
+                  0.11,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.4,
+                0.15,
+                "linear"
+              ],
+              [
+                1,
+                0.9,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.4,
+          "flipMode": "life",
+          "collide": false,
+          "tilesX": 4,
+          "tilesY": 4
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "halo",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0.95,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 30,
+          "shape": "point",
+          "radius": 0.2,
+          "coneAngle": 25,
+          "lifeMin": 0.2,
+          "lifeMax": 0.3,
+          "speedMin": 0,
+          "speedMax": 0,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "drag": 0,
+          "texture": "glow",
+          "seed": 8,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "smooth"
+              ],
+              [
+                0.45,
+                1,
+                "smooth"
+              ],
+              [
+                4.5,
+                1,
+                "smooth"
+              ],
+              [
+                4.9,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "sizeOverLife": {
+            "value": 3.4,
+            "keys": [
+              [
+                0,
+                3.4,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1.1,
+              0.36,
+              0.08,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.1,
+                  0.36,
+                  0.08,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.5,
+                [
+                  1.1,
+                  0.36,
+                  0.08,
+                  0.1
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.1,
+                  0.36,
+                  0.08,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeRandom": 0.12,
+          "collide": false
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "flame (fluid)",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "screen",
+      "transform": {
+        "position": [
+          0,
+          0.27,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 620,
+          "shape": "cone",
+          "radius": 0.25,
+          "coneAngle": 4,
+          "lifeMin": 0.45,
+          "lifeMax": 1.15,
+          "speedMin": 0.9,
+          "speedMax": 1.5,
+          "gravity": [
+            0,
+            5.5,
+            0
+          ],
+          "drag": 1.4,
+          "texture": "tongues",
+          "seed": 21,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "smooth"
+              ],
+              [
+                0.45,
+                1,
+                "smooth"
+              ],
+              [
+                4.5,
+                1,
+                "smooth"
+              ],
+              [
+                4.9,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "maxParticles": 2000,
+          "turbulence": 2.4,
+          "orient": "velocity",
+          "stretch": 0.32,
+          "rotationMin": 0,
+          "rotationMax": 0,
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeOverLife": {
+            "value": 0.1,
+            "keys": [
+              [
+                0,
+                0.1,
+                "smooth"
+              ],
+              [
+                0.12,
+                0.28,
+                "smooth"
+              ],
+              [
+                0.45,
+                0.5,
+                "smooth"
+              ],
+              [
+                1,
+                0.3,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.4,
+          "colorOverLife": {
+            "value": [
+              1,
+              0.55,
+              0.2,
+              0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1,
+                  0.55,
+                  0.2,
+                  0
+                ],
+                "linear"
+              ],
+              [
+                0.12,
+                [
+                  1,
+                  0.5,
+                  0.15,
+                  0.34
+                ],
+                "linear"
+              ],
+              [
+                0.4,
+                [
+                  1,
+                  0.36,
+                  0.07,
+                  0.34
+                ],
+                "linear"
+              ],
+              [
+                0.7,
+                [
+                  0.9,
+                  0.2,
+                  0.025,
+                  0.34
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.5,
+                  0.05,
+                  0.0,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "erosionOverLife": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.35,
+                0.05,
+                "linear"
+              ],
+              [
+                1,
+                0.8,
+                "linear"
+              ]
+            ]
+          },
+          "softEdge": 0.5,
+          "flipMode": "loop",
+          "flipFps": 22,
+          "collide": true,
+          "simulation": "fluid",
+          "physics": {
+            "radius": 0.04,
+            "viscosity": 0.08,
+            "cohesion": 0.25,
+            "substeps": 2,
+            "iterations": 3
+          },
+          "tilesX": 4,
+          "tilesY": 4
+        }
+      }
+    },
+    {
+      "id": 9,
+      "name": "embers",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.2,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0.35,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": 48,
+          "shape": "cone",
+          "radius": 0.24,
+          "coneAngle": 16,
+          "lifeMin": 0.8,
+          "lifeMax": 1.7,
+          "speedMin": 1.0,
+          "speedMax": 2.6,
+          "gravity": [
+            0,
+            1.6,
+            0
+          ],
+          "drag": 0.6,
+          "texture": "spark",
+          "seed": 6,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "smooth"
+              ],
+              [
+                0.45,
+                1,
+                "smooth"
+              ],
+              [
+                4.5,
+                1,
+                "smooth"
+              ],
+              [
+                4.9,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "turbulence": 7,
+          "sizeOverLife": {
+            "value": 0.05,
+            "keys": [
+              [
+                0,
+                0.05,
+                "linear"
+              ],
+              [
+                0.7,
+                0.035,
+                "linear"
+              ],
+              [
+                1,
+                0.0,
+                "linear"
+              ]
+            ]
+          },
+          "colorOverLife": {
+            "value": [
+              1.8,
+              0.95,
+              0.35,
+              1
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  1.8,
+                  0.95,
+                  0.35,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                0.4,
+                [
+                  1.6,
+                  0.55,
+                  0.12,
+                  1
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  1.2,
+                  0.2,
+                  0.03,
+                  0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "velocity",
+          "stretch": 0.5
+        }
+      }
+    },
+    {
+      "id": 10,
+      "name": "floor",
+      "type": "collider",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "shape": "plane",
+        "bounce": 0.3,
+        "friction": 0.3
+      }
+    },
+    {
+      "id": 11,
+      "name": "orb collider",
+      "type": "collider",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": {
+          "value": [
+            -0.9011,
+            1.3,
+            0.6309
+          ],
+          "keys": [
+            [
+              0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              0.5,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              2.6,
+              [
+                0.9011,
+                1.3,
+                -0.6309
+              ],
+              "smooth"
+            ],
+            [
+              4.7,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ],
+            [
+              7.0,
+              [
+                -0.9011,
+                1.3,
+                0.6309
+              ],
+              "smooth"
+            ]
+          ]
+        },
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "shape": "sphere",
+        "radius": 0.33,
+        "bounce": 0.0,
+        "friction": 0.02
+      }
+    },
+    {
+      "id": 12,
+      "name": "burning",
+      "type": "sound",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 4.9,
+      "fadeIn": 0.4,
+      "fadeOut": 0.6,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "file": "../sounds/torch_wind.wav",
+        "volume": 0.6,
+        "pitch": 1.0,
+        "loop": true
+      }
+    }
+  ],
+  "nextId": 13
+}

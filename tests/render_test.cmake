@@ -11,6 +11,7 @@ function(run)
 		message(FATAL_ERROR "failed (${code}): ${ARGN}\n${out}\n${err}")
 	endif()
 	set(out "${out}" PARENT_SCOPE)
+	set(err "${err}" PARENT_SCOPE)
 endfunction()
 function(need_file path min_bytes)
 	if(NOT EXISTS "${path}")
@@ -86,3 +87,75 @@ run("${IMAGE_DIFF}" "${WORK_DIR}/cutout_true.png" "${WORK_DIR}/cutout_false.png"
 if(out GREATER 40)
 	message(FATAL_ERROR "glass elsewhere changes a decal over a cutout: ${out} pixels differ")
 endif()
+
+# Dynamic and fluid particles, solved by the GPU and by fxcore. The two agree
+# particle for particle at first; rounding then sends single particles their own
+# way, so later only the room they take on screen is compared.
+foreach(kind dynamic fluid)
+	foreach(on true false)
+		file(WRITE "${WORK_DIR}/${kind}_${on}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 3, \"nextId\": 4, \"tracks\": [
+			{\"id\": 1, \"name\": \"drops\", \"type\": \"particles\", \"enabled\": ${on}, \"start\": 0, \"end\": 3, \"blend\": \"cutout\",
+			 \"transform\": {\"position\": [0, 1, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1]},
+			 \"data\": {\"emitter\": {\"simulation\": \"${kind}\", \"physics\": {\"radius\": 0.05}, \"rate\": 250, \"maxParticles\": 600,
+				\"radius\": 0.2, \"speedMin\": 1, \"speedMax\": 1, \"lifeMin\": 9, \"lifeMax\": 9, \"gravity\": [0, -9.8, 0], \"drag\": 0,
+				\"sizeOverLife\": 0.12, \"colorOverLife\": [1, 0.5, 0.1, 1]}}},
+			{\"id\": 2, \"name\": \"tank\", \"type\": \"collider\", \"start\": 0, \"end\": 3,
+			 \"transform\": {\"position\": [0, 1.5, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1]},
+			 \"data\": {\"shape\": \"box\", \"size\": [1, 3, 1], \"inside\": true}}]}")
+	endforeach()
+	set(view --headless --width 320 --height 180 --camera "0 0.8 0 4 30 20")
+	foreach(time 0.25 2.75)
+		run("${FXPLAY}" "${WORK_DIR}/${kind}_false.fxeffect" ${view} --time ${time} --screenshot "${WORK_DIR}/none.png")
+		foreach(where cpu gpu)
+			run("${FXPLAY}" "${WORK_DIR}/${kind}_true.fxeffect" ${view} --physics ${where} --time ${time}
+				--screenshot "${WORK_DIR}/${kind}_${where}_${time}.png")
+			if(where STREQUAL "gpu" AND err MATCHES "solved on the CPU")
+				message(FATAL_ERROR "the GPU did not solve the ${kind} particles: ${err}")
+			endif()
+			run("${IMAGE_DIFF}" "${WORK_DIR}/${kind}_${where}_${time}.png" "${WORK_DIR}/none.png")
+			string(STRIP "${out}" ${where})
+		endforeach()
+		run("${IMAGE_DIFF}" "${WORK_DIR}/${kind}_cpu_${time}.png" "${WORK_DIR}/${kind}_gpu_${time}.png")
+		string(STRIP "${out}" apart)
+		message(STATUS "${kind} at ${time} s: ${cpu} pixels by the CPU, ${gpu} by the GPU, ${apart} differ")
+		if(cpu LESS 150)
+			message(FATAL_ERROR "the ${kind} particles are not drawn")
+		endif()
+		math(EXPR low "${cpu} * 8 / 10")
+		math(EXPR high "${cpu} * 12 / 10")
+		if(gpu LESS low OR gpu GREATER high)
+			message(FATAL_ERROR "${kind} particles at ${time} s cover ${gpu} pixels on the GPU, ${cpu} on the CPU")
+		endif()
+		math(EXPR few "${cpu} / 5")
+		if(time EQUAL 0.25 AND apart GREATER few)
+			message(FATAL_ERROR "the GPU's ${kind} particles are elsewhere at ${time} s: ${apart} pixels differ")
+		endif()
+	endforeach()
+endforeach()
+
+# The same drops as one body of liquid, in both renderers. It closes the gaps
+# between the sprites, and stays where they are.
+file(READ "${WORK_DIR}/fluid_true.fxeffect" drops)
+string(REPLACE "\"radius\": 0.05}" "\"radius\": 0.05, \"surface\": true, \"smoothing\": 0.6}" drops "${drops}")
+file(WRITE "${WORK_DIR}/liquid.fxeffect" "${drops}")
+foreach(renderer vsd classic)
+	set(shot ${view} --time 2.75 --renderer ${renderer} --screenshot)
+	run("${FXPLAY}" "${WORK_DIR}/fluid_false.fxeffect" ${shot} "${WORK_DIR}/none.png")
+	run("${FXPLAY}" "${WORK_DIR}/fluid_true.fxeffect" ${shot} "${WORK_DIR}/sprites.png")
+	run("${FXPLAY}" "${WORK_DIR}/liquid.fxeffect" ${shot} "${WORK_DIR}/liquid.png")
+	run("${IMAGE_DIFF}" "${WORK_DIR}/sprites.png" "${WORK_DIR}/none.png")
+	string(STRIP "${out}" sprites)
+	run("${IMAGE_DIFF}" "${WORK_DIR}/liquid.png" "${WORK_DIR}/none.png")
+	string(STRIP "${out}" liquid)
+	run("${IMAGE_DIFF}" "${WORK_DIR}/liquid.png" "${WORK_DIR}/none.png" 0.35 0.35 0.65 0.85)
+	string(STRIP "${out}" inside)
+	message(STATUS "liquid by ${renderer}: ${liquid} pixels, ${sprites} as sprites, ${inside} at the tank")
+	math(EXPR low "${sprites} * 13 / 10")
+	math(EXPR high "${sprites} * 25 / 10")
+	if(liquid LESS low OR liquid GREATER high)
+		message(FATAL_ERROR "the liquid covers ${liquid} pixels in ${renderer}, its sprites ${sprites}")
+	endif()
+	if(NOT inside EQUAL liquid)
+		message(FATAL_ERROR "${renderer} draws liquid away from the tank: ${liquid} pixels, ${inside} at it")
+	endif()
+endforeach()
