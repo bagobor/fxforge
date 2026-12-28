@@ -105,7 +105,6 @@ private:
 	VkFramebuffer m_tileTarget = VK_NULL_HANDLE, m_thicknessTarget = VK_NULL_HANDLE, m_depthTarget = VK_NULL_HANDLE, m_smoothTarget[2]{}, m_softenTarget[2]{};
 	VkExtent2D m_extent{}, m_badExtent{};
 	VkExtent2D m_tiles{};		///< how many across and down
-	uint32_t m_tileSize = 0;	///< pixels
 	View m_view;
 };
 

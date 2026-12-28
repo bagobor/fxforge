@@ -132,6 +132,8 @@ void Gpu::configure(uint32_t width, uint32_t height)
 	};
 	target(m_format, "msaa colour", m_color, m_colorView);
 	target(kDepthFormat, "msaa depth", m_depth, m_depthView);
+	m_backdrop = nullptr;
+	m_backdropView = nullptr;
 }
 
 bool Gpu::beginFrame(uint32_t width, uint32_t height, glm::vec3 clear)
@@ -143,33 +145,73 @@ bool Gpu::beginFrame(uint32_t width, uint32_t height, glm::vec3 clear)
 	if (st.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
 		st.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal)
 		return false;
-	const wgpu::TextureView canvas = st.texture.CreateView();
-
+	m_canvas = st.texture.CreateView();
 	m_encoder = m_device.CreateCommandEncoder();
+	m_clear = clear;
+	m_split = false;
+	return true;
+}
+
+void Gpu::openPass(bool first)
+{
+	// a pass that is split keeps its samples for the second half; else they
+	// are gone after the resolve, which phones do without touching memory
+	const wgpu::StoreOp keep = m_split ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
+	const wgpu::LoadOp load = first ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
 	wgpu::RenderPassColorAttachment color{};
 	color.view = m_colorView;
-	color.resolveTarget = canvas;
-	color.loadOp = wgpu::LoadOp::Clear;
-	color.storeOp = wgpu::StoreOp::Discard;
-	color.clearValue = { clear.r, clear.g, clear.b, 1.0 };
+	color.resolveTarget = m_split ? m_backdropView : m_canvas;
+	color.loadOp = load;
+	color.storeOp = keep;
+	color.clearValue = { m_clear.r, m_clear.g, m_clear.b, 1.0 };
 	wgpu::RenderPassDepthStencilAttachment depth{};
 	depth.view = m_depthView;
-	depth.depthLoadOp = wgpu::LoadOp::Clear;
-	depth.depthStoreOp = wgpu::StoreOp::Discard;
+	depth.depthLoadOp = load;
+	depth.depthStoreOp = keep;
 	depth.depthClearValue = 1.f;
 	wgpu::RenderPassDescriptor rp{};
 	rp.colorAttachmentCount = 1;
 	rp.colorAttachments = &color;
 	rp.depthStencilAttachment = &depth;
 	m_pass = m_encoder.BeginRenderPass(&rp);
-	return true;
+}
+
+const wgpu::RenderPassEncoder& Gpu::pass()
+{
+	if (!m_pass && m_encoder) openPass(true);
+	return m_pass;
+}
+
+void Gpu::keepBackdrop()
+{
+	if (!m_backdrop) {
+		wgpu::TextureDescriptor td{};
+		td.label = "backdrop";
+		td.size = { m_width, m_height, 1 };
+		td.format = m_format;
+		td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+		m_backdrop = m_device.CreateTexture(&td);
+		m_backdropView = m_backdrop.CreateView();
+	}
+	m_split = true;
+}
+
+void Gpu::takeBackdrop()
+{
+	if (!m_split) return;
+	pass().End();
+	m_split = false;
+	openPass(false);
 }
 
 void Gpu::endFrame()
 {
-	if (!m_pass) return;
+	if (!m_encoder) return;
+	pass();
+	takeBackdrop();	// if nobody did: only the second half reaches the canvas
 	m_pass.End();
 	m_pass = nullptr;
+	m_canvas = nullptr;
 	const wgpu::CommandBuffer commands = m_encoder.Finish();
 	m_queue.Submit(1, &commands);
 	m_encoder = nullptr;

@@ -291,7 +291,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/render/vk_context.h src/render/vk_context.cpp
 		src/render/vk_utils.h src/render/vk_utils.cpp
 		src/render/gpu_particles.h src/render/gpu_particles.cpp
-		src/render/fluid_surface.h src/render/fluid_surface.cpp
+		src/render/fluid_screen.h src/render/fluid_surface.h src/render/fluid_surface.cpp
 		src/render/renderer3d.h src/render/renderer3d.cpp
 		src/render/viewport_renderer.h src/render/viewport_renderer.cpp
 		src/render/camera.h
@@ -318,6 +318,10 @@ if(FXFORGE_BUILD_EDITOR)
 		target_include_directories(cgltf SYSTEM INTERFACE ${cgltf_SOURCE_DIR})
 		add_library(stb_image INTERFACE)
 		target_include_directories(stb_image SYSTEM INTERFACE ${stb_SOURCE_DIR})
+		# vsd-render downloads both headers even when these targets exist.
+		# The first declaration wins, so these point it at the copies above.
+		FetchContent_Declare(cgltf_header SOURCE_DIR ${cgltf_SOURCE_DIR} SOURCE_SUBDIR none)
+		FetchContent_Declare(stb_image_header SOURCE_DIR ${stb_SOURCE_DIR} SOURCE_SUBDIR none)
 		set(VSD_THIRD_PARTY_IMPLEMENTATIONS OFF CACHE BOOL "" FORCE)
 		set(VSD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 		set(VSD_BUILD_TESTS OFF CACHE BOOL "" FORCE)

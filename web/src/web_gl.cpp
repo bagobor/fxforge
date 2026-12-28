@@ -103,6 +103,11 @@ bool Gl::init(std::string& error)
 	return true;
 }
 
+bool Gl::extension(const char* name) const
+{
+	return m_context && emscripten_webgl_enable_extension(m_context, name);
+}
+
 void Gl::resize(uint32_t width, uint32_t height)
 {
 	m_width = width;

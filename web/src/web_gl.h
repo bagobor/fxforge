@@ -32,6 +32,10 @@ public:
 	uint32_t width() const { return m_width; }
 	uint32_t height() const { return m_height; }
 	int samples() const { return m_samples; }
+	/// The frame's multisampled target. Who binds another one binds this back.
+	GLuint target() const { return m_fbo; }
+	/// Turns a WebGL extension on; false when the browser hasn't got it.
+	bool extension(const char* name) const;
 
 private:
 	void resize(uint32_t width, uint32_t height);

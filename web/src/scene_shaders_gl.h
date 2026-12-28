@@ -160,6 +160,17 @@ void main() {
 }
 )glsl";
 
+/// Only the depth, for what lies in front of the liquid.
+inline constexpr const char* kGlSolidFS = R"glsl(
+in vec2 vUv;
+
+void main() {
+	float alpha = texture(baseTex, vUv).a * meshColor().a;
+	if (meshInfo().y == BLEND_CUTOUT && alpha < kCutoutAlpha) { discard; }
+	fragColor = vec4(0.0);
+}
+)glsl";
+
 inline constexpr const char* kGlMeshFS = R"glsl(
 in vec3 vNormal;
 in vec2 vUv;

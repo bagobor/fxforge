@@ -179,8 +179,13 @@ does that; the later passes load what is there.
 
 The surface goes where the first such batch is in the draw order, and all of them share it. The vsd backend
 splits its effects pass there to copy the picture; the classic one draws into the window's pass, has no
-copy, and only tints. When a target cannot be made, the tracks are drawn as sprites. `fluid.slang` has no
-port for the browser or Godot, which draw sprites too.
+copy, and only tints. When a target cannot be made, the tracks are drawn as sprites.
+
+The browser has its own copies of `fluid.slang`: WGSL in `web/src/fluid_shaders.h` and GLSL in
+`web/src/fluid_shaders_gl.h`. Change the three together. The passes' numbers (tiles, blur widths, frame
+data) come from `src/render/fluid_screen.h`, which all of them share. The WebGPU player ends its render pass
+to copy the picture and opens a second one; the WebGL 2 player blits it. WebGL 2 needs
+`EXT_color_buffer_float` for the targets. Godot has no port and draws sprites.
 
 While playing inside a looping stage, `advance` fires events up to the stage's end, then jumps back
 to its start; `nextStage()` jumps to the next stage's start instead. The player records each jump
