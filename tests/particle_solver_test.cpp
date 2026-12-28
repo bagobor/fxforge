@@ -330,7 +330,7 @@ TEST_CASE("a streamed simulation emits what the solved one does, into free slots
 	there.reset(p.seed);
 	here.simulateTo(p, 1.f, emitter);
 	there.simulateTo(p, 1.f, emitter);
-	REQUIRE(there.stream());
+	REQUIRE(bool(there.stream()));
 	CHECK(!here.stream());
 	CHECK(there.particles().size() == here.particles().size());
 	CHECK(there.nextId() == here.nextId());
