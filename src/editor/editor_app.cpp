@@ -246,6 +246,8 @@ bool EditorApp::init(const EditorOptions& o, std::string& error)
 		if (!m_renderer || !m_renderer->init(m_ctx, error))
 			return false;
 	}
+	if (m_renderer->solvesParticles())
+		m_player.setSolve(EffectPlayer::Solve::Renderer);
 
 	glfwGetWindowSize(m_window, &m_width, &m_height);
 	int fbw = 0, fbh = 0;
@@ -530,7 +532,7 @@ int EditorApp::run(const EditorOptions& o)
 		// a stable view for scripted runs
 		m_list.clear();
 		m_player.collect(m_list);
-		m_viewport.frame(m_list);
+		frameView();
 		m_player.seek(m_player.time());
 	}
 	if (o.camera) {
@@ -1267,9 +1269,26 @@ void EditorApp::afterLoad()
 	m_player.reset();
 	m_list.clear();
 	m_player.collect(m_list);
-	m_viewport.frame(m_list);
+	frameView();
 	m_doc.view = TimeView{};
 	m_doc.view.pxPerSec = std::clamp(700.f / std::max(m_doc.effect.duration, 0.1f), 40.f, 1000.f);
+}
+
+void EditorApp::frameView()
+{
+	const bool unseen = std::any_of(m_list.batches.begin(), m_list.batches.end(),
+		[](const ParticleBatch& b) { return b.streamed != nullptr; });
+	if (!unseen) {
+		m_viewport.frame(m_list);
+		return;
+	}
+	// Only the GPU knows where its particles are: frame where they would fly
+	// if they did not meet. Coming back starts their simulation over.
+	RenderList list;
+	m_player.setSolve(EffectPlayer::Solve::Nobody);
+	m_player.collect(list);
+	m_player.setSolve(EffectPlayer::Solve::Renderer);
+	m_viewport.frame(list);
 }
 
 bool EditorApp::confirmDiscard(const std::string& action)
@@ -1439,7 +1458,8 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		}
 		m_doc.refresh();
 	} else if (name == "add") {
-		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider", "Decal" });
+		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider", "Decal",
+			"Dynamic particles", "Fluid particles" });
 	} else if (name == "duplicate") {
 		if (!track) { status("Select a track first", true); return; }
 		if (Track* copy = m_doc.effect.duplicate(track->id)) {
@@ -1500,7 +1520,7 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		m_doc.refresh();
 		status("Added event at " + formatNumber(k.time) + " s");
 	} else if (name == "frame") {
-		m_viewport.frame(m_list);
+		frameView();
 	} else if (name == "grid") {
 		m_viewport.showGrid = !m_viewport.showGrid;
 	} else if (name == "gizmo-move" || name == "gizmo-rotate" || name == "gizmo-scale") {
@@ -1774,12 +1794,16 @@ void EditorApp::menuChosen(const std::string& id, int index)
 	} else if (id == "app.add") {
 		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events,
 			TrackType::Force, TrackType::Collider, TrackType::Decal };
-		if (index < 0 || index >= int(std::size(types))) return;
-		Track& t = m_doc.effect.addTrack(types[index]);
+		static const ParticleSimulation simulations[] = { ParticleSimulation::Dynamic, ParticleSimulation::Fluid };
+		const int solved = index - int(std::size(types));
+		if (index < 0 || solved >= int(std::size(simulations))) return;
+		const Track& t = solved < 0 ? m_doc.effect.addTrack(types[index]) : m_doc.effect.addParticles(simulations[solved]);
 		const uint32_t newId = t.id;
+		const bool hasGround = std::any_of(m_doc.effect.tracks.begin(), m_doc.effect.tracks.end(),
+			[](const Track& other) { return other.type() == TrackType::Collider; });
 		m_doc.refresh();
 		m_doc.select(newId);
-		status("Added " + m_doc.track()->name);
+		status("Added " + m_doc.track()->name + (solved >= 0 && !hasGround ? ": it needs a collider track to land on" : ""));
 	} else if (id.rfind("timeline.", 0) == 0) {
 		m_timeline.menu(id, index);
 	} else if (id.rfind("curves.", 0) == 0) {

@@ -191,6 +191,8 @@ private:
 	/// Where a dialog for effect files starts.
 	std::string effectsDir() const;
 	void afterLoad();
+	/// Points the camera at everything the effect shows now.
+	void frameView();
 	bool confirmDiscard(const std::string& action);
 	void bake();
 	/// Bakes the effect as it stands, saved or not, into `dir` for Godot.

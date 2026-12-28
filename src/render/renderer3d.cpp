@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -62,6 +63,8 @@ struct DecalInstance {
 	glm::vec4 params;	// x: blend mode, +8 when lit, y: erosion, z: edge width, w: cos(max slope)
 	glm::vec4 tile;		// corner and size, in texture space
 };
+
+static_assert(sizeof(ParticleInstance) == GpuParticles::kInstanceSize, "sim.slang writes these");
 
 constexpr uint32_t kQuadIndices = 6;
 
@@ -368,6 +371,17 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 		error = "white texture";
 		return false;
 	}
+	m_gpuParticles = std::make_unique<GpuParticles>();
+	std::string why;
+	if (!m_gpuParticles->init(ctx, why)) {
+		std::fprintf(stderr, "[render] particles are solved on the CPU: %s\n", why.c_str());
+		m_gpuParticles.reset();
+	}
+	m_fluid = std::make_unique<FluidSurface>();
+	if (!m_fluid->init(ctx, why)) {
+		std::fprintf(stderr, "[render] liquids are drawn as sprites: %s\n", why.c_str());
+		m_fluid.reset();
+	}
 	return createPipelines(error);
 }
 
@@ -405,24 +419,30 @@ void Renderer3D::ensure(vk::Buffer& buf, size_t& capacity, size_t bytes, VkBuffe
 
 VkPipeline Renderer3D::makePipeline(const char* technique, int blend, bool depthWrite, bool lines)
 {
+	return makePipeline(technique, blend, depthWrite, lines, m_target, 1);
+}
+
+VkPipeline Renderer3D::makePipeline(const char* technique, int blend, bool depthWrite, bool lines,
+	const Renderer3DTarget& target, uint32_t colorTargets)
+{
 	const sfx::PassRec* pass = m_fxMain->pass(technique);
 	if (!pass)
 		return VK_NULL_HANDLE;
 	sfx::StateOverride state;
-	state.targets[0] = blendTarget(blend);
+	for (uint32_t i = 0; i < colorTargets; ++i) state.targets[i] = blendTarget(blend);
 	state.depthTest = true;
 	state.depthWrite = depthWrite;
 	state.depthCompare = sfx::CompareOp::LessEqual;
 	state.cull = sfx::CullMode::None;
 	state.frontFace = sfx::FrontFace::CounterClockwise;
 	state.topology = lines ? sfx::Topology::LineList : sfx::Topology::TriangleList;
-	const VkFormat color[1] = { VK_FORMAT_UNDEFINED };	// the render pass says
+	const VkFormat color[2]{};	// undefined: the render pass says
 	const VertexLayout vertices = vertexLayout(technique);
 	sfx::vk::PipelineDesc desc;
-	desc.colorFormats = color;
-	desc.renderPass = m_target.renderPass;
-	desc.subpass = m_target.subpass;
-	desc.samples = m_target.samples;
+	desc.colorFormats = std::span(color, colorTargets);
+	desc.renderPass = target.renderPass;
+	desc.subpass = target.subpass;
+	desc.samples = target.samples;
 	desc.vertexBindings = vertices.bindings;
 	desc.vertexAttributes = vertices.attributes;
 	desc.override = &state;
@@ -463,7 +483,18 @@ bool Renderer3D::createPipelines(std::string& error)
 		m_particleMeshPipe[i] = makePipeline("particleMesh", i, writesDepth(BlendMode(i)));
 	m_particleMeshSolid = makePipeline("particleMesh", int(BlendMode::Alpha), true);
 
-	bool ok = m_lineLayout && m_meshLayout && m_particleLayout && m_decalLayout
+	// What can hide a liquid, in the pass that measures it.
+	bool fluidOk = true;
+	if (m_fluid) {
+		static_assert(FluidSurface::kThicknessTargets == 2, "as makePipeline's formats");
+		const Renderer3DTarget measure{ m_fluid->thicknessPass() };
+		m_meshMeasure = makePipeline("mesh", -2, true, false, measure, FluidSurface::kThicknessTargets);
+		m_groundMeasure = makePipeline("line", -2, true, false, measure, FluidSurface::kThicknessTargets);
+		m_fluidPipe = m_fluid->makePipeline(m_target.renderPass, m_target.subpass, m_target.samples, error);
+		fluidOk = m_meshMeasure && m_groundMeasure && m_fluidPipe;
+	}
+
+	bool ok = fluidOk && m_lineLayout && m_meshLayout && m_particleLayout && m_decalLayout
 		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i] && m_decalPipe[i];
@@ -481,7 +512,8 @@ bool Renderer3D::createPipelines(std::string& error)
 void Renderer3D::destroyPipelines()
 {
 	m_pipelinesOk = false;
-	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth })
+	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth,
+			&m_meshMeasure, &m_groundMeasure, &m_fluidPipe })
 		*p = VK_NULL_HANDLE;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		m_meshPipe[i] = m_particlePipe[i] = m_particleMeshPipe[i] = m_decalPipe[i] = VK_NULL_HANDLE;
@@ -676,6 +708,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	m_glassCmds.clear();
 	m_particleCmds.clear();
 	m_particleParts.clear();
+	m_surfaceAt = kNoSurface;
 	m_drawCalls = 0;
 
 	// Files changed on disk: drop what was uploaded from them.
@@ -813,12 +846,15 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	std::vector<float> depth;
 	std::vector<glm::mat4> globals;
 	uint32_t written = 0;
+	if (m_gpuParticles) m_gpuParticles->beginFrame();
 	for (const ParticleBatch& b : list.batches) {
-		if (b.count == 0 || b.first + b.count > list.particles.size())
+		if (b.streamed ? !m_gpuParticles : b.count == 0 || b.first + b.count > list.particles.size())
 			continue;
+		const bool surface = b.surface && m_fluid;
+		const bool sorted = !surface && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied);
 		order.resize(b.count);
 		std::iota(order.begin(), order.end(), uint32_t(b.first));
-		if (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied) {
+		if (sorted) {
 			depth.resize(list.particles.size());
 			for (uint32_t i : order)
 				depth[i] = glm::dot(list.particles[i].pos - eye, list.particles[i].pos - eye);
@@ -831,8 +867,11 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		pc.params = glm::vec4(b.stretch, float(int(b.blend)), float(int(b.orient)), float(int(b.shading)));
 		pc.up = glm::vec4(b.up, b.emissive);
 		pc.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
+		pc.instances = f.instances.buffer;
 		pc.first = written;
 		pc.partFirst = uint32_t(m_particleParts.size());
+		pc.surface = surface;
+		pc.smoothing = b.smoothing;
 		// Rim shading fades the middle out, unlit draws are light: only lit
 		// particles are solid enough to cast.
 		pc.castsShadow = covers(b.blend) && b.shading == ParticleShading::Lit && b.tint.a >= 0.5f;
@@ -879,6 +918,26 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		// fading ones follow, back to front, and only test it.
 		const bool split = pc.model && b.blend == BlendMode::Alpha && b.shading != ParticleShading::Rim
 			&& b.tint.a >= 0.999f;
+		if (b.streamed) {
+			GpuParticles::Look look;
+			look.eye = eye;
+			look.up = b.up;
+			look.mesh = pc.model != nullptr;
+			look.sorted = sorted;
+			look.split = split;
+			const GpuParticles::Drawn drawn = m_gpuParticles->run(m_ctx->cmd(), *b.streamed, look);
+			pc.instances = drawn.instances;
+			pc.count = drawn.count;
+			pc.first = 0;
+			if (split) {
+				pc.solid = true;
+				m_particleCmds.push_back(pc);
+				pc.solid = false;
+				pc.first = drawn.rest;
+			}
+			m_particleCmds.push_back(pc);
+			continue;
+		}
 		auto solid = [&](uint32_t i) { return list.particles[i].color.a >= 0.999f; };
 		if (split) {
 			for (uint32_t i : order)
@@ -940,6 +999,62 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	}
 	if (!all.empty())
 		std::memcpy(f.lines.mapped, all.data(), all.size() * sizeof(LineVertex));
+
+	prepareSurface(frame);
+}
+
+void Renderer3D::prepareSurface(const Renderer3DFrame& frame)
+{
+	std::vector<FluidSurface::Balls> balls;
+	size_t at = kNoSurface;
+	for (size_t i = 0; i < m_particleCmds.size(); ++i) {
+		const ParticleCmd& c = m_particleCmds[i];
+		if (!c.surface || !c.count)
+			continue;
+		if (at == kNoSurface) at = i;
+		balls.push_back({ c.instances, c.first, c.count, c.tint, c.params.x, c.up.w, c.smoothing });
+	}
+	if (balls.empty() || !m_pipelinesOk)
+		return;
+
+	FluidSurface::View view;
+	view.view = frame.camera->view();
+	view.proj = frame.camera->projection(frame.aspect);
+	view.lightDir = frame.lightDir;
+	view.background = frame.background;
+	view.extent = frame.extent;
+	const bool measured = m_fluid->measure(m_ctx->cmd(), view, balls, [&](VkCommandBuffer cmd) {
+		drawGroundDepth(cmd, m_groundMeasure);
+		const FrameData& f = m_frames[m_frame];
+		const VkDeviceSize zero = 0;
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshMeasure);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 0, 1, &f.set, 0, nullptr);
+		for (const MeshCmd& c : m_meshCmds) {
+			if (!c.depthOnly && !c.opaque)
+				continue;
+			vkCmdBindVertexBuffers(cmd, 0, 1, &c.model->vertices.buffer, &zero);
+			vkCmdBindIndexBuffer(cmd, c.model->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 1, 1, &c.texture, 0, nullptr);
+			const MeshPush push{ c.world, c.color, c.emissive, glm::ivec4(c.jointOffset, int(c.blend), c.jointCount, 0) };
+			vkCmdPushConstants(cmd, m_meshLayout, m_pushStages, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cmd, c.prim->indexCount, 1, c.prim->firstIndex, c.prim->vertexOffset, 0);
+			++m_drawCalls;
+		}
+	});
+	if (measured) m_surfaceAt = at;
+}
+
+void Renderer3D::drawGroundDepth(VkCommandBuffer cmd, VkPipeline pipeline)
+{
+	if (!m_groundCount)
+		return;
+	const FrameData& f = m_frames[m_frame];
+	const VkDeviceSize zero = 0;
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
+	vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
+	vkCmdDraw(cmd, m_groundCount, 1, m_lineCount, 0);
+	++m_drawCalls;
 }
 
 void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
@@ -995,6 +1110,17 @@ void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
 
 void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
 {
+	recordBehind(cmd, rect, background);
+	recordFront(cmd, rect);
+}
+
+void Renderer3D::takeBackdrop(VkCommandBuffer cmd, VkImage image)
+{
+	if (wantsBackdrop()) m_fluid->takeBackdrop(cmd, image);
+}
+
+void Renderer3D::recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background)
+{
 	// A failed setTarget() leaves some pipelines null: draw nothing.
 	if (rect.extent.width == 0 || rect.extent.height == 0 || !m_pipelinesOk)
 		return;
@@ -1017,16 +1143,7 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 	const VkDeviceSize zero = 0;
 
 	// what another renderer drew: depth only, so the effect is hidden behind it
-	auto drawGroundDepth = [&] {
-		if (!m_groundCount)
-			return;
-		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_groundDepth);
-		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lineLayout, 0, 1, &f.set, 0, nullptr);
-		vkCmdBindVertexBuffers(cmd, 0, 1, &f.lines.buffer, &zero);
-		vkCmdDraw(cmd, m_groundCount, 1, m_lineCount, 0);
-		++m_drawCalls;
-	};
-	drawGroundDepth();
+	drawGroundDepth(cmd, m_groundDepth);
 
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
@@ -1110,7 +1227,7 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		depthClear.clearValue.depthStencil = { 1.f, 0 };
 		const VkClearRect clearRect{ rect, 0, 1 };
 		vkCmdClearAttachments(cmd, 1, &depthClear, 1, &clearRect);
-		drawGroundDepth();
+		drawGroundDepth(cmd, m_groundDepth);
 		bound = VK_NULL_HANDLE;
 		for (MeshCmd c : m_meshCmds)
 			if (c.depthOnly || c.opaque) {
@@ -1125,21 +1242,40 @@ void Renderer3D::record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::ve
 		if (!c.depthOnly && !c.opaque)
 			drawMesh(c);
 
-	bound = VK_NULL_HANDLE;
-	boundModel = nullptr;
+	recordParticles(cmd, 0, std::min(m_surfaceAt, m_particleCmds.size()));
+}
+
+void Renderer3D::recordFront(VkCommandBuffer cmd, const VkRect2D& rect)
+{
+	if (!wantsBackdrop() || rect.extent.width == 0 || rect.extent.height == 0 || !m_pipelinesOk)
+		return;	// recordBehind() drew it all
+	VkViewport vp{ float(rect.offset.x), float(rect.offset.y), float(rect.extent.width), float(rect.extent.height), 0.f, 1.f };
+	vkCmdSetViewport(cmd, 0, 1, &vp);
+	vkCmdSetScissor(cmd, 0, 1, &rect);
+	m_fluid->draw(cmd, m_fluidPipe);
+	++m_drawCalls;
+	recordParticles(cmd, m_surfaceAt, m_particleCmds.size());
+}
+
+void Renderer3D::recordParticles(VkCommandBuffer cmd, size_t first, size_t last)
+{
+	const FrameData& f = m_frames[m_frame];
+	const VkDeviceSize zero = 0;
 	const VkShaderStageFlags stages = m_pushStages;
-	for (const ParticleCmd& c : m_particleCmds) {
-		if (!c.count || (c.model && !c.partCount))
+	VkPipeline bound = VK_NULL_HANDLE;
+	const GpuModel* boundModel = nullptr;
+	VkBuffer boundInstances = VK_NULL_HANDLE;
+	for (size_t n = first; n < last; ++n) {
+		const ParticleCmd& c = m_particleCmds[n];
+		if (!c.count || (c.model && !c.partCount) || (c.surface && wantsBackdrop()))
 			continue;
 		VkPipeline p = c.model ? m_particleMeshPipe[int(c.blend)] : m_particlePipe[int(c.blend)];
-		if (p != bound) {
+		if (p != bound || c.instances != boundInstances) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 0, 1, &f.set, 0, nullptr);
-			if (c.model)
-				vkCmdBindVertexBuffers(cmd, 1, 1, &f.instances.buffer, &zero);
-			else
-				vkCmdBindVertexBuffers(cmd, 0, 1, &f.instances.buffer, &zero);
+			vkCmdBindVertexBuffers(cmd, c.model ? 1 : 0, 1, &c.instances, &zero);
 			bound = p;
+			boundInstances = c.instances;
 			boundModel = nullptr;
 		}
 		ParticlePush push{};
@@ -1220,14 +1356,18 @@ void Renderer3D::recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewC
 
 	bound = false;
 	boundModel = nullptr;
+	VkBuffer boundInstances = VK_NULL_HANDLE;
 	for (const ParticleCmd& c : m_particleCmds) {
 		if (!c.castsShadow || !c.model || !c.count || !c.partCount)
 			continue;
 		if (!bound) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleMeshShadow);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleShadowLayout, 0, 1, &f.set, 0, nullptr);
-			vkCmdBindVertexBuffers(cmd, 1, 1, &f.instances.buffer, &zero);
 			bound = true;
+		}
+		if (c.instances != boundInstances) {
+			vkCmdBindVertexBuffers(cmd, 1, 1, &c.instances, &zero);
+			boundInstances = c.instances;
 		}
 		if (c.model != boundModel) {
 			vkCmdBindVertexBuffers(cmd, 0, 1, &c.model->vertices.buffer, &zero);
@@ -1261,6 +1401,8 @@ void Renderer3D::shutdown()
 	auto freeTex = [&](GpuTexture* t) {
 		if (t) t->tex.destroy(m_dev);
 	};
+	m_gpuParticles.reset();
+	m_fluid.reset();
 	m_quadVertices.destroy(m_dev);
 	m_quadIndices.destroy(m_dev);
 	freeTex(m_white.get());

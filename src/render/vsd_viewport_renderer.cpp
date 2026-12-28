@@ -88,6 +88,7 @@ public:
 	bool reloadShaders(const sfx::Package& package, std::string& error) override { return m_r3d.reloadShaders(package, error); }
 	void prepare(const ViewportFrame& frame) override;
 	void record(VkCommandBuffer cmd) override;
+	bool solvesParticles() const override { return m_r3d.solvesParticles(); }
 	size_t drawCalls() const override { return m_r3d.drawCalls() + (m_renderer ? m_vsdDraws : 0); }
 
 private:
@@ -188,6 +189,7 @@ private:
 	VkPipelineLayout m_blitLayout = VK_NULL_HANDLE, m_fxaaLayout = VK_NULL_HANDLE;
 	VkPipeline m_blit = VK_NULL_HANDLE, m_fxaa = VK_NULL_HANDLE;	///< a plain copy, and one with FXAA
 	VkRenderPass m_effectsPass = VK_NULL_HANDLE;
+	VkRenderPass m_effectsFrontPass = VK_NULL_HANDLE;	///< goes on where m_effectsPass ended, for liquids
 	VkDescriptorPool m_blitPool = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
@@ -331,7 +333,7 @@ bool VsdViewportRenderer::createEffectsPass(std::string& error)
 	att[1].format = m_depthFormat;
 	att[1].samples = VK_SAMPLE_COUNT_1_BIT;
 	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-	att[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;	// for m_effectsFrontPass
 	att[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	att[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	att[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -372,6 +374,13 @@ bool VsdViewportRenderer::createEffectsPass(std::string& error)
 		error = "effects render pass";
 		return false;
 	}
+	att[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	att[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	att[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+	if (vkCreateRenderPass(m_ctx->device().device, &rpci, nullptr, &m_effectsFrontPass) != VK_SUCCESS) {
+		error = "effects render pass, second half";
+		return false;
+	}
 	return true;
 }
 
@@ -388,7 +397,8 @@ bool VsdViewportRenderer::createTargets(VkExtent2D extent)
 		ici.arrayLayers = 1;
 		ici.samples = VK_SAMPLE_COUNT_1_BIT;
 		ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-		ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+		ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+			| VK_IMAGE_USAGE_TRANSFER_SRC_BIT;	// a liquid copies what is behind it
 		ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		if (vkCreateImage(d.device, &ici, nullptr, &t.image) != VK_SUCCESS)
 			return false;
@@ -889,6 +899,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		f.camera = frame.camera;
 		f.aspect = float(extent.width) / float(extent.height);
 		f.lines = frame.lines;
+		f.extent = extent;
+		f.background = frame.background;
 		f.grid = frame.grid ? GridLines::Full : GridLines::None;
 		m_r3d.prepare(f);
 		m_direct = true;
@@ -940,6 +952,8 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	f.camera = frame.camera;
 	f.aspect = aspect;
 	f.lines = frame.lines;
+	f.extent = extent;
+	f.background = frame.background;
 	f.grid = frame.grid ? GridLines::Axes : GridLines::None;
 	f.lightDir = kLightDir;
 	f.skipNode = [&mine](size_t mi, size_t ni) { return mi < mine.size() && ni < mine[mi].size() && mine[mi][ni]; };
@@ -975,7 +989,15 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		rpbi.clearValueCount = 2;
 		rpbi.pClearValues = clears;
 		vkCmdBeginRenderPass(m_ctx->cmd(), &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-		m_r3d.record(m_ctx->cmd(), VkRect2D{ { 0, 0 }, m_extent }, nullptr);
+		const VkRect2D all{ { 0, 0 }, m_extent };
+		m_r3d.recordBehind(m_ctx->cmd(), all, nullptr);
+		if (m_r3d.wantsBackdrop()) {
+			vkCmdEndRenderPass(m_ctx->cmd());
+			m_r3d.takeBackdrop(m_ctx->cmd(), t.image);
+			rpbi.renderPass = m_effectsFrontPass;
+			vkCmdBeginRenderPass(m_ctx->cmd(), &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+			m_r3d.recordFront(m_ctx->cmd(), all);
+		}
 		vkCmdEndRenderPass(m_ctx->cmd());
 	}
 }
@@ -1020,6 +1042,8 @@ void VsdViewportRenderer::shutdown()
 	destroyTargets();
 	if (m_effectsPass) vkDestroyRenderPass(dev, m_effectsPass, nullptr);
 	m_effectsPass = VK_NULL_HANDLE;
+	if (m_effectsFrontPass) vkDestroyRenderPass(dev, m_effectsFrontPass, nullptr);
+	m_effectsFrontPass = VK_NULL_HANDLE;
 	if (m_blitPool) vkDestroyDescriptorPool(dev, m_blitPool, nullptr);
 	m_blitEffect.reset();	// the pipeline and the layouts, after the sets
 	if (m_sampler) vkDestroySampler(dev, m_sampler, nullptr);

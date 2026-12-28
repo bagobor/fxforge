@@ -481,9 +481,10 @@ float unitOrZero(float v) { return std::isnan(v) ? 0.f : std::clamp(v, 0.f, 1.f)
 }
 
 void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
-	const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up)
+	const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up,
+	std::shared_ptr<const StreamedParticles> streamed)
 {
-	if (particles.empty()) return;
+	if (particles.empty() && !streamed) return;
 	ParticleBatch b;
 	b.trackId = t.id;
 	b.texture = texture;
@@ -502,10 +503,20 @@ void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vect
 	b.tilesX = std::clamp(look.tilesX, 1, 64);
 	b.tilesY = std::clamp(look.tilesY, 1, 64);
 	b.softEdge = look.softEdge;
+	b.surface = look.simulation == ParticleSimulation::Fluid && look.physics.surface && !b.mesh;
+	b.smoothing = look.physics.smoothing;
 	b.first = out.particles.size();
 	b.count = particles.size();
+	b.streamed = std::move(streamed);
 	out.particles.insert(out.particles.end(), particles.begin(), particles.end());
 	out.batches.push_back(std::move(b));
+}
+
+void EffectPlayer::setSolve(Solve s)
+{
+	if (s == m_solve) return;
+	m_solve = s;
+	for (auto& [id, st] : m_states) st->simValid = false;
 }
 
 void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
@@ -581,19 +592,34 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 
 		if (const auto* p = t.as<ParticleTrackData>()) {
 			TrackState& s = state(t);
+			EmitterParams unsolved;
+			if (p->emitter.solved() && m_solve == Solve::Nobody) {
+				unsolved = p->emitter;
+				unsolved.simulation = ParticleSimulation::Free;
+				unsolved.worldSpace = true;
+				unsolved.speedOverLife = FloatCurve(1.f);
+				unsolved.collisionRadius = unsolved.physics.radius;
+			}
+			const EmitterParams& em = p->emitter.solved() && m_solve == Solve::Nobody ? unsolved : p->emitter;
+			// The laps of a loop crossfade meet in one simulation, which
+			// plays on through the loop; its rate need not fade.
+			const bool solved = em.solved();
+			const bool twoLaps = fading && !solved;
 			std::shared_ptr<const EmitSurface> surface;
-			if (p->emitter.shape == EmitterShape::Mesh) {
+			if (em.shape == EmitterShape::Mesh) {
 				std::string err;
 				if (m_assets) {
-					surface = m_assets->emitSurface(p->emitter.shapeMesh, &err);
-					if (!surface) m_problems[t.id] = p->emitter.shapeMesh.empty() ? "no mesh to emit from" : err;
+					surface = m_assets->emitSurface(em.shapeMesh, &err);
+					if (!surface) m_problems[t.id] = em.shapeMesh.empty() ? "no mesh to emit from" : err;
 				}
 			}
-			if (!s.simValid || !(s.simParams == p->emitter) || !(s.simTransform == t.transform)
-				|| s.sim.emitSurface() != surface || (affected && s.simStart != t.start)) {
-				s.sim.reset(p->emitter.seed);
+			if (!s.simValid || !(s.simParams == em) || !(s.simTransform == t.transform)
+				|| s.sim.emitSurface() != surface || (affected && s.simStart != t.start)
+				|| (s.sim.stream() && s.sim.stream()->restart)) {
+				s.sim.setStreamed(solved && m_solve == Solve::Renderer);
+				s.sim.reset(em.seed);
 				s.sim.setEmitSurface(surface);
-				s.simParams = p->emitter;
+				s.simParams = em;
 				s.simTransform = t.transform;
 				s.simStart = t.start;
 				s.simValid = true;
@@ -638,8 +664,8 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			};
 			// A driven emitter with no motion of its own yet moves on along its path.
 			auto simulate = [&](ParticleSystem& sim, float to, auto&& emitter, auto&& emission) {
-				if (dr) sim.seedMotion(p->emitter, to, emitter);
-				sim.simulateTo(p->emitter, to, emitter, environmentAt, emission);
+				if (dr) sim.seedMotion(em, to, emitter);
+				sim.simulateTo(em, to, emitter, environmentAt, emission);
 			};
 			const auto fullRate = [](float) { return 1.f; };
 			// Emission through a crossfade: the ending lap's fades out from
@@ -653,10 +679,10 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			// The new lap gets its own random sequence and ids past the
 			// ending lap's; it starts with no bursts before the loop's start.
 			auto startHead = [&](float loopStart, uint64_t fade) {
-				s.head.reset(p->emitter.seed ^ (uint32_t(fade) * 2654435761u), s.sim.nextId() + 65536u);
+				s.head.reset(em.seed ^ (uint32_t(fade) * 2654435761u), s.sim.nextId() + 65536u);
 				s.head.setEmitSurface(surface);
 				const float at = std::max(0.f, loopStart - t.start);
-				if (at > 0.f) s.head.jumpTo(p->emitter, at);
+				if (at > 0.f) s.head.jumpTo(em, at);
 				s.headLive = true;
 				s.headFade = fade;
 			};
@@ -669,7 +695,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			for (const Jump& j : m_jumps) {
 				if (j.serial <= s.jumpSerial) continue;
 				const float after = afterJump[pending++];
-				if (j.overlap > 0.f) {
+				if (j.overlap > 0.f && !solved) {
 					if (t.start > j.to + eps || t.end < j.to - eps) {
 						s.headLive = false;	// nothing of the new lap at the landing
 						continue;
@@ -679,7 +705,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 					const float from = j.from - t.start;
 					if (t.start <= j.from + eps && t.end >= j.from - eps && from >= s.sim.time() - 1e-4f) {
 						simulate(s.sim, from, emitterUntil(from, after), fadeOut(j.from - j.overlap, j.overlap));
-						s.head.absorb(s.sim, p->emitter.maxParticles);
+						s.head.absorb(s.sim, em.maxParticles);
 					}
 					s.sim = std::move(s.head);
 					s.head = ParticleSystem();
@@ -690,39 +716,44 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				const float from = j.from - t.start;
 				if (from < s.sim.time() - 1e-4f) continue;
 				simulate(s.sim, from, emitterUntil(from, after), fullRate);
-				s.sim.jumpTo(p->emitter, j.to - t.start, dr != nullptr);
+				s.sim.jumpTo(em, j.to - t.start, dr != nullptr, (j.overlap > 0.f ? j.head : j.to) - t.start);
 			}
 			s.jumpSerial = m_jumpSerial;
 			// A crossfade cut short (nextStage): what its lap has in the air
 			// carries on.
-			if (s.headLive && !(fading && s.headFade == m_fade.id)) {
-				s.sim.absorb(s.head, p->emitter.maxParticles);
+			if (s.headLive && !(twoLaps && s.headFade == m_fade.id)) {
+				s.sim.absorb(s.head, em.maxParticles);
 				s.head = ParticleSystem();
 				s.headLive = false;
 			}
 			auto draw = [&](ParticleSystem& sim, float at) {
 				const float local = t.localTime(at);
 				scratch.clear();
-				sim.visuals(p->emitter, transformAt(t, local), scratch);
+				sim.visuals(em, transformAt(t, local), scratch);
 				if (world != glm::mat4(1.f)) {
 					for (auto& v : scratch) {
 						v.pos = transformPoint(world, v.pos);
 						v.vel = transformDir(world, v.vel);
 					}
 				}
+				std::shared_ptr<StreamedParticles> streamed;
+				if (sim.stream()) {
+					streamed = std::make_shared<StreamedParticles>(sim.stream(), em, world);
+					m_particleCount += sim.particles().size();
+				}
 				m_particleCount += scratch.size();
-				addParticles(out, t, scratch, p->emitter, p->emitter.texture, p->emitter.stretch, tintAt(local),
-					upOf(world * transformAt(t, local)));
+				addParticles(out, t, scratch, em, em.texture, em.stretch, tintAt(local),
+					upOf(world * transformAt(t, local)), std::move(streamed));
 			};
 			if (mainOn) {
 				const float local = t.localTime(m_time);
-				if (fading)
+				if (twoLaps)
 					simulate(s.sim, local, emitterUntil(local, 0.f), fadeOut(m_fade.tail, m_fade.length));
 				else
 					simulate(s.sim, local, emitterUntil(local, 0.f), fullRate);
 				draw(s.sim, m_time);
 			}
-			if (headOn) {
+			if (headOn && !solved) {
 				if (!s.headLive || s.headFade != m_fade.id) startHead(m_fade.head, m_fade.id);
 				simulate(s.head, t.localTime(headAt), emitterUntil(t.localTime(headAt), 0.f), fadeIn(m_fade.head, m_fade.length));
 				draw(s.head, headAt);

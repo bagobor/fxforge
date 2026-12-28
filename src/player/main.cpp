@@ -79,6 +79,8 @@ void usage()
 		"  --zoom F               move the framed camera closer (F > 1) or away\n"
 		"  --no-grid              hide the ground grid\n"
 		"  --renderer NAME        vsd (the default) or classic\n"
+		"  --physics cpu|gpu      where dynamic and fluid particles are solved (the\n"
+		"                         default is gpu; cpu is what bakes and exports use)\n"
 		"\n"
 		"other:\n"
 		"  --watch                reload the effect when its file changes (window only)\n"
@@ -110,6 +112,7 @@ struct Options {
 	float zoom = 1.f;
 	bool grid = true;
 	std::string renderer;
+	bool physicsOnCpu = false;
 	bool watch = false, mute = false, jsonOut = false, validation = false;
 
 	bool timed() const { return !screenshot.empty() || !sheet.empty() || !record.empty() || frames > 0; }
@@ -161,6 +164,7 @@ private:
 	fx::AssetCache m_assets;
 	fx::AudioEngine m_audio;
 	fx::EffectPlayer m_player;
+	fx::EffectPlayer::Solve m_solve = fx::EffectPlayer::Solve::Here;
 	fx::Effect m_effect;
 	fx::RenderList m_list, m_preload;
 	fx::OrbitCamera m_camera;
@@ -259,6 +263,9 @@ bool Player::init(std::string& error)
 		if (!m_renderer || !m_renderer->init(m_ctx, error))
 			return false;
 	}
+	if (m_renderer->solvesParticles() && !m_o.physicsOnCpu)
+		m_solve = fx::EffectPlayer::Solve::Renderer;
+	m_player.setSolve(m_solve);
 
 	// A video's sound is mixed offline, in step with its frames; a window
 	// plays through the speakers.
@@ -314,6 +321,9 @@ void Player::measureEffect()
 	std::vector<float> axis[3];
 	float size = 0.f;
 	constexpr int kSamples = 24;
+	// Dynamic and fluid particles fly as free ones here: near enough for the
+	// camera, and the GPU keeps where it takes them to itself.
+	m_player.setSolve(fx::EffectPlayer::Solve::Nobody);
 	for (int i = 0; i < kSamples; ++i) {
 		m_player.seek(m_effect.duration * (float(i) + 0.5f) / float(kSamples));
 		m_list.clear();
@@ -325,6 +335,7 @@ void Player::measureEffect()
 		m_list.particles.clear();
 		any = fx::growBounds(m_list, mn, mx) || any;
 	}
+	m_player.setSolve(m_solve);
 	m_player.seek(keep);
 	if (!axis[0].empty()) {
 		any = true;
@@ -775,7 +786,12 @@ int main(int argc, char** argv)
 		} else if (a == "--zoom") real(o.zoom);
 		else if (a == "--no-grid") o.grid = false;
 		else if (a == "--renderer") o.renderer = next();
-		else if (a == "--watch") o.watch = true;
+		else if (a == "--physics") {
+			const std::string where = next();
+			if (where != "cpu" && where != "gpu")
+				return bad("--physics is cpu or gpu");
+			o.physicsOnCpu = where == "cpu";
+		} else if (a == "--watch") o.watch = true;
 		else if (a == "--mute") o.mute = true;
 		else if (a == "--json") o.jsonOut = true;
 		else if (a == "--validation") o.validation = true;

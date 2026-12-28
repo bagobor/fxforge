@@ -25,6 +25,9 @@ if(EMSCRIPTEN)
 	# catch: WebAssembly's exception handling in every object file.
 	add_compile_options(-fwasm-exceptions)
 	add_link_options(-fwasm-exceptions)
+	# Four lanes for the particle solver. Safari has them since 16.4, the
+	# other browsers since 2021.
+	add_compile_options(-msimd128)
 	# No C++ modules here; the scanner would run without the --use-port
 	# flags and miss the ports' headers.
 	set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
@@ -84,6 +87,7 @@ add_library(fxcore STATIC
 	src/core/serialize.h src/core/serialize.cpp
 	src/core/random.h
 	src/core/particles.h src/core/particles.cpp
+	src/core/particle_solver.h src/core/particle_solver.cpp
 	src/core/bake.h src/core/bake.cpp
 	src/core/model.h src/core/model.cpp
 	src/core/assets.h src/core/assets.cpp
@@ -156,6 +160,7 @@ if(FXFORGE_BUILD_TESTS)
 		tests/curve_test.cpp
 		tests/effect_test.cpp
 		tests/particles_test.cpp
+		tests/particle_solver_test.cpp
 		tests/model_test.cpp
 		tests/player_test.cpp
 		tests/decal_test.cpp
@@ -184,7 +189,9 @@ if(FXFORGE_BUILD_TESTS)
 		COMMAND fxtool validate
 			samples/effects/arcane_burst.fxeffect samples/effects/fire_fountain.fxeffect
 			samples/effects/fireball.fxeffect samples/effects/gravity_well.fxeffect
-			samples/effects/tentacle_summon.fxeffect
+			samples/effects/tentacle_summon.fxeffect samples/effects/rockfall.fxeffect
+			samples/effects/water_pour.fxeffect samples/effects/flame.fxeffect
+			samples/effects/smoke.fxeffect
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	add_test(NAME fxtool_mcp
 		COMMAND ${CMAKE_COMMAND} -DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -277,10 +284,14 @@ if(FXFORGE_BUILD_EDITOR)
 	fx_cook(fx fx.slang)
 	fx_cook(fx_single fx.slang -DFX_NO_MULTIVIEW)
 	fx_cook(blit blit.slang)
+	fx_cook(sim sim.slang)
+	fx_cook(fluid fluid.slang)
 
 	add_library(fxrender STATIC
 		src/render/vk_context.h src/render/vk_context.cpp
 		src/render/vk_utils.h src/render/vk_utils.cpp
+		src/render/gpu_particles.h src/render/gpu_particles.cpp
+		src/render/fluid_surface.h src/render/fluid_surface.cpp
 		src/render/renderer3d.h src/render/renderer3d.cpp
 		src/render/viewport_renderer.h src/render/viewport_renderer.cpp
 		src/render/camera.h

@@ -30,6 +30,8 @@ public:
 		f.camera = frame.camera;
 		f.aspect = float(std::max(frame.rect.extent.width, 1u)) / float(std::max(frame.rect.extent.height, 1u));
 		f.lines = frame.lines;
+		f.extent = frame.rect.extent;
+		f.background = frame.background;
 		f.grid = frame.grid ? GridLines::Full : GridLines::None;
 		m_r3d.prepare(f);
 	}
@@ -37,6 +39,7 @@ public:
 	void record(VkCommandBuffer cmd) override { m_r3d.record(cmd, m_rect, &m_background); }
 
 	size_t drawCalls() const override { return m_r3d.drawCalls(); }
+	bool solvesParticles() const override { return m_r3d.solvesParticles(); }
 
 private:
 	Renderer3D m_r3d;

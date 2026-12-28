@@ -40,6 +40,7 @@ FX_ENUM_IO(TrackType)
 FX_ENUM_IO(EmitterShape)
 FX_ENUM_IO(EmitDirection)
 FX_ENUM_IO(ParticleOrient)
+FX_ENUM_IO(ParticleSimulation)
 FX_ENUM_IO(ParticleShading)
 FX_ENUM_IO(FlipbookMode)
 FX_ENUM_IO(ForceKind)
@@ -127,6 +128,43 @@ Track& Effect::addTrack(TrackType type, const std::string& name)
 	t.blend = type == TrackType::Mesh || type == TrackType::Decal ? BlendMode::Alpha : BlendMode::Additive;
 	tracks.push_back(std::move(t));
 	return tracks.back();
+}
+
+Track& Effect::addParticles(ParticleSimulation simulation, const std::string& name)
+{
+	Track& t = addTrack(TrackType::Particles, name);
+	if (simulation == ParticleSimulation::Free) return t;
+	if (name.empty()) t.name = std::string(toString(simulation)) + " " + std::to_string(t.id);
+	t.blend = BlendMode::Alpha;
+	EmitterParams& e = std::get<ParticleTrackData>(t.data).emitter;
+	e.simulation = simulation;
+	e.gravity = Vec3Curve(glm::vec3(0.f, -9.8f, 0.f));
+	e.drag = FloatCurve(0.f);
+	e.lifeMin = FloatCurve(4.f);
+	e.lifeMax = FloatCurve(5.f);
+	e.shading = ParticleShading::Lit;
+	if (simulation == ParticleSimulation::Dynamic) {
+		e.physics.radius = 0.06f;
+		e.rate = FloatCurve(80.f);
+		e.radius = FloatCurve(0.25f);
+		e.speedMin = FloatCurve(0.5f);
+		e.speedMax = FloatCurve(1.5f);
+		e.sizeOverLife.keys = { { 0.f, 0.14f }, { 0.9f, 0.14f }, { 1.f, 0.f } };
+		e.sizeRandom = 0.1f;
+		e.colorOverLife = ColorCurve(glm::vec4(0.95f, 0.6f, 0.25f, 1.f));
+	} else {
+		// as much as leaves the mouth at this speed, so that it pours and does not burst
+		e.physics.radius = 0.035f;
+		e.physics.surface = true;
+		e.rate = FloatCurve(500.f);
+		e.radius = FloatCurve(0.15f);
+		e.coneAngle = FloatCurve(3.f);
+		e.speedMin = e.speedMax = FloatCurve(2.5f);
+		e.sizeOverLife.keys = { { 0.f, 0.13f }, { 0.9f, 0.13f }, { 1.f, 0.f } };
+		e.sizeRandom = 0.1f;
+		e.colorOverLife = ColorCurve(glm::vec4(0.12f, 0.5f, 0.8f, 0.4f));
+	}
+	return t;
 }
 
 Track* Effect::duplicate(uint32_t id)

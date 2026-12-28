@@ -1,0 +1,745 @@
+{
+  "format": "fxforge.effect",
+  "version": 1,
+  "name": "Water pour",
+  "duration": 7.0,
+  "loop": true,
+  "background": [
+    0.07,
+    0.075,
+    0.09
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "tank frame",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0.05,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/tank.glb",
+        "loop": true
+      }
+    },
+    {
+      "id": 2,
+      "name": "spout pipe",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          -0.62,
+          1.76,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/spout.glb",
+        "loop": true
+      }
+    },
+    {
+      "id": 3,
+      "name": "boulder",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        0.3,
+        0.29,
+        0.28,
+        1.0
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0.41,
+          0.3,
+          0
+        ],
+        "rotation": [
+          0,
+          40,
+          0
+        ],
+        "scale": [
+          0.72,
+          0.72,
+          0.72
+        ]
+      },
+      "data": {
+        "model": "../models/rock.glb",
+        "loop": true
+      }
+    },
+    {
+      "id": 4,
+      "name": "water (fluid)",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          -0.72,
+          1.8,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          -112
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 800,
+            "keys": [
+              [
+                0,
+                800,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "cone",
+          "radius": 0.1,
+          "coneAngle": 2,
+          "lifeMin": 9,
+          "lifeMax": 9,
+          "speedMin": 3.0,
+          "speedMax": 3.2,
+          "gravity": [
+            0,
+            -9.8,
+            0
+          ],
+          "drag": 0.0,
+          "texture": "dot",
+          "seed": 4,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.25,
+                1,
+                "linear"
+              ],
+              [
+                5.0,
+                1,
+                "linear"
+              ],
+              [
+                5.3,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "maxParticles": 4096,
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeOverLife": {
+            "value": 0.14,
+            "keys": [
+              [
+                0,
+                0.14,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.2,
+          "colorOverLife": {
+            "value": [
+              0.42,
+              0.74,
+              0.82,
+              0.3
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.42,
+                  0.74,
+                  0.82,
+                  0.3
+                ],
+                "linear"
+              ],
+              [
+                0.045,
+                [
+                  0.6,
+                  0.86,
+                  0.92,
+                  0.4
+                ],
+                "linear"
+              ],
+              [
+                0.1,
+                [
+                  0.12,
+                  0.53,
+                  0.68,
+                  0.34
+                ],
+                "linear"
+              ],
+              [
+                0.25,
+                [
+                  0.025,
+                  0.35,
+                  0.54,
+                  0.31
+                ],
+                "linear"
+              ],
+              [
+                0.6,
+                [
+                  0.011,
+                  0.25,
+                  0.45,
+                  0.3
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "velocity",
+          "stretch": 0.06,
+          "shading": "lit",
+          "emissive": 0.28,
+          "collide": true,
+          "simulation": "fluid",
+          "physics": {
+            "radius": 0.03,
+            "viscosity": 0.08,
+            "cohesion": 0.4,
+            "substeps": 2,
+            "iterations": 4,
+            "surface": true,
+            "smoothing": 0.7
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "spray",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.45,
+      "end": 5.6,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0.5,
+          0.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 170,
+            "keys": [
+              [
+                0,
+                170,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "cone",
+          "radius": 0.16,
+          "coneAngle": 55,
+          "lifeMin": 0.35,
+          "lifeMax": 0.7,
+          "speedMin": 1.0,
+          "speedMax": 2.8,
+          "gravity": [
+            0,
+            -9.8,
+            0
+          ],
+          "drag": 0.3,
+          "texture": "dot",
+          "seed": 9,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.2,
+                1,
+                "linear"
+              ],
+              [
+                4.5,
+                1,
+                "linear"
+              ],
+              [
+                4.8,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "maxParticles": 300,
+          "spinMin": 0,
+          "spinMax": 0,
+          "sizeOverLife": {
+            "value": 0.034,
+            "keys": [
+              [
+                0,
+                0.034,
+                "linear"
+              ],
+              [
+                1,
+                0.018,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.5,
+          "colorOverLife": {
+            "value": [
+              0.8,
+              0.95,
+              1.0,
+              0.9
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.8,
+                  0.95,
+                  1.0,
+                  0.9
+                ],
+                "linear"
+              ],
+              [
+                0.7,
+                [
+                  0.6,
+                  0.85,
+                  1.0,
+                  0.7
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.5,
+                  0.8,
+                  1.0,
+                  0.0
+                ],
+                "linear"
+              ]
+            ]
+          },
+          "orient": "velocity",
+          "stretch": 0.03,
+          "collide": true
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "mist",
+      "type": "particles",
+      "enabled": true,
+      "solo": false,
+      "start": 0.5,
+      "end": 6.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "screen",
+      "transform": {
+        "position": [
+          0.5,
+          0.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "emitter": {
+          "rate": {
+            "value": 9,
+            "keys": [
+              [
+                0,
+                9,
+                "linear"
+              ]
+            ]
+          },
+          "shape": "sphere",
+          "radius": 0.22,
+          "coneAngle": 25,
+          "lifeMin": 0.8,
+          "lifeMax": 1.4,
+          "speedMin": 0.05,
+          "speedMax": 0.25,
+          "gravity": [
+            0,
+            0.12,
+            0
+          ],
+          "drag": 0.8,
+          "texture": "glow",
+          "seed": 12,
+          "rateScale": {
+            "value": 0,
+            "keys": [
+              [
+                0,
+                0,
+                "linear"
+              ],
+              [
+                0.3,
+                1,
+                "linear"
+              ],
+              [
+                4.4,
+                1,
+                "linear"
+              ],
+              [
+                4.8,
+                0,
+                "linear"
+              ]
+            ]
+          },
+          "maxParticles": 40,
+          "spinMin": -20,
+          "spinMax": 20,
+          "sizeOverLife": {
+            "value": 0.25,
+            "keys": [
+              [
+                0,
+                0.25,
+                "linear"
+              ],
+              [
+                1,
+                0.7,
+                "linear"
+              ]
+            ]
+          },
+          "sizeRandom": 0.3,
+          "colorOverLife": {
+            "value": [
+              0.7,
+              0.88,
+              1.0,
+              0.0
+            ],
+            "keys": [
+              [
+                0,
+                [
+                  0.7,
+                  0.88,
+                  1.0,
+                  0.0
+                ],
+                "linear"
+              ],
+              [
+                0.25,
+                [
+                  0.7,
+                  0.88,
+                  1.0,
+                  0.22
+                ],
+                "linear"
+              ],
+              [
+                1,
+                [
+                  0.7,
+                  0.88,
+                  1.0,
+                  0.0
+                ],
+                "linear"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "tank panes",
+      "type": "mesh",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "alpha",
+      "transform": {
+        "position": [
+          0,
+          0.05,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "model": "../models/tank_glass.glb",
+        "loop": true,
+        "glass": 0.92
+      }
+    },
+    {
+      "id": 8,
+      "name": "tank walls",
+      "type": "collider",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0,
+          2.05,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "shape": "box",
+        "size": [
+          1.6,
+          4.0,
+          0.9
+        ],
+        "inside": true,
+        "bounce": 0.0,
+        "friction": 0.05
+      }
+    },
+    {
+      "id": 9,
+      "name": "boulder collider",
+      "type": "collider",
+      "enabled": true,
+      "solo": false,
+      "start": 0.0,
+      "end": 7.0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "weight": 1.0,
+      "tint": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "blend": "additive",
+      "transform": {
+        "position": [
+          0.41,
+          0.3,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "data": {
+        "shape": "sphere",
+        "radius": 0.3,
+        "bounce": 0.0,
+        "friction": 0.05
+      }
+    }
+  ],
+  "nextId": 10
+}

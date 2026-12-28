@@ -9,6 +9,7 @@ import math
 import os
 import random
 import struct
+import zlib
 import sys
 import wave
 
@@ -219,10 +220,8 @@ def shard(path):
     g.save(path)
 
 
-def orb(path):
-    """A sphere of radius 0.5 with smooth normals."""
-    g = Gltf()
-    seg, rings, r = 32, 16, 0.5
+def sphere(g, name, r, mat, seg=48, rings=24):
+    """A sphere node with smooth normals; its texture runs from the top (v 0) to the bottom."""
     pos, nrm, uv, idx = [], [], [], []
     for j in range(rings + 1):
         v = j / rings
@@ -238,8 +237,257 @@ def orb(path):
         for k in range(seg):
             i = j * (seg + 1) + k
             idx += [i, i + 1, i + seg + 2, i, i + seg + 2, i + seg + 1]
-    mat = g.material("orb", (0.16, 0.2, 0.34, 1.0), emissive=(0.02, 0.05, 0.12))
-    g.node("orb", mesh=g.mesh("orb", pos, nrm, uv, idx, mat))
+    g.node(name, mesh=g.mesh(name, pos, nrm, uv, idx, mat))
+
+
+def orb(path):
+    """A sphere of radius 0.5 with smooth normals."""
+    g = Gltf()
+    sphere(g, "orb", 0.5, g.material("orb", (0.16, 0.2, 0.34, 1.0), emissive=(0.02, 0.05, 0.12)), 32, 16)
+    g.save(path)
+
+
+def lathe(g, name, profile, mat, seg=48):
+    """A mesh turned round Y from (radius, height) points; the outside is to the right of the way they run."""
+    pos, nrm, uv, idx = [], [], [], []
+    for (r0, y0), (r1, y1) in zip(profile, profile[1:]):
+        n = norm((y0 - y1, r1 - r0, 0))
+        base = len(pos)
+        for k in range(seg + 1):
+            a = 2 * math.pi * k / seg
+            c, s = math.cos(a), math.sin(a)
+            for r, y, v in ((r0, y0, 0.0), (r1, y1, 1.0)):
+                pos.append((r * c, y, r * s))
+                nrm.append((-n[0] * c, -n[1], -n[0] * s))
+                uv.append((k / seg, v))
+        for k in range(seg):
+            i = base + 2 * k
+            idx += [i, i + 2, i + 3, i, i + 3, i + 1]
+    return g.mesh(name, pos, nrm, uv, idx, mat)
+
+
+def brazier(path):
+    """An iron bowl on a foot, 0.34 high, its mouth 0.36 across the radius."""
+    g = Gltf()
+    iron = g.material("iron", (0.13, 0.125, 0.13, 1.0), double_sided=True)
+    g.node("brazier", mesh=lathe(g, "brazier", [
+        (0.0, 0.16), (0.16, 0.17), (0.28, 0.24), (0.325, 0.325), (0.345, 0.34), (0.385, 0.34), (0.395, 0.325),
+        (0.385, 0.305), (0.36, 0.3), (0.32, 0.2), (0.2, 0.115), (0.09, 0.095), (0.07, 0.07), (0.09, 0.045),
+        (0.22, 0.03), (0.24, 0.015), (0.24, 0.0)], iron))
+    g.save(path)
+
+
+def coals(path):
+    """A heap of lumps for the brazier: dark on top, glowing in between."""
+    g = Gltf()
+    rnd = random.Random(4)
+    dark = g.material("coal", (0.05, 0.04, 0.04, 1.0), emissive=(0.10, 0.015, 0.002))
+    hot = g.material("hot coal", (0.2, 0.05, 0.02, 1.0), emissive=(1.0, 0.3, 0.05))
+    lumps = {dark: [], hot: []}
+    for k in range(46):
+        r = 0.27 * math.sqrt((k + 0.5) / 46)
+        a = k * 2.39996
+        size = rnd.uniform(0.04, 0.062)
+        centre = (r * math.cos(a), 0.235 + 0.035 * (1 - r / 0.27) + rnd.uniform(-0.012, 0.012), r * math.sin(a))
+        dirs = [(1, 0, 0), (0, 0, 1), (-1, 0, 0), (0, 0, -1)]
+        turn, tilt = rnd.uniform(0, 6.28), rnd.uniform(-0.5, 0.5)
+
+        def corner(d):
+            s = size * rnd.uniform(0.75, 1.15)
+            x, y, z = d[0] * math.cos(turn) - d[2] * math.sin(turn), d[1], d[0] * math.sin(turn) + d[2] * math.cos(turn)
+            x, y = x * math.cos(tilt) - y * math.sin(tilt), x * math.sin(tilt) + y * math.cos(tilt)
+            return (centre[0] + x * s, centre[1] + y * s * 0.8, centre[2] + z * s)
+        ring, top, bottom = [corner(d) for d in dirs], corner((0, 1, 0)), corner((0, -1, 0))
+        out = lumps[hot if rnd.random() < 0.45 else dark]
+        for i in range(4):
+            p, q = ring[i], ring[(i + 1) % 4]
+            out += [(p, top, q), (q, bottom, p)]
+    for mat, name in ((dark, "dark"), (hot, "hot")):
+        pos, nrm, uv, idx = flat_mesh(lumps[mat])
+        g.node(name, mesh=g.mesh(name, pos, nrm, uv, idx, mat))
+    g.save(path)
+
+
+def png(width, height, texel):
+    """An RGBA PNG; texel(x, y) gives four numbers in 0..1."""
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for x in range(width):
+            raw += bytes(int(min(max(c, 0.0), 1.0) * 255 + 0.5) for c in texel(x, y))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+
+
+def orb_heat(path):
+    """The glow of an orb heated from below: a shell to add over orb.glb, hottest at the bottom."""
+    g = Gltf()
+
+    def texel(x, y):
+        v = (y + 0.5) / 64
+        a = 2 * math.pi * x / 64
+        # uneven, and the same at both ends of the seam
+        v += 0.035 * math.sin(3 * a + 1.0) + 0.02 * math.sin(7 * a + 2.5)
+        h = min(max((v - 0.15) / 0.85, 0.0), 1.0)
+        return (h ** 1.6, 0.5 * h ** 2.3, 0.14 * h ** 3.5, 1.0)
+    img = g.view(png(64, 64, texel))
+    g.j["images"] = [{"bufferView": img, "mimeType": "image/png"}]
+    g.j["textures"] = [{"source": 0}]
+    mat = g.material("heat", (1, 1, 1, 1))
+    g.j["materials"][mat]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    sphere(g, "heat", 0.503, mat)
+    g.save(path)
+
+
+def rock(path):
+    """A lump of broken stone about one unit across, flat shaded: a mesh to use as a particle."""
+    g = Gltf()
+    rnd = random.Random(11)
+    # planes cut from a ball: every corner of a subdivided octahedron is pulled in to the nearest cut
+    cuts = []
+    for k in range(13):
+        y = 1 - 2 * (k + 0.5) / 13
+        a = k * 2.39996
+        s = math.sqrt(1 - y * y)
+        n = norm((s * math.cos(a) + rnd.uniform(-0.25, 0.25), y + rnd.uniform(-0.25, 0.25),
+                  s * math.sin(a) + rnd.uniform(-0.25, 0.25)))
+        cuts.append((n, rnd.uniform(0.34, 0.45)))
+
+    def place(d):
+        r = 0.56
+        for n, h in cuts:
+            along = sum(n[i] * d[i] for i in range(3))
+            if along > 1e-3:
+                r = min(r, h / along)
+        return (d[0] * r * 1.12, d[1] * r * 0.86, d[2] * r)
+    dirs = [(1, 0, 0), (0, 0, 1), (-1, 0, 0), (0, 0, -1)]
+    faces = []
+    for k in range(4):
+        a, b = dirs[k], dirs[(k + 1) % 4]
+        faces += [(a, (0, 1, 0), b), (b, (0, -1, 0), a)]
+    mid = lambda a, b: norm(tuple(a[i] + b[i] for i in range(3)))
+    for _ in range(2):
+        faces = [t for a, b, c in faces for ab, bc, ca in ((mid(a, b), mid(b, c), mid(c, a)),)
+                 for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))]
+    pos, nrm, uv, idx = flat_mesh([tuple(place(d) for d in f) for f in faces])
+    g.node("rock", mesh=g.mesh("rock", pos, nrm, uv, idx, g.material("rock", (1.0, 1.0, 1.0, 1.0))))
+    g.save(path)
+
+
+def plinth(path):
+    """A worn block of stone with a chipped lip, 1 x 1 x 1 on the floor."""
+    g = Gltf()
+    rnd = random.Random(5)
+    tris = []
+
+    def course(y0, y1, half, wear):
+        n = 7
+        def edge(y, inset):
+            out = []
+            for side in range(4):
+                for k in range(n):
+                    t = -1 + 2 * k / n
+                    x, z = ((t, -1), (1, t), (-t, 1), (-1, -t))[side]
+                    r = half - inset - rnd.uniform(0, wear)
+                    out.append((x * r, y, z * r))
+            return out
+        low, a, b, top = edge(y0, 0.012), edge(y0 + 0.02, 0), edge(y1 - 0.03, 0), edge(y1, 0.025)
+        for lo, hi in ((low, a), (a, b), (b, top)):
+            for k in range(len(lo)):
+                j = (k + 1) % len(lo)
+                tris.extend([(lo[k], hi[k], hi[j]), (lo[k], hi[j], lo[j])])
+        for k in range(len(top)):
+            tris.append((top[k], (0, y1, 0), top[(k + 1) % len(top)]))
+    course(0.0, 0.34, 0.5, 0.012)
+    course(0.34, 0.68, 0.485, 0.014)
+    course(0.68, 1.0, 0.5, 0.02)
+    pos, nrm, uv, idx = flat_mesh(tris)
+    g.node("plinth", mesh=g.mesh("plinth", pos, nrm, uv, idx, g.material("stone", (0.2, 0.19, 0.185, 1.0))))
+    g.save(path)
+
+
+def box_tris(lo, hi):
+    """The twelve triangles of an axis-aligned box, facing out."""
+    c = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return [t for a, b, d, e in quads for t in ((c[a], c[b], c[d]), (c[a], c[d], c[e]))]
+
+
+def tank(path):
+    """The frame of a glass tank, 1.6 x 0.9 inside and 0.95 high: a plate, posts and a rim."""
+    g = Gltf()
+    x, z, t, top = 0.8, 0.45, 0.035, 0.95
+    tris = box_tris((-x - 0.07, -0.05, -z - 0.07), (x + 0.07, -0.004, z + 0.07))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            a, b = sx * (x + 0.005), sz * (z + 0.005)
+            tris += box_tris((min(a, a + sx * t), -0.004, min(b, b + sz * t)),
+                             (max(a, a + sx * t), top, max(b, b + sz * t)))
+    for s in (-1, 1):
+        a, b = s * (z + 0.005), s * (x + 0.005)
+        tris += box_tris((-x - 0.04, top, min(a, a + s * t)), (x + 0.04, top + t, max(a, a + s * t)))
+        tris += box_tris((min(b, b + s * t), top, -z - 0.005), (max(b, b + s * t), top + t, z + 0.005))
+    pos, nrm, uv, idx = flat_mesh(tris)
+    g.node("tank", mesh=g.mesh("tank", pos, nrm, uv, idx, g.material("steel", (0.16, 0.17, 0.18, 1.0))))
+    g.save(path)
+
+
+def tank_glass(path):
+    """The four panes of tank.glb, for a mesh track with `glass`."""
+    g = Gltf()
+    x, z, t, top = 0.8, 0.45, 0.02, 0.95
+    tris = []
+    for s in (-1, 1):
+        a, b = s * (z + 0.01), s * (x + 0.01)
+        tris += box_tris((-x, 0.0, min(a, a + s * t)), (x, top, max(a, a + s * t)))
+        tris += box_tris((min(b, b + s * t), 0.0, -z), (max(b, b + s * t), top, z))
+    pos, nrm, uv, idx = flat_mesh(tris)
+    g.node("panes", mesh=g.mesh("panes", pos, nrm, uv, idx, g.material("glass", (0.8, 0.92, 0.95, 1.0))))
+    g.save(path)
+
+
+def spout(path):
+    """A standing copper pipe, 1.75 high, that bends over and ends in a mouth at the origin, facing 22 degrees down from +X."""
+    g = Gltf()
+    down, bend, reach = math.radians(22), 0.34, 0.16
+    # the middle line, back from the mouth: straight, round the bend, down to the floor
+    out = (math.cos(down), -math.sin(down))
+    top = (-reach * out[0], -reach * out[1])
+    hub = (top[0] - bend * math.sin(down), top[1] - bend * math.cos(down))
+    foot = hub[0] - bend
+    line = [((foot, -1.75), (0, 1)), ((foot, hub[1]), (0, 1))]
+    for k in range(1, 17):
+        a = (math.pi / 2 + down) * k / 16
+        line.append(((hub[0] - bend * math.cos(a), hub[1] + bend * math.sin(a)), (math.sin(a), math.cos(a))))
+    seg, pos, nrm, uv, idx = 32, [], [], [], []
+
+    def skin(rings):
+        """Joins rings (centre, direction, radius) in turn; the outside is to the left of the way they run."""
+        for (p0, d0, r0), (p1, d1, r1) in zip(rings, rings[1:]):
+            step = (p1[0] - p0[0]) * d0[0] + (p1[1] - p0[1]) * d0[1]
+            flat = norm((step, r0 - r1, 0))
+            base = len(pos)
+            for k in range(seg + 1):
+                a = 2 * math.pi * k / seg
+                for p, d, r in ((p0, d0, r0), (p1, d1, r1)):
+                    n = (-d[1] * math.cos(a), d[0] * math.cos(a), math.sin(a))
+                    pos.append((p[0] + n[0] * r, p[1] + n[1] * r, n[2] * r))
+                    nrm.append((n[0] * flat[0] + d[0] * flat[1], n[1] * flat[0] + d[1] * flat[1], n[2] * flat[0]))
+                    uv.append((k / seg, 0.0))
+            for k in range(seg):
+                i = base + 2 * k
+                idx.extend([i, i + 2, i + 3, i, i + 3, i + 1])
+    at = lambda s: (out[0] * s, out[1] * s)
+    skin([(p, d, 0.145) for p, d in line] + [(at(-0.08), out, 0.145), (at(-0.08), out, 0.172), (at(0.0), out, 0.172),
+                                             (at(0.0), out, 0.135), (at(-0.3), out, 0.13)])
+    for y, r in ((-1.75, 0.26), (-0.95, 0.178)):
+        skin([((foot, y), (0, 1), 0.14), ((foot, y), (0, 1), r), ((foot, y + 0.05), (0, 1), r),
+              ((foot, y + 0.05), (0, 1), 0.14)])
+    g.node("spout", mesh=g.mesh("spout", pos, nrm, uv, idx,
+                                g.material("copper", (0.42, 0.19, 0.11, 1.0), double_sided=True)))
     g.save(path)
 
 
@@ -1120,6 +1368,246 @@ def effects(dirpath):
         {"time": 2.6, "name": "impact", "payload": "damage=60;radius=2.0"}]})
     e.save(os.path.join(dirpath, "fireball.fxeffect"))
 
+    # 6. Rockfall: dynamic particles. They push each other, so they heap up on
+    # the block and spill down its sides instead of passing through one another.
+    # They fall glowing and cool as they lie, so the fresh ones stand out.
+    # Cutout blending writes depth, which lets stones that touch cut into each
+    # other cleanly.
+    D = 7.0
+    e = EffectBuilder("Rockfall", D, background=(0.06, 0.06, 0.07))
+    falling = keys((0, 1), (4.0, 1), (4.5, 0))
+    e.track("mesh", "block", 0.0, D, {"model": "../models/plinth.glb", "emissive": 0.0},
+            blend="alpha", scale=(1.3, 0.7, 1.3))
+    e.track("particles", "rocks (dynamic)", 0.0, D,
+            {"emitter": emitter(rate=150, rateScale=falling, maxParticles=1500, shape="cone",
+                                radius=0.36, coneAngle=5, speedMin=2.2, speedMax=2.8,
+                                lifeMin=8, lifeMax=8, gravity=[0, -9.8, 0], drag=0.0, spinMin=-260, spinMax=260,
+                                spinOverLife=keys((0, 1), (0.1, 0.6), (0.16, 0)),
+                                sizeOverLife=keys((0, 0.17)), sizeRandom=0.35,
+                                colorOverLife=keys((0, (0.95, 0.5, 0.15, 1)), (0.09, (0.85, 0.27, 0.06, 1)),
+                                                   (0.2, (0.48, 0.1, 0.035, 1)), (0.34, (0.2, 0.1, 0.08, 1)),
+                                                   (0.6, (0.17, 0.155, 0.15, 1))),
+                                mesh="../models/rock.glb", shading="lit", emissive=0.3, collide=True,
+                                simulation="dynamic",
+                                physics={"radius": 0.065, "friction": 0.9, "bounce": 0.05,
+                                         "substeps": 3, "iterations": 4},
+                                seed=8)},
+            blend="cutout", position=(0, 3.0, 0), rotation=(180, 0, 0))
+    e.track("particles", "trail", 0.0, D,
+            {"emitter": emitter(rate=22, rateScale=falling, shape="cone", radius=0.3, coneAngle=8,
+                                speedMin=1.5, speedMax=3.5, lifeMin=0.7, lifeMax=1.3, gravity=[0, -3.0, 0], drag=1.0,
+                                turbulence=1.2, spinMin=-40, spinMax=40, sizeOverLife=keys((0, 0.45, "smooth"), (1, 1.1)),
+                                colorOverLife=keys((0, (0.4, 0.2, 0.1, 0)), (0.3, (0.34, 0.2, 0.14, 0.14)),
+                                                   (1, (0.16, 0.14, 0.14, 0))),
+                                texture="puffs", flipMode="life", softEdge=0.7, shading="lit", collide=False, seed=6)},
+            blend="alpha", position=(0, 3.0, 0), rotation=(180, 0, 0))
+    e.track("particles", "sparks", 0.6, D,
+            {"emitter": emitter(rate=130, rateScale=falling, shape="hemisphere", radius=0.3, speedMin=1.5, speedMax=5.0,
+                                lifeMin=0.3, lifeMax=0.9, gravity=[0, -7, 0], drag=0.5,
+                                sizeOverLife=keys((0, 0.05), (1, 0.012)),
+                                colorOverLife=keys((0, (1, 0.8, 0.4, 1)), (0.5, (1, 0.4, 0.1, 1)), (1, (0.7, 0.1, 0.02, 0))),
+                                orient="velocity", stretch=0.05, texture="spark", collide=True, seed=5)},
+            position=(0, 0.85, 0))
+    e.track("particles", "dust", 0.65, D,
+            {"emitter": emitter(rate=46, rateScale=falling, shape="ring", radius=0.75, coneAngle=12, speedMin=0.4,
+                                speedMax=1.3, lifeMin=1.2, lifeMax=2.4, gravity=[0, 0.15, 0], drag=1.4, turbulence=0.5,
+                                spinMin=-25, spinMax=25, sizeOverLife=keys((0, 0.4, "smooth"), (0.3, 1.0, "smooth"), (1, 1.9)),
+                                colorOverLife=keys((0, (0.4, 0.3, 0.24, 0)), (0.15, (0.42, 0.35, 0.3, 0.26)),
+                                                   (1, (0.3, 0.28, 0.27, 0))),
+                                texture="puffs", flipMode="life", softEdge=0.7, shading="lit", collide=False, seed=3)},
+            blend="alpha", fade=(0.1, 1.0), position=(0, 0.1, 0))
+    # the light the hot heap throws: on the floor round the block, and in the air
+    heat = keys((0, (1.0, 0.36, 0.1, 0)), (0.12, (1.0, 0.36, 0.1, 0.1)), (0.3, (1.0, 0.36, 0.1, 0.4)),
+                (0.6, (1.0, 0.34, 0.09, 0.65)), (0.72, (1.0, 0.28, 0.07, 0.5)), (1, (0.9, 0.18, 0.03, 0.05)))
+    for name, orient, size, at in (("floor glow", "horizontal", 6.0, (0, 0.02, 0)), ("halo", "camera", 3.6, (0, 1.0, 0))):
+        e.track("particles", name, 0.0, D,
+                {"emitter": emitter(rate=0, burstCount=1, maxParticles=1, shape="point", speedMin=0, speedMax=0,
+                                    lifeMin=D, lifeMax=D, gravity=[0, 0, 0], drag=0.0, spinMin=0, spinMax=0,
+                                    sizeOverLife=keys((0, size)), sizeRandom=0.0,
+                                    colorOverLife=heat, orient=orient, texture="glow", collide=False, forceScale=0.0, seed=2)},
+                blend="screen", position=at)
+    e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.1, "friction": 0.9})
+    e.track("collider", "block collider", 0.0, D,
+            {"shape": "box", "size": [1.3, 0.7, 1.3], "bounce": 0.08, "friction": 0.9}, position=(0, 0.35, 0))
+    e.save(os.path.join(dirpath, "rockfall.fxeffect"))
+
+    # 7. Water pour: fluid particles from a spout, held by the inside of a box
+    # that a glass tank shows. They keep their volume, so the tank fills up
+    # and the surface levels out. Surface tension (cohesion) holds the stream
+    # together, and the water is pale while it falls and deep once it lies still.
+    # It is drawn as one surface; its low alpha lets the boulder show through.
+    D = 7.0
+    e = EffectBuilder("Water pour", D)
+    pour = keys((0, 0), (0.25, 1), (5.0, 1), (5.3, 0))
+    e.track("mesh", "tank frame", 0.0, D, {"model": "../models/tank.glb", "loop": True}, blend="alpha",
+            position=(0, 0.05, 0))
+    e.track("mesh", "spout pipe", 0.0, D, {"model": "../models/spout.glb", "loop": True}, blend="alpha",
+            position=(-0.62, 1.76, 0))
+    e.track("mesh", "boulder", 0.0, D, {"model": "../models/rock.glb", "loop": True}, blend="alpha",
+            tint=(0.3, 0.29, 0.28, 1.0), position=(0.41, 0.3, 0), rotation=(0, 40, 0), scale=(0.72, 0.72, 0.72))
+    e.track("particles", "water (fluid)", 0.0, D,
+            {"emitter": emitter(rate=keys((0, 800)), rateScale=pour, maxParticles=4096, shape="cone",
+                                radius=0.1, coneAngle=2, speedMin=3.0, speedMax=3.2, lifeMin=9, lifeMax=9,
+                                gravity=[0, -9.8, 0], drag=0.0, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 0.14)), sizeRandom=0.2,
+                                colorOverLife=keys((0, (0.42, 0.74, 0.82, 0.3)), (0.045, (0.6, 0.86, 0.92, 0.4)),
+                                                   (0.1, (0.12, 0.53, 0.68, 0.34)), (0.25, (0.025, 0.35, 0.54, 0.31)),
+                                                   (0.6, (0.011, 0.25, 0.45, 0.3))),
+                                texture="dot", orient="velocity", stretch=0.06, shading="lit", emissive=0.28,
+                                collide=True, simulation="fluid",
+                                physics={"radius": 0.03, "viscosity": 0.08, "cohesion": 0.4, "substeps": 2, "iterations": 4,
+                                         "surface": True, "smoothing": 0.7},
+                                seed=4)},
+            blend="alpha", position=(-0.72, 1.8, 0), rotation=(0, 0, -112))
+    e.track("particles", "spray", 0.45, 5.6,
+            {"emitter": emitter(rate=keys((0, 170)), rateScale=keys((0, 0), (0.2, 1), (4.5, 1), (4.8, 0)),
+                                maxParticles=300, shape="cone", radius=0.16, coneAngle=55, speedMin=1.0, speedMax=2.8,
+                                lifeMin=0.35, lifeMax=0.7, gravity=[0, -9.8, 0], drag=0.3, spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 0.034), (1, 0.018)), sizeRandom=0.5,
+                                colorOverLife=keys((0, (0.8, 0.95, 1.0, 0.9)), (0.7, (0.6, 0.85, 1.0, 0.7)),
+                                                   (1, (0.5, 0.8, 1.0, 0.0))),
+                                texture="dot", orient="velocity", stretch=0.03, collide=True, seed=9)},
+            blend="alpha", position=(0.5, 0.6, 0))
+    e.track("particles", "mist", 0.5, 6.0,
+            {"emitter": emitter(rate=keys((0, 9)), rateScale=keys((0, 0), (0.3, 1), (4.4, 1), (4.8, 0)),
+                                maxParticles=40, shape="sphere", radius=0.22, speedMin=0.05, speedMax=0.25,
+                                lifeMin=0.8, lifeMax=1.4, gravity=[0, 0.12, 0], drag=0.8, spinMin=-20, spinMax=20,
+                                sizeOverLife=keys((0, 0.25), (1, 0.7)), sizeRandom=0.3,
+                                colorOverLife=keys((0, (0.7, 0.88, 1.0, 0.0)), (0.25, (0.7, 0.88, 1.0, 0.22)),
+                                                   (1, (0.7, 0.88, 1.0, 0.0))),
+                                texture="glow", seed=12)},
+            blend="screen", position=(0.5, 0.6, 0))
+    e.track("mesh", "tank panes", 0.0, D, {"model": "../models/tank_glass.glb", "loop": True, "glass": 0.92},
+            blend="alpha", position=(0, 0.05, 0))
+    e.track("collider", "tank walls", 0.0, D,
+            {"shape": "box", "size": [1.6, 4.0, 0.9], "inside": True, "bounce": 0.0, "friction": 0.05},
+            position=(0, 2.05, 0))
+    e.track("collider", "boulder collider", 0.0, D, {"shape": "sphere", "radius": 0.3, "bounce": 0.0, "friction": 0.05},
+            position=(0.41, 0.3, 0))
+    e.save(os.path.join(dirpath, "water_pour.fxeffect"))
+
+    # 8. Flame: a fluid that falls upwards. Its gravity is the lift of hot gas
+    # and its drag the air around it; surface tension draws it out into
+    # tongues, which the orb pushes aside as it swings through. As much is
+    # emitted as fits through the mouth, or it would burst there. Screen
+    # blending lets sheets pile up from red through orange to yellow without
+    # clipping to a flat white.
+    e = EffectBuilder("Flame", D, background=(0.03, 0.026, 0.03))
+    mouth = (0, 0.27, 0)
+    # The orb swings through the fire and back, across the default view; a
+    # shell of light on it turns to face the fire, and a little to the viewer.
+    across = math.radians(35)
+
+    def swing(y, w, *times):
+        at = lambda x: (round(x * math.cos(across), 4), y, round(-x * math.sin(across), 4))
+        return (keys(*((t, at(w if k % 2 else -w), "smooth") for t, k in zip(times, (0, 0, 1, 2, 2)))),
+                keys(*((t, (0, 65, -65) if k % 2 else (0, 5, 65), "smooth") for t, k in zip(times, (0, 0, 1, 2, 2)))))
+    orb_at, facing = swing(1.3, 1.1, 0, 0.5, 2.6, 4.7, D)
+    burning = keys((0, 0, "smooth"), (0.45, 1, "smooth"), (4.5, 1, "smooth"), (4.9, 0))
+    churn = dict(tilesX=4, tilesY=4)
+    halo = dict(shape="point", speedMin=0, speedMax=0, lifeMin=0.2, lifeMax=0.3, gravity=[0, 0, 0], drag=0,
+                spinMin=0, spinMax=0, sizeRandom=0.12, texture="glow", collide=False)
+    flicker = lambda r, g, b, a: keys((0, (r, g, b, 0)), (0.5, (r, g, b, a)), (1, (r, g, b, 0)))
+    e.track("mesh", "brazier", 0.0, D, {"model": "../models/brazier.glb"}, blend="alpha")
+    e.track("mesh", "coals", 0.0, D, {"model": "../models/coals.glb", "emissive": 1.4}, blend="alpha")
+    e.track("mesh", "orb", 0.0, D, {"model": "../models/orb.glb", "emissive": 0.0}, blend="alpha",
+            tint=(0.9, 0.62, 0.36, 1.0), position=orb_at, scale=(0.64, 0.64, 0.64))
+    e.track("mesh", "orb heat", 0.0, D, {"model": "../models/orb_heat.glb", "emissive": 0.0, "unlit": True},
+            weight=burning, position=orb_at, rotation=facing,
+            scale=(0.64, 0.64, 0.64))
+    e.track("particles", "floor light", 0.0, D,
+            {"emitter": emitter(rate=30, rateScale=burning, sizeOverLife=keys((0, 4.2)),
+                                colorOverLife=flicker(1.2, 0.42, 0.1, 0.13), orient="horizontal", seed=7, **halo)},
+            position=(0, 0.01, 0))
+    e.track("particles", "smoke", 0.5, D,
+            {"emitter": emitter(rate=26, rateScale=burning, shape="sphere", radius=0.16, direction="up", speedMin=0.9,
+                                speedMax=1.3, lifeMin=1.0, lifeMax=1.5, gravity=[0, 1.2, 0], drag=0.8, turbulence=1.6,
+                                spinMin=-40, spinMax=40, sizeOverLife=keys((0, 0.35, "smooth"), (1, 1.15)), sizeRandom=0.3,
+                                colorOverLife=keys((0, (0.3, 0.14, 0.07, 0)), (0.45, (0.16, 0.11, 0.09, 0.2)),
+                                                   (0.65, (0.12, 0.11, 0.11, 0.18)), (1, (0.1, 0.1, 0.11, 0))),
+                                erosionOverLife=keys((0, 0), (0.4, 0.15), (1, 0.9)), softEdge=0.4,
+                                texture="billow", flipMode="life", collide=False, seed=5, **churn)},
+            blend="alpha", position=(0, 1.6, 0))
+    e.track("particles", "halo", 0.0, D,
+            {"emitter": emitter(rate=30, rateScale=burning, sizeOverLife=keys((0, 3.4)),
+                                colorOverLife=flicker(1.1, 0.36, 0.08, 0.10), seed=8, **halo)},
+            position=(0, 0.95, 0))
+    e.track("particles", "flame (fluid)", 0.0, D,
+            {"emitter": emitter(rate=620, rateScale=burning, maxParticles=2000, shape="cone", radius=0.25, coneAngle=4,
+                                speedMin=0.9, speedMax=1.5, lifeMin=0.45, lifeMax=1.15, gravity=[0, 5.5, 0], drag=1.4,
+                                turbulence=2.4, orient="velocity", stretch=0.32, rotationMin=0, rotationMax=0,
+                                spinMin=0, spinMax=0,
+                                sizeOverLife=keys((0, 0.1, "smooth"), (0.12, 0.28, "smooth"), (0.45, 0.5, "smooth"), (1, 0.3)), sizeRandom=0.4,
+                                colorOverLife=keys((0, (1, 0.55, 0.2, 0)), (0.12, (1, 0.5, 0.15, 0.34)),
+                                                   (0.4, (1, 0.36, 0.07, 0.34)), (0.7, (0.9, 0.2, 0.025, 0.34)),
+                                                   (1, (0.5, 0.05, 0.0, 0))),
+                                erosionOverLife=keys((0, 0), (0.35, 0.05), (1, 0.8)), softEdge=0.5,
+                                texture="tongues", flipMode="loop", flipFps=22, collide=True, simulation="fluid",
+                                physics={"radius": 0.04, "viscosity": 0.08, "cohesion": 0.25, "substeps": 2,
+                                         "iterations": 3},
+                                seed=21, **churn)},
+            blend="screen", position=mouth)
+    e.track("particles", "embers", 0.2, D,
+            {"emitter": emitter(rate=48, rateScale=burning, shape="cone", radius=0.24, coneAngle=16, speedMin=1.0,
+                                speedMax=2.6, lifeMin=0.8, lifeMax=1.7, gravity=[0, 1.6, 0], drag=0.6, turbulence=7,
+                                sizeOverLife=keys((0, 0.05), (0.7, 0.035), (1, 0.0)),
+                                colorOverLife=keys((0, (1.8, 0.95, 0.35, 1)), (0.4, (1.6, 0.55, 0.12, 1)),
+                                                   (1, (1.2, 0.2, 0.03, 0))),
+                                orient="velocity", stretch=0.5, texture="spark", seed=6)},
+            position=(0, 0.35, 0))
+    e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.3, "friction": 0.3})
+    e.track("collider", "orb collider", 0.0, D, {"shape": "sphere", "radius": 0.33, "bounce": 0.0, "friction": 0.02},
+            position=orb_at)
+    e.track("sound", "burning", 0.0, 4.9, {"file": "../sounds/torch_wind.wav", "volume": 0.6, "pitch": 1.0, "loop": True},
+            fade=(0.4, 0.6))
+    e.save(os.path.join(dirpath, "flame.fxeffect"))
+
+    # 9. Smoke: the same with less lift, more drag and no surface tension. It
+    # keeps its volume, so it swells and rolls, and the orb leaves a wake in it.
+    # The coals light it from below: it leaves them orange, turns sooty, then
+    # pales. Its puffs carry no painted light, so all are lit from one side.
+    D = 8.0
+    e = EffectBuilder("Smoke", D, background=(0.05, 0.055, 0.07))
+    orb_at, facing = swing(1.5, 1.35, 0, 1.0, 3.1, 5.6, D)
+    smoking = keys((0, 0, "smooth"), (0.3, 1), (4.6, 1), (5.2, 0))
+    e.track("mesh", "brazier", 0.0, D, {"model": "../models/brazier.glb"}, blend="alpha")
+    e.track("mesh", "coals", 0.0, D, {"model": "../models/coals.glb", "emissive": 1.2}, blend="alpha")
+    e.track("mesh", "orb", 0.0, D, {"model": "../models/orb.glb", "emissive": 0.0}, blend="alpha",
+            tint=(0.9, 0.62, 0.36, 1.0), position=orb_at, scale=(0.8, 0.8, 0.8))
+    e.track("particles", "floor light", 0.0, D,
+            {"emitter": emitter(rate=30, rateScale=smoking, sizeOverLife=keys((0, 2.2)),
+                                colorOverLife=flicker(1.2, 0.4, 0.1, 0.08), orient="horizontal", seed=7, **halo)},
+            position=(0, 0.01, 0))
+    e.track("particles", "smoke (fluid)", 0.0, D,
+            {"emitter": emitter(rate=230, rateScale=smoking, maxParticles=2000, shape="cone", radius=0.24, coneAngle=4,
+                                speedMin=1.0, speedMax=1.4, lifeMin=1.8, lifeMax=2.9, gravity=[0, 2.0, 0], drag=1.4,
+                                turbulence=1.2, spinMin=-18, spinMax=18,
+                                sizeOverLife=keys((0, 0.26, "smooth"), (0.25, 0.65, "smooth"), (1, 1.35)), sizeRandom=0.4,
+                                colorOverLife=keys((0, (2.2, 0.8, 0.2, 0)), (0.05, (1.5, 0.5, 0.13, 0.7)),
+                                                   (0.13, (0.36, 0.2, 0.14, 0.8)), (0.25, (0.2, 0.18, 0.18, 0.8)),
+                                                   (0.6, (0.34, 0.34, 0.37, 0.6)), (1, (0.52, 0.53, 0.57, 0))),
+                                erosionOverLife=keys((0, 0), (0.5, 0.05), (1, 0.6)), softEdge=0.7,
+                                texture="puffs", flipMode="life", shading="lit", collide=True,
+                                simulation="fluid",
+                                physics={"radius": 0.06, "viscosity": 0.12, "substeps": 1, "iterations": 3},
+                                seed=22, **churn)},
+            blend="alpha", position=mouth)
+    e.track("particles", "coal glow", 0.0, D,
+            {"emitter": emitter(rate=30, rateScale=smoking, sizeOverLife=keys((0, 1.5)),
+                                colorOverLife=flicker(1.2, 0.4, 0.09, 0.14), seed=8, **halo)},
+            position=(0, 0.42, 0))
+    e.track("particles", "embers", 0.2, D,
+            {"emitter": emitter(rate=14, rateScale=smoking, shape="cone", radius=0.2, coneAngle=14, speedMin=0.9,
+                                speedMax=1.8, lifeMin=0.8, lifeMax=1.8, gravity=[0, 1.2, 0], drag=0.7, turbulence=5,
+                                sizeOverLife=keys((0, 0.045), (0.7, 0.03), (1, 0.0)),
+                                colorOverLife=keys((0, (1.8, 0.85, 0.3, 1)), (1, (1.2, 0.2, 0.03, 0))),
+                                orient="velocity", stretch=0.4, texture="spark", seed=6)},
+            position=(0, 0.35, 0))
+    e.track("collider", "floor", 0.0, D, {"shape": "plane", "bounce": 0.3, "friction": 0.3})
+    e.track("collider", "orb collider", 0.0, D, {"shape": "sphere", "radius": 0.42, "bounce": 0.0, "friction": 0.02},
+            position=orb_at)
+    e.save(os.path.join(dirpath, "smoke.fxeffect"))
+
 
 def main():
     for d in ("models", "sounds", "effects"):
@@ -1129,6 +1617,14 @@ def main():
     tentacle(os.path.join(ROOT, "models", "tentacle.glb"))
     shard(os.path.join(ROOT, "models", "shard.glb"))
     orb(os.path.join(ROOT, "models", "orb.glb"))
+    orb_heat(os.path.join(ROOT, "models", "orb_heat.glb"))
+    brazier(os.path.join(ROOT, "models", "brazier.glb"))
+    coals(os.path.join(ROOT, "models", "coals.glb"))
+    spout(os.path.join(ROOT, "models", "spout.glb"))
+    tank_glass(os.path.join(ROOT, "models", "tank_glass.glb"))
+    tank(os.path.join(ROOT, "models", "tank.glb"))
+    plinth(os.path.join(ROOT, "models", "plinth.glb"))
+    rock(os.path.join(ROOT, "models", "rock.glb"))
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))
     sparkle(os.path.join(ROOT, "sounds", "sparkle.wav"))

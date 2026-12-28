@@ -9,6 +9,8 @@
 #include "core/player.h"
 #include "render/camera.h"
 #include "render/line_vertex.h"
+#include "render/fluid_surface.h"
+#include "render/gpu_particles.h"
 #include "render/vk_context.h"
 
 #include <functional>
@@ -70,6 +72,8 @@ struct Renderer3DFrame {
 	/// Half the size of a ground square at y = 0 that writes depth only
 	/// (another renderer's ground); 0 for none.
 	float groundDepth = 0.f;
+	VkExtent2D extent{};	///< of the rectangle record() gets, for a liquid's own targets
+	glm::vec3 background{ 0.f };	///< display colour, for what a liquid mirrors
 };
 
 class Renderer3D {
@@ -105,6 +109,16 @@ public:
 	/// clearing it to `background` when that is given.
 	void record(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
 
+	/// Whether the frame has a liquid that can bend what is behind it. Then
+	/// instead of record(): recordBehind(), end the pass, takeBackdrop() with
+	/// the picture (see FluidSurface::takeBackdrop), and recordFront() in a
+	/// compatible pass that keeps colour and depth. record() alone draws the
+	/// same without the bending.
+	bool wantsBackdrop() const { return m_surfaceAt != kNoSurface; }
+	void recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const glm::vec3* background);
+	void takeBackdrop(VkCommandBuffer cmd, VkImage image);
+	void recordFront(VkCommandBuffer cmd, const VkRect2D& rect);
+
 	/// Records the frame's shadow casters into one view of the shadow target
 	/// (UINT32_MAX: every view, with multiview): meshes that are lit, in a
 	/// covering blend mode and at least half opaque, and lit mesh particles
@@ -115,6 +129,10 @@ public:
 	/// target's pass, with the viewport set.
 	void recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewCount,
 		const glm::mat4* faceViewProj, const glm::vec4* lightPos);
+
+	/// Whether it solves the dynamic and fluid particles of a RenderList itself
+	/// (EffectPlayer::Solve::Renderer). Without compute they need Solve::Here.
+	bool solvesParticles() const { return m_gpuParticles != nullptr; }
 
 	size_t drawCalls() const { return m_drawCalls; }
 
@@ -174,10 +192,13 @@ private:
 		BlendMode blend;
 		glm::vec4 tint;
 		glm::vec4 params, up, atlas;	///< as the shaders' PARTICLE_BATCH
+		VkBuffer instances;	///< FrameData's, or GpuParticles'
 		uint32_t first, count;
 		uint32_t partFirst, partCount;	///< into m_particleParts
 		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
 		bool castsShadow;
+		bool surface;		///< part of the liquid that m_fluid draws
+		float smoothing;
 	};
 
 	bool createPipelines(std::string& error);
@@ -187,6 +208,14 @@ private:
 	/// A pipeline of `technique` (fx.slang) for m_target, in `blend` (-2 depth
 	/// only, no colour; -1 opaque; else a BlendMode).
 	VkPipeline makePipeline(const char* technique, int blend, bool depthWrite, bool lines = false);
+	VkPipeline makePipeline(const char* technique, int blend, bool depthWrite, bool lines,
+		const Renderer3DTarget& target, uint32_t colorTargets);
+	/// Measures the frame's liquid, outside the pass. Without one, or without
+	/// the memory for it, its particles stay sprites.
+	void prepareSurface(const Renderer3DFrame& frame);
+	void drawGroundDepth(VkCommandBuffer cmd, VkPipeline pipeline);
+	/// The particle draws from `first` up to `last`.
+	void recordParticles(VkCommandBuffer cmd, size_t first, size_t last);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
 	GpuTexture* particleTexture(const std::string& name, AssetCache& assets);
 	GpuModel* model(const std::shared_ptr<const Model>& m);
@@ -225,6 +254,10 @@ private:
 	VkPipeline m_meshShadow = VK_NULL_HANDLE, m_particleMeshShadow = VK_NULL_HANDLE;
 	VkSampler m_sampler = VK_NULL_HANDLE;
 
+	std::unique_ptr<GpuParticles> m_gpuParticles;	///< null when the device cannot
+	std::unique_ptr<FluidSurface> m_fluid;	///< null when the device cannot
+	VkPipeline m_fluidPipe = VK_NULL_HANDLE;	///< m_fluid's, for m_target
+	VkPipeline m_meshMeasure = VK_NULL_HANDLE, m_groundMeasure = VK_NULL_HANDLE;	///< depth only, in m_fluid's pass
 	std::unique_ptr<GpuTexture> m_white;
 	vk::Buffer m_quadVertices, m_quadIndices;	///< a unit square on XZ: the ground under a decal
 	std::map<std::string, std::unique_ptr<GpuTexture>> m_particleTextures;
@@ -240,6 +273,10 @@ private:
 	std::vector<DecalCmd> m_decalCmds;
 	std::vector<ParticleCmd> m_particleCmds;
 	std::vector<ParticlePart> m_particleParts;
+	static constexpr size_t kNoSurface = SIZE_MAX;
+	/// The liquid is drawn in the place of this particle draw, the first of
+	/// its tracks; the others of its tracks draw nothing.
+	size_t m_surfaceAt = kNoSurface;
 	uint32_t m_lineCount = 0;
 	uint32_t m_groundCount = 0;	///< depth-only ground vertices, after the lines
 	uint32_t m_frame = 0;

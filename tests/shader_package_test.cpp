@@ -11,8 +11,10 @@
 #include <utility>
 
 #include "blit_sfxpkg.h"
+#include "fluid_sfxpkg.h"
 #include "fx_sfxpkg.h"
 #include "fx_single_sfxpkg.h"
+#include "sim_sfxpkg.h"
 
 namespace {
 
@@ -62,4 +64,32 @@ TEST_CASE("blit.sfxpkg has the blit")
 {
 	const sfx::Package pkg = load(blit_sfxpkg, blit_sfxpkg_size);
 	CHECK(pkg.findPass("blit"));
+}
+
+TEST_CASE("fluid.sfxpkg has every step of the liquid surface")
+{
+	const sfx::Package pkg = load(fluid_sfxpkg, fluid_sfxpkg_size);
+	for (const char* t : { "tiles", "thickness", "depth", "smooth", "soften", "surface" }) {
+		INFO(t);
+		CHECK(pkg.findPass(t));
+	}
+	const sfx::PassRec* balls = pkg.findPass("thickness");
+	REQUIRE(balls);
+	REQUIRE(balls->pushConstantBlock != sfx::kNone);
+	// fluid_surface.cpp's FluidPush
+	CHECK(pkg.blocks()[balls->pushConstantBlock].size[size_t(sfx::Target::SpirV)] == 32);
+}
+
+TEST_CASE("sim.sfxpkg has every step of the particle solver")
+{
+	const sfx::Package pkg = load(sim_sfxpkg, sim_sfxpkg_size);
+	for (const char* p : { "clear", "predict", "sumBlocks", "placeBlocks", "placeCells", "scatter", "sortCells",
+			 "density", "spread", "contacts", "apply", "speed", "touch", "settle", "spawn", "file", "look" }) {
+		INFO(p);
+		const sfx::PassRec* pass = pkg.findPass("sim", p);
+		REQUIRE(pass);
+		REQUIRE(pass->pushConstantBlock != sfx::kNone);
+		// gpu_particles.cpp's Push
+		CHECK(pkg.blocks()[pass->pushConstantBlock].size[size_t(sfx::Target::SpirV)] == 16);
+	}
 }

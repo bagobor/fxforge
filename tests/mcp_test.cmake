@@ -66,6 +66,20 @@ expect([["name":"editor_apply"]])
 expect([=[\"sessions\": []]=])
 expect("session_closed")
 
+# a simulated track by its kind, and only for particles
+execute_process(COMMAND "${FXTOOL}" call edit_tracks "{\"path\": \"${effect}\", \"ops\": [{\"op\": \"add\", \"type\": \"particles\", \"simulation\": \"fluid\", \"name\": \"water\"}]}"
+	RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT code EQUAL 0)
+	message(FATAL_ERROR "adding a fluid track failed: ${out}${err}")
+endif()
+execute_process(COMMAND "${FXTOOL}" get "${effect}" water emitter.simulation OUTPUT_VARIABLE out)
+expect("fluid")
+execute_process(COMMAND "${FXTOOL}" call edit_tracks "{\"path\": \"${effect}\", \"ops\": [{\"op\": \"add\", \"type\": \"mesh\", \"simulation\": \"fluid\"}]}"
+	RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(code EQUAL 0)
+	message(FATAL_ERROR "a mesh track took a simulation")
+endif()
+
 # the failed edit (id 6) must not have saved its first half
 execute_process(COMMAND "${FXTOOL}" get "${effect}" sparks emitter.rate OUTPUT_VARIABLE rate)
 string(STRIP "${rate}" rate)

@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -31,6 +32,10 @@ enum class EmitDirection : uint8_t { Shape, Outward, Inward, Up, Random };
 /// ground plane (front up), or upright; see meshParticleRotation.
 enum class ParticleOrient : uint8_t { Camera, Velocity, Horizontal, Vertical };
 enum class ParticleShading : uint8_t { Unlit, Lit, Rim };
+/// How particles move. Free ones ignore each other. Dynamic ones are solid
+/// balls that push each other away and pile up; fluid ones keep the density of
+/// a liquid.
+enum class ParticleSimulation : uint8_t { Free, Dynamic, Fluid };
 /// Which tile of a texture atlas a particle shows.
 enum class FlipbookMode : uint8_t { OverLife, Random, Loop };
 /// Vortex swirls about the track's Y axis; wind blows along its X axis.
@@ -45,6 +50,7 @@ const char* toString(TrackType t);
 const char* toString(EmitterShape s);
 const char* toString(EmitDirection d);
 const char* toString(ParticleOrient o);
+const char* toString(ParticleSimulation s);
 const char* toString(ParticleShading s);
 const char* toString(FlipbookMode m);
 const char* toString(ForceKind k);
@@ -56,6 +62,7 @@ bool parse(const std::string& s, TrackType& out);
 bool parse(const std::string& s, EmitterShape& out);
 bool parse(const std::string& s, EmitDirection& out);
 bool parse(const std::string& s, ParticleOrient& out);
+bool parse(const std::string& s, ParticleSimulation& out);
 bool parse(const std::string& s, ParticleShading& out);
 bool parse(const std::string& s, FlipbookMode& out);
 bool parse(const std::string& s, ForceKind& out);
@@ -72,6 +79,7 @@ FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force
 FX_ENUM_NAMES(EmitterShape, "point", "sphere", "cone", "box", "ring", "hemisphere", "line", "torus", "mesh");
 FX_ENUM_NAMES(EmitDirection, "shape", "outward", "inward", "up", "random");
 FX_ENUM_NAMES(ParticleOrient, "camera", "velocity", "horizontal", "vertical");
+FX_ENUM_NAMES(ParticleSimulation, "free", "dynamic", "fluid");
 FX_ENUM_NAMES(ParticleShading, "unlit", "lit", "rim");
 FX_ENUM_NAMES(FlipbookMode, "life", "random", "loop");
 FX_ENUM_NAMES(ForceKind, "attractor", "repulser", "vortex", "wind");
@@ -97,6 +105,28 @@ inline constexpr float kFullTurnDegrees = 360.f;
 /// Everything that drives a particle emitter. Curves marked "track time" run
 /// over the track's local seconds; the over-life ones over a particle's
 /// normalised age, 0 at birth and 1 at death.
+/// What dynamic and fluid particles are made of. They are solved together in
+/// effect space, on the GPU in the viewport and on the CPU everywhere else.
+struct ParticlePhysics {
+	float radius = 0.04f;		///< half the distance they keep from each other
+	float friction = 0.4f;		///< dynamic: between particles
+	float bounce = 0.1f;		///< dynamic: between particles
+	float viscosity = 0.1f;		///< fluid: how quickly neighbours share their speed; 0 water .. 1 honey
+	float cohesion = 0.f;		///< pull between near particles: wet sand, or a fluid's surface tension
+	int substeps = 2;			///< solver steps in 1/60 s; more = stiffer, and fast particles tunnel less
+	int iterations = 4;			///< of the constraints in a substep; more = less squashing
+	bool surface = false;		///< fluid: drawn as one smooth body of liquid instead of a sprite each
+	float smoothing = 0.5f;		///< of that surface; 0 shows the particles as beads .. 1 a glassy sheet
+
+	bool operator==(const ParticlePhysics&) const = default;
+};
+
+/// The most dynamic or fluid particles one emitter keeps, whatever its
+/// maxParticles says.
+inline constexpr int kMaxPhysicsParticles = 65536;
+inline constexpr int kMaxPhysicsSubsteps = 8;
+inline constexpr int kMaxPhysicsIterations = 16;
+
 struct EmitterParams {
 	// emission
 	FloatCurve rate{ 40.f };			///< particles per second, over track time
@@ -137,13 +167,17 @@ struct EmitterParams {
 	bool collide = true;				///< bounce off collider tracks
 	float collisionRadius = 0.03f;		///< the particle's size for collisions
 
+	// how they move and act on each other
+	ParticleSimulation simulation = ParticleSimulation::Free;
+	ParticlePhysics physics;			///< for dynamic and fluid
+
 	// look
 	FloatCurve sizeOverLife{ 0.2f };	///< over normalised age
 	float sizeRandom = 0.25f;			///< +- share of the size
 	ColorCurve colorOverLife{ glm::vec4(1.f) };	///< over normalised age
 	ParticleOrient orient = ParticleOrient::Camera;
 	float stretch = 0.f;				///< lengthens velocity-oriented sprites with their speed
-	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, glow, scorch, puffs, flames, billow (the last three 4x4 atlases); or a file
+	std::string texture = "dot";		///< builtin: dot, spark, smoke, ring, star, shard, glow, scorch, puffs, flames, tongues, billow (the last four 4x4 atlases); or a file
 	std::string mesh;					///< model drawn for every particle; empty = sprites
 
 	// material
@@ -154,6 +188,11 @@ struct EmitterParams {
 	float flipFps = 12.f;				///< tiles per second in loop mode
 	FloatCurve erosionOverLife{ 0.f };	///< dissolves the texture from its faint parts; 0 none, 1 gone; over normalised age
 	float softEdge = 0.1f;				///< width of the dissolving edge
+
+	bool solved() const { return simulation != ParticleSimulation::Free; }
+	/// Solved particles always live in effect space: they meet each other there.
+	bool inEffectSpace() const { return worldSpace || solved(); }
+	int particleCap() const { return solved() ? std::min(maxParticles, kMaxPhysicsParticles) : maxParticles; }
 
 	bool operator==(const EmitterParams&) const = default;
 };
@@ -350,6 +389,9 @@ struct Effect {
 	int indexOf(uint32_t id) const;
 	/// Adds a track of the given type with sensible defaults; returns it.
 	Track& addTrack(TrackType type, const std::string& name = {});
+	/// A particle track set up for a kind of simulation: grains that pile up,
+	/// or a pour of liquid. They need a collider track to land on.
+	Track& addParticles(ParticleSimulation simulation, const std::string& name = {});
 	/// A copy of the track with a new id, inserted after it.
 	Track* duplicate(uint32_t id);
 	bool remove(uint32_t id);

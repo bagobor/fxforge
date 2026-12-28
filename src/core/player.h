@@ -6,6 +6,7 @@
 #include "core/assets.h"
 #include "core/audio.h"
 #include "core/effect.h"
+#include "core/particle_solver.h"
 #include "core/particles.h"
 
 #include <functional>
@@ -37,6 +38,13 @@ struct MeshDraw {
 	float frost = 0.f;		///< MeshTrackData::frost
 };
 
+/// Dynamic or fluid particles that the renderer solves itself.
+struct StreamedParticles {
+	std::shared_ptr<SolverStream> stream;
+	EmitterParams emitter;		///< what they are made of and how they look over their life
+	glm::mat4 world{ 1.f };		///< from the effect's space, which they are solved in
+};
+
 /// The particles of one track, with everything a renderer needs to draw them.
 struct ParticleBatch {
 	uint32_t trackId = 0;
@@ -51,7 +59,13 @@ struct ParticleBatch {
 	float emissive = 0.f;
 	int tilesX = 1, tilesY = 1;
 	float softEdge = 0.1f;
+	/// One smooth body of liquid, for renderers that can draw it. The others
+	/// draw the sprites the rest of this describes.
+	bool surface = false;
+	float smoothing = 0.f;	///< of the surface, 0..1
 	size_t first = 0, count = 0;	///< into RenderList::particles
+	/// Set when the renderer has the particles; `count` is then 0.
+	std::shared_ptr<const StreamedParticles> streamed;
 };
 
 /// One decal to project.
@@ -160,6 +174,15 @@ public:
 	/// The effect at the current time. Simulates particles as needed.
 	void collect(RenderList& out, const glm::mat4& world = glm::mat4(1.f));
 
+	/// Who solves dynamic and fluid particles.
+	enum class Solve {
+		Here,		///< on the CPU, as bakes and exports do
+		Renderer,	///< whoever gets the RenderList (ParticleBatch::streamed)
+		Nobody,		///< they fly as free ones: quick, for measuring an effect
+	};
+	/// Changing it starts those simulations over.
+	void setSolve(Solve s);
+
 	/// Replaces the authored transform (effect space) of `track` and of
 	/// tracks named "`track` ..." with the caller's, e.g. a projectile's
 	/// flight; call between advance() and collect(). Emitters sweep from the
@@ -187,10 +210,12 @@ public:
 	const std::map<uint32_t, std::string>& problems() const { return m_problems; }
 
 private:
+	Solve m_solve = Solve::Here;
 	struct TrackState;
 	TrackState& state(const Track& t);
 	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
-		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up);
+		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up,
+		std::shared_ptr<const StreamedParticles> streamed = {});
 	void fireEvents(float from, float to);
 	void fireLap(float from, float to);
 	/// Moves the time; sounds restart where it puts them, except those

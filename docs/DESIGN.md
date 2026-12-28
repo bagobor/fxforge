@@ -58,7 +58,7 @@ The file stores them as an optional `stages` array, so effects without stages ar
 
 ### Track kinds
 
-- **Particles** — a CPU emitter. The simulation steps at a fixed 1/60 s, so a given time always
+- **Particles** — an emitter. The simulation steps at a fixed 1/60 s, so a given time always
   gives the same particles.
   - Emission: a rate and a rate scale (curves), and a burst that can repeat at an interval.
   - Shape: point, sphere, hemisphere, cone, box, ring, torus, line or the surface of a model
@@ -71,6 +71,8 @@ The file stores them as an optional `stages` array, so effects without stages ar
   - Look: size, colour and erosion over life, a texture or a model per particle, an orientation
     (camera, velocity with stretch, horizontal, vertical), a shading mode (unlit, lit, rim), an
     emissive share and an atlas (tiles played over life, at random, or looped).
+  - Simulation: free, dynamic (particles collide with each other) or fluid. See
+    [Dynamic and fluid particles](#dynamic-and-fluid-particles).
 - **Baked particles** — the frames of a particle simulation stored at a fixed rate (position,
   size, rotation, colour, velocity, atlas tile and erosion per particle, matched by particle id).
   Playback interpolates between frames. A particle track becomes a baked one with *Bake*; the
@@ -120,6 +122,63 @@ acceleration; colliders run after the move, push the particle back to the surfac
 velocity. Emitter-space particles are taken to effect space for both. The player keeps a copy of
 the affector tracks its simulations ran with and re-simulates every particle track when one of
 them changes. A bake gets the same environment, so a baked track matches the live one.
+
+### Dynamic and fluid particles
+
+`ParticleSolver` (`src/core/particle_solver.h`) is a position-based solver, run inside the 1/60 s step
+in `substeps`. Each substep moves the particles by forces, gravity and drag, pushes them out of the
+colliders, corrects the positions `iterations` times, takes the velocity from how far each particle got,
+and applies friction and bounce (dynamic) or viscosity and surface tension (fluid). Dynamic particles
+correct overlaps with averaged Jacobi contacts; fluid ones keep a rest density (position based
+fluids). Neighbours come from a wrapping grid of 65536 cells, sorted within each cell by particle id, so
+the order the GPU files them in does not change the sums.
+
+On the CPU the fluid's iterations take nearly all the time, and three things keep them short. Each substep
+puts the particles in the order of their cells, so neighbours are close in memory. The neighbour lists are
+filled up to a multiple of four with a particle that is far from all, and the loops take four neighbours at
+a time (`src/core/four.h`). An iteration keeps each pair's density slope for the second loop. The lanes stay
+apart until the end of a sum, so a build without vector instructions gets the same numbers from the same
+compiler.
+
+What pushes a particle younger than `kNewborn` out of others hardly changes its speed. An emitter puts
+particles down on top of each other, and without this a pour bursts at the mouth.
+
+`EffectPlayer::setSolve` says who solves:
+
+- `Here` (default): `fxcore`, on the CPU. Bakes, exports, `fxtool`, the browser and games use it.
+- `Renderer`: the player still emits, on the CPU and with the same random numbers, and hands each batch a
+  `SolverStream`: the births, forces and colliders of every step. `GpuParticles` (`src/render`) replays
+  the steps it has not run in `sim.slang` and writes the particles' instance buffer, so nothing is read back.
+- `Nobody`: the particles fly as free ones. The camera framing uses it, as it needs only a rough extent.
+
+A stream that starts over (a seek back, an edit, a new lap) makes the renderer clear its buffers and run it
+from the first step; a long catch-up is submitted in pieces, so a seek does not hold the GPU in one
+command buffer. The constants in `sim.slang` repeat those in `particle_solver.h`; change both. The render
+test compares the two solvers.
+
+A fluid track with `physics.surface` is drawn as one body of liquid by `FluidSurface`
+(`src/render/fluid_surface.h`, `fluid.slang`), in screen space:
+
+1. The solid meshes and the ground go into a depth buffer of its own, so they can hide the liquid.
+2. The particles are drawn as soft balls and added up: how thick the liquid is, its colour and alpha.
+3. They are drawn again, nearest first, for the distance at which the liquid starts.
+4. Three narrow-range blurs melt that distance into one surface. They skip what lies nearer, which keeps a
+   stream apart from the pool behind it; a small blur then closes the cracks they leave.
+5. The sums are blurred a little. The outline runs where two thirds of the surroundings are liquid, which
+   cuts off the bulges of single balls.
+6. In the main pass, normals from the smoothed distance give the light, the mirrored room and the bend of a
+   copy of the picture behind.
+
+Steps 4 to 6 skip most of the screen. The particles first mark which tiles they touch, about 64 along the
+longer side, and each of these steps draws one rectangle per row of tiles, from the first marked one to the
+last. A rectangle per tile fits closer and is no faster: its corners cost what it saves. What lies outside
+the rows has to be empty in every target, since a blur reads past them. One clear a frame for each target
+does that; the later passes load what is there.
+
+The surface goes where the first such batch is in the draw order, and all of them share it. The vsd backend
+splits its effects pass there to copy the picture; the classic one draws into the window's pass, has no
+copy, and only tints. When a target cannot be made, the tracks are drawn as sprites. `fluid.slang` has no
+port for the browser or Godot, which draw sprites too.
 
 While playing inside a looping stage, `advance` fires events up to the stage's end, then jumps back
 to its start; `nextStage()` jumps to the next stage's start instead. The player records each jump
