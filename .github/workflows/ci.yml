@@ -82,7 +82,8 @@ jobs:
               --screenshot shots/$fx.png 2> >(tee -a vulkan.log >&2)
             test -s shots/$fx.png
           done
-          if grep -q "Validation Error" vulkan.log; then exit 1; fi
+          # newer layers name only the rule that was broken
+          if grep -qE "Validation Error|VUID-" vulkan.log; then exit 1; fi
           cp -R samples "$RUNNER_TEMP/samples"
           rm "$RUNNER_TEMP"/samples/effects/*.fxbake
           xvfb-run -a ./build/fxforge "$RUNNER_TEMP/samples/effects/fire_fountain.fxeffect" \

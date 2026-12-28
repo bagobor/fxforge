@@ -31,6 +31,9 @@ constexpr uint32_t kLookMesh = 1, kLookSorted = 2, kLookSplit = 4;
 /// A seek can ask for thousands of steps. They go to the GPU in submissions of
 /// about this many dispatches, so that none runs into the driver's time limit.
 constexpr int kMaxDispatches = 512;
+/// ... and that write no more than about this to the data buffer (a step can
+/// add its spawns to it, 4 MB of them): any device takes that much as storage.
+constexpr size_t kMaxData = 4u << 20;
 /// Memory whose simulation is gone is kept this many frames for the next one.
 constexpr uint64_t kKeepFrames = 120;
 
@@ -344,17 +347,6 @@ GpuParticles::Drawn GpuParticles::run(VkCommandBuffer cmd, const StreamedParticl
 	}
 	s->usedAt = m_frameNumber;
 
-	m_data.clear();
-	const uint32_t curves = writeCurves(e);
-	std::vector<uint32_t> blocks;
-	for (const SolverStep& st : stream.steps) blocks.push_back(writeStep(e, st, curves));
-	const uint32_t lookBlock = writeLook(p, look, curves);
-	if (!upload(*s)) {
-		stream.steps.clear();
-		stream.restart = true;
-		return drawn;
-	}
-
 	auto begin = [&](VkCommandBuffer c) {
 		barrier(c);
 		if (s->fresh) {
@@ -369,15 +361,35 @@ GpuParticles::Drawn GpuParticles::run(VkCommandBuffer cmd, const StreamedParticl
 
 	const int perStep = substepsOf(e) * (10 + 3 * iterationsOf(e)) + 1;
 	const size_t atOnce = size_t(std::max(1, kMaxDispatches / perStep));
-	size_t done = 0;
-	auto take = [&](VkCommandBuffer c, size_t count) {
-		begin(c);
-		for (; count > 0 && done < stream.steps.size(); --count, ++done)
-			if (stream.steps[done].slots > 0) step(c, *s, e, stream.steps[done], blocks[done]);
-	};
-	while (stream.steps.size() - done > atOnce)
-		vk::submitNow(m_dev, [&](VkCommandBuffer c) { take(c, atOnce); });
-	take(cmd, atOnce);
+	uint32_t lookBlock = 0;
+	std::vector<uint32_t> blocks;
+	for (size_t done = 0;;) {
+		m_data.clear();
+		blocks.clear();
+		const uint32_t curves = writeCurves(e);
+		size_t end = done;
+		while (end < stream.steps.size() && end - done < atOnce && m_data.size() * sizeof(glm::uvec4) < kMaxData)
+			blocks.push_back(writeStep(e, stream.steps[end++], curves));
+		const bool last = end == stream.steps.size();
+		if (last) lookBlock = writeLook(p, look, curves);
+		// submitNow() waited for the ones before, so the buffer is free again
+		if (!upload(*s)) {
+			stream.steps.clear();
+			stream.restart = true;
+			return drawn;
+		}
+		auto take = [&](VkCommandBuffer c) {
+			begin(c);
+			for (size_t i = done; i < end; ++i)
+				if (stream.steps[i].slots > 0) step(c, *s, e, stream.steps[i], blocks[i - done]);
+		};
+		if (last) {
+			take(cmd);
+			break;
+		}
+		vk::submitNow(m_dev, take);
+		done = end;
+	}
 	if (!stream.steps.empty()) {
 		s->slots = stream.steps.back().slots;
 		stream.started = true;

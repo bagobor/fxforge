@@ -12,9 +12,14 @@ namespace {
 	/// Closer than this, over the reach, two particles have no direction between them.
 	constexpr float kSamePlace = 1e-6f;
 
+	/// Where the particle is that fills up the fours of neighbours: out of
+	/// everyone's reach, and its square still a float.
+	constexpr float kFarOff = 1e12f;
+
 	int cellCoord(float v)
 	{
-		return int(std::floor(std::clamp(v, -1e9f, 1e9f)));
+		// not std::clamp, which lets a NaN through
+		return int(std::floor(v > -1e9f ? (v < 1e9f ? v : 1e9f) : -1e9f));
 	}
 
 	uint32_t cellSlot(int x, int y, int z)
@@ -24,7 +29,11 @@ namespace {
 			| (uint32_t(z) & ((1u << kGridBitsZ) - 1u)) << (kGridBitsX + kGridBitsY);
 	}
 
-	bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+	/// No for a NaN.
+	bool inWorld(const glm::vec3& v)
+	{
+		return std::abs(v.x) < kWorldEdge && std::abs(v.y) < kWorldEdge && std::abs(v.z) < kWorldEdge;
+	}
 
 	/// From b to a; each pair in the same place parts in a direction of its own.
 	glm::vec3 awayFrom(const glm::vec3& d, float dist, uint32_t idA, uint32_t idB)
@@ -119,6 +128,10 @@ void ParticleSolver::findPairs(float reach)
 				pairs[count] = m_near[k];
 				count += uint32_t(d2[k] < far2) & uint32_t(m_near[k] != i);
 			}
+			if (const uint32_t start = m_pairStart[i], found = count - start; found > kMaxNeighbours) {
+				for (uint32_t k = 0; k < kMaxNeighbours; ++k) pairs[start + k] = pairs[start + uint32_t(uint64_t(k) * found / kMaxNeighbours)];
+				count = start + kMaxNeighbours;
+			}
 			m_pairEnd[i] = count;
 			while (count % 4 != 0) pairs[count++] = n;	// full fours, with the one that is far from all
 		}
@@ -157,7 +170,7 @@ void ParticleSolver::solveFluid(float reach, bool last)
 			Four gx = dx * over, gy = dy * over, gz = dz * over;
 			if (!(q.least() > kSamePlace)) {
 				for (int l = 0; l < 4; ++l) {
-					if (q[l] > kSamePlace) continue;
+					if (q[l] > kSamePlace || at[l] == n) continue;
 					const glm::vec3 g = awayFrom(glm::vec3(0.f), 0.f, m_ids[i], m_ids[at[l]]) * push[l];
 					gx.set(l, g.x);
 					gy.set(l, g.y);
@@ -280,7 +293,7 @@ void ParticleSolver::step(std::vector<Particle>& particles, const EmitterParams&
 	const std::vector<CollisionShape>& colliders = params.collide ? now.environment.colliders : none;
 	const std::vector<ForceField>& forces = now.environment.forces;
 
-	auto removeDead = [&] { std::erase_if(particles, [](const Particle& p) { return !(p.age < p.life) || !finite(p.pos); }); };
+	auto removeDead = [&] { std::erase_if(particles, [](const Particle& p) { return !(p.age < p.life) || !inWorld(p.pos); }); };
 	for (Particle& p : particles) p.age += kParticleStep;
 	removeDead();
 
@@ -299,6 +312,7 @@ void ParticleSolver::step(std::vector<Particle>& particles, const EmitterParams&
 				}
 			}
 			p.vel = (p.vel + acc * h) * dragFactor;
+			if (!inWorld(p.pos + p.vel * h)) p.age = p.life;
 		}
 		removeDead();
 		const size_t n = particles.size();
@@ -313,7 +327,7 @@ void ParticleSolver::step(std::vector<Particle>& particles, const EmitterParams&
 		// One more than there are, far from all: it fills up the last four of
 		// a particle's neighbours and adds nothing.
 		m_pos.resize(n + 1);
-		m_pos.set(n, glm::vec3(1e9f * reach));
+		m_pos.set(n, glm::vec3(kFarOff));
 		m_vel.resize(n + 1);
 		m_vel.set(n, glm::vec3(0.f));
 		m_speed.resize(n + 1);

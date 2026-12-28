@@ -40,6 +40,13 @@ namespace solver {
 	/// Softens the density constraint where a particle has few neighbours.
 	inline constexpr float kDensitySoftness = 0.25f;
 
+	/// A particle looks at this many others at most, spread over all in reach:
+	/// more than fit around it unless a whole crowd is born in one place,
+	/// whose pairs would fill the memory. sim.slang has its own limit per cell.
+	inline constexpr uint32_t kMaxNeighbours = 256;
+	/// Particles this far out (m, on any axis) are gone.
+	inline constexpr float kWorldEdge = 1e8f;
+
 	/// The most one iteration moves a particle, over its radius.
 	inline constexpr float kMaxCorrection = 0.5f;
 	/// The constraints make nothing faster than the fastest particle around it

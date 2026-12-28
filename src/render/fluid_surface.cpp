@@ -323,7 +323,7 @@ bool FluidSurface::createTargets(VkExtent2D extent)
 				{ m_nearest, m_map[s].view, read }, { m_nearest, m_color[s].view, read },
 				{ m_nearest, m_look[s].view, read }, { m_linear, m_backdrop.view, read },
 				{ m_nearest, m_solid.view, read }, { m_nearest, m_tileMap.view, read } };
-			VkWriteDescriptorSet w[2]{};
+			VkWriteDescriptorSet w[3]{};
 			w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			w[0].dstSet = m_sets[f][s];
 			w[0].descriptorCount = 1;
@@ -331,11 +331,15 @@ bool FluidSurface::createTargets(VkExtent2D extent)
 			w[0].pBufferInfo = &frame;
 			w[1] = w[0];
 			w[1].dstBinding = 1;
-			w[1].descriptorCount = 6;	// runs on into bindings 2 to 6, which are of a kind
+			w[1].descriptorCount = 5;	// runs on into bindings 2 to 5, which are of a kind
 			w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			w[1].pBufferInfo = nullptr;
 			w[1].pImageInfo = images;
-			vkUpdateDescriptorSets(m_dev.device, 2, w, 0, nullptr);
+			w[2] = w[1];
+			w[2].dstBinding = 6;	// the vertex shader reads it, so no write runs on into it
+			w[2].descriptorCount = 1;
+			w[2].pImageInfo = &images[5];
+			vkUpdateDescriptorSets(m_dev.device, 3, w, 0, nullptr);
 		}
 	// The surface shader names the backdrop even where it leaves it unread.
 	vk::submitNow(m_dev, [&](VkCommandBuffer cmd) {

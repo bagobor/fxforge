@@ -139,6 +139,8 @@ filled up to a multiple of four with a particle that is far from all, and the lo
 a time (`src/core/four.h`). An iteration keeps each pair's density slope for the second loop. The lanes stay
 apart until the end of a sum, so a build without vector instructions gets the same numbers from the same
 compiler.
+Each particle keeps at most 256 neighbours, spread over all in reach (the samples peak at 59), so a crowd born
+in one place cannot fill the memory.
 
 What pushes a particle younger than `kNewborn` out of others hardly changes its speed. An emitter puts
 particles down on top of each other, and without this a pour bursts at the mouth.

@@ -263,6 +263,36 @@ TEST_CASE("solved particles born in one place ease apart")
 	}
 }
 
+TEST_CASE("a crowd in one place takes a bounded number of neighbours and stays finite")
+{
+	for (const ParticleSimulation kind : { ParticleSimulation::Fluid, ParticleSimulation::Dynamic }) {
+		const EmitterParams p = solvedBurst(kind, 3000);
+		std::vector<Particle> crowd = lattice(3000, 1, 1, 0.f, glm::vec3(0.f));
+		run(crowd, p, SolverStep{}, 2);
+		CHECK(crowd.size() == 3000);
+		CHECK(std::all_of(crowd.begin(), crowd.end(), [](const Particle& q) { return glm::length(q.pos) < 10.f; }));
+	}
+}
+
+TEST_CASE("particles that leave the world or have no place die, and the others go on")
+{
+	const float nan = std::nanf("");
+	for (const ParticleSimulation kind : { ParticleSimulation::Fluid, ParticleSimulation::Dynamic }) {
+		const EmitterParams p = solvedBurst(kind, 14);
+		std::vector<Particle> some = lattice(3, 3, 1, 0.1f, glm::vec3(0.f));
+		std::vector<Particle> lost = lattice(5, 1, 1, 0.1f, glm::vec3(0.f));
+		lost[0].pos.x = nan;
+		lost[1].vel.y = nan;
+		lost[2].vel.z = 1e30f;
+		lost[3].pos.y = 2e8f;
+		lost[4].vel.x = INFINITY;
+		some.insert(some.begin() + 4, lost.begin(), lost.end());
+		run(some, p, SolverStep{}, 3);
+		CHECK(some.size() == 9);
+		CHECK(std::all_of(some.begin(), some.end(), [](const Particle& q) { return glm::length(q.pos) < 10.f; }));
+	}
+}
+
 TEST_CASE("a solved simulation repeats itself, whatever the frames it was stepped in")
 {
 	for (ParticleSimulation kind : { ParticleSimulation::Dynamic, ParticleSimulation::Fluid }) {
