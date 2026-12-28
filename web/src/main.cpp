@@ -8,6 +8,7 @@
 // Keys: Space play/pause, R restart, N next stage, F frame, G grid, M sound.
 
 #include "backend.h"
+#include "page.h"
 #include "stage.h"
 #include "web_gpu.h"
 
@@ -105,6 +106,7 @@ bool WebPlayer::init(std::string& error)
 	m_backend = fx::web::createBackend(error);
 	if (!m_backend) return false;
 
+	fx::web::followVisibility(m_audio);
 	m_assets.addSearchPath("/samples");
 	fx::web::addGrid(m_grid);
 	m_ground = fx::web::groundModel();
@@ -197,11 +199,13 @@ void WebPlayer::frame()
 	const float dt = std::min(float(now - m_last), 0.1f);
 	m_last = now;
 
+	// a one-shot effect plays again after a short pause: advance() stops it
+	// at its end
+	const bool wasPlaying = m_player.playing();
 	m_player.advance(dt);
-	// a one-shot effect plays again after a short pause
-	if (!m_effect.loop && m_player.playing() && m_player.time() >= m_effect.duration - 1e-4f && m_restartIn < 0.f)
+	if (wasPlaying && !m_player.playing()) {
 		m_restartIn = 1.0f;
-	if (m_restartIn >= 0.f) {
+	} else if (m_restartIn >= 0.f) {
 		m_restartIn -= dt;
 		if (m_restartIn < 0.f) restart();
 	}
@@ -238,6 +242,7 @@ void WebPlayer::frame()
 void WebPlayer::command(const std::string& c)
 {
 	if (c == "toggle") {
+		m_restartIn = -1.f;
 		if (m_player.playing()) {
 			m_player.pause();
 		} else {

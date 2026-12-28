@@ -1,5 +1,7 @@
 #include "web_gpu.h"
 
+#include "page.h"
+
 #include <emscripten/emscripten.h>
 
 #include <iostream>
@@ -50,8 +52,9 @@ void requestWebGpu(std::function<void(const std::string& error)> done)
 			});
 			desc.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous,
 				[](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
-					if (reason != wgpu::DeviceLostReason::Destroyed)
-						std::cerr << "WebGPU device lost: " << toString(message) << "\n";
+					if (reason == wgpu::DeviceLostReason::Destroyed) return;
+					std::cerr << "WebGPU device lost: " << toString(message) << "\n";
+					graphicsLost();
 				});
 			adapter.RequestDevice(&desc, wgpu::CallbackMode::AllowSpontaneous,
 				[finish](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView message) {

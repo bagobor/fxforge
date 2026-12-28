@@ -140,6 +140,7 @@ public:
 #ifdef FXFORGE_NO_VULKAN
 	/// One animation frame of the browser build's loop (see run()).
 	void webStep();
+	bool unsaved() const { return m_doc.dirty(); }
 #endif
 
 	// input (from GLFW, or from EditorOptions::input)
