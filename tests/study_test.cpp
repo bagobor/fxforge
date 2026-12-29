@@ -13,7 +13,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <string>
 
 using namespace fx;
@@ -234,6 +236,26 @@ TEST_CASE("particles only the GPU has are counted, their fill is unknown")
 	CHECK(c.tracks.at(7).particles == 500);
 	CHECK(c.tracks.at(7).fillUnknown);
 	CHECK(c.fill == 0.f);
+}
+
+TEST_CASE("a particle with a broken place or size covers nothing")
+{
+	const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN(), huge = 3e38f;
+	const FillView view;
+	// place and size both past what a float holds on the way: a lower edge
+	// that is no number, an upper one that is
+	for (const glm::vec3 pos : { glm::vec3(huge, 0, -1), glm::vec3(0, huge, -1), glm::vec3(inf, 0, -1), glm::vec3(0, 0, -inf), glm::vec3(nan, nan, nan) })
+		for (const float size : { 1.f, huge, inf, nan })
+			for (const glm::vec3 vel : { glm::vec3(0.f), glm::vec3(huge, huge, 0), glm::vec3(inf, 0, 0), glm::vec3(0, nan, 0) }) {
+				RenderList list = oneSprite(pos, size);
+				list.batches[0].orient = ParticleOrient::Velocity;
+				list.batches[0].stretch = 1.f;
+				list.particles[0].vel = vel;
+				const FrameCost c = frameCost(list, view);
+				CHECK(c.fill == 0.f);
+				CHECK(c.overdraw == 0.f);
+				CHECK(c.tracks.begin()->second.particles == 1);
+			}
 }
 
 TEST_CASE("a budget holds times to their 95th percentile and counts to their largest")

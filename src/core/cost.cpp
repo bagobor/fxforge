@@ -18,6 +18,9 @@ struct Coverage {
 	float add(glm::vec2 middle, glm::vec2 half, float weight)
 	{
 		const glm::vec2 lo = glm::clamp((middle - half) * 0.5f + 0.5f, 0.f, 1.f), hi = glm::clamp((middle + half) * 0.5f + 0.5f, 0.f, 1.f);
+		// also leaves when an edge is no number, as with a particle a broken
+		// bake put out of a float's reach: that must not become an index
+		if (!(lo.x < hi.x && lo.y < hi.y)) return 0.f;
 		const float x0 = lo.x * kCellsX, x1 = hi.x * kCellsX, y0 = lo.y * kCellsY, y1 = hi.y * kCellsY;
 		for (int y = int(y0); float(y) < y1; ++y) {
 			const float tall = std::min(y1, float(y + 1)) - std::max(y0, float(y));
@@ -77,7 +80,7 @@ FrameCost frameCost(const RenderList& list, const FillView& view)
 				continue;
 			}
 			// a streak: squares along its way, together as large as it is
-			const int n = std::min(int(std::ceil(length)), 32);
+			const int n = length < 32.f ? int(std::ceil(length)) : 32;
 			const glm::vec3 along = glm::mat3(view.view) * (p.vel / speed);
 			const glm::vec2 way = glm::vec2(along) * scale * (p.size * 0.5f * (length - 1.f) / depth);
 			for (int k = 0; k < n; ++k)
