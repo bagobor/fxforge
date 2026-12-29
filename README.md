@@ -283,6 +283,9 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 | `--screenshot F.png` | A still at `--time T` (default: the middle of the effect) |
 | `--sheet F.png` | A contact sheet: several frames in one picture, each with its time. `--times "0,0.5,1"` picks them, or `--count N` spreads N evenly (default 8) over `--from T --duration S`; `--columns N` sets the row length. |
 | `--record OUT` | A video at a fixed frame rate (`--fps N`, default 30) over `--from T --duration S` (default: the whole effect). `OUT.mov` is Motion-JPEG with PCM sound, written with no other program; `.mp4`, `.webm`, `.mkv` and `.gif` are converted by `ffmpeg` when it is on the PATH; a folder or `f_%04d.png` gives PNG frames. Looping stages play one lap each unless `--hold-stages` is given; `--stage N` starts at a stage. |
+| `--cost` | Play it at `--fps N` (default 60) over `--from T --duration S` and measure each frame: GPU and CPU time, particles, draw calls, triangles, fill and overdraw, texture and model memory, and each track's share. The numbers are in the `--json` report; `fxtool cost` prints them as a table. |
+| `--stills DIR` | Each time of `--times` as a PNG in a folder |
+| `--assets DIR` | Look for textures, models and sounds here instead of beside the effect |
 | `--frames N` | Just draw N frames (a smoke test) |
 | `--headless` | Draw offscreen, with no window |
 | `--width W --height H` | Size in pixels (default 1280x720; a sheet's frames default to 480x270) |
@@ -343,6 +346,9 @@ The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bago
 | `simulate FILE` | Play it once with no renderer: particle counts over time, the peak, events fired |
 | `schema` | Every track type and property there is, as JSON |
 | `frame FILE OUT.png [TIME]`, `sheet FILE OUT.png [COUNT]`, `video FILE OUT.mov` | Draw through `fxplay --headless` |
+| `compare A B OUT.png [TIME]...` | Two effects, or an effect and a picture, one above the other with their difference (see [Comparing and measuring](#comparing-and-measuring)) |
+| `variants FILE OUT.png TRACK ID VALUE...` | The effect once for each value of one property, in one labelled picture |
+| `cost FILE [METRIC LIMIT]...` | What the effect takes to play. Exit code 1 when a metric is over its limit. |
 | `tools`, `call TOOL 'JSON'` | List the tools; run any of them with JSON arguments |
 | `mcp` | Serve the tools over MCP |
 
@@ -358,9 +364,43 @@ A TRACK is its index (from 0), `#id` or its name; `effect` (or `-`) means the ef
 
 Values are clamped to the property's range. `-o OUT` writes a copy instead of changing the file; `--json` makes every command print JSON.
 
+### Comparing and measuring
+
+These three run `fxplay --headless`, so they need a Vulkan device. They leave the effect's file as it is.
+
+```bash
+./build/fxtool compare before.fxeffect after.fxeffect diff.png 0.5 1 2
+```
+
+`compare` draws both effects from one camera at the same times and prints how far apart they are. `changedPercent` is the share of pixels that differ, `rms` the size of the difference (0 to 255), and `blurredRms` the same after blurring both, which stays small when sparks land elsewhere but the light and shapes agree. `edits` lists the properties that differ. Either side can be a PNG or JPEG, such as a reference to match. Keep the older version in the same folder as the new one: models, textures and sounds are looked up from the effect's folder, and one that is missing shows as a difference (`problems` names it).
+
+```bash
+./build/fxtool variants samples/effects/fireball.fxeffect rates.png fireball emitter.rate 20 80 400
+```
+
+`variants` takes its picture in the middle of the track you vary. The MCP tool `render_variants` also takes several times, and variants that change more than one property.
+
+```bash
+./build/fxtool cost samples/effects/rockfall.fxeffect particles 1000 gpuRelative 6
+```
+
+`cost` plays the effect at 60 frames a second and prints the mean, the 95th percentile and the largest of each metric:
+
+| Metric | What it is | A limit holds |
+|---|---|---|
+| `gpuMs` | GPU milliseconds the effect adds to a frame, without the scene around it | the 95th percentile |
+| `gpuRelative` | `gpuMs` divided by the time of the empty scene | the 95th percentile |
+| `cpuMs` | CPU milliseconds to advance the effect and record its frame | the 95th percentile |
+| `particles`, `drawCalls`, `triangles` | Counts in a frame | the largest |
+| `fill` | The area the sprites cover: 1 is the whole picture once | the largest |
+| `overdraw` | The most sprites over each other at one spot | the largest |
+| `textureMB`, `modelMB` | Memory of the files it uses, textures uncompressed | the number |
+
+Times belong to the machine they were measured on. A GPU also changes its clock with its load, so `gpuMs` differed up to threefold between runs of one sample on an M5, and `gpuRelative` by less than a third: compare versions with that one. Counts, `fill` and `overdraw` are the same on every machine, so put those in a budget that CI checks. `fill` leaves out dynamic and fluid sprites, which exist only on the GPU; `fillLeavesOut` names their tracks.
+
 ### MCP server
 
-`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `export_godot`, `get_schema`, `render_frame`, `render_sheet` and `render_video`. `render_frame` and `render_sheet` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
+`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `export_godot`, `get_schema`, `render_frame`, `render_sheet`, `render_video`, `compare_effects`, `render_variants` and `effect_cost`. `render_frame`, `render_sheet`, `compare_effects` and `render_variants` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
 
 The repository's `.mcp.json` registers it for Claude Code started in this folder (after a build). Anywhere else:
 
@@ -380,8 +420,10 @@ An editor window that stays open takes requests from `fxtool` on the same machin
 | `editor_state` | Tracks, groups, selection, view solo, time, camera, revision |
 | `editor_view` | Seek, play or pause, select, solo tracks or a group, move the camera. The effect and its file stay as they are |
 | `editor_capture` | A picture of the 3D view, without the overlay |
-| `editor_apply` | Edit properties and groups, as one step of the window's undo history |
+| `editor_apply` | Edit properties, tracks (add, duplicate, remove, move), stages, events and groups, as one step of the window's undo history |
 | `editor_action` | Undo, redo or save |
+
+One `editor_apply` can add a track and set it up: the op that adds it gives it a name with `as`, later ops of the call use that name as their `trackId`, and the answer lists the new ids under `added`.
 
 `editor_apply` takes the revision you read. If the effect changed since, it changes nothing and the error carries the new revision. A window refuses changes while you drag in it, type in a field or have a list open. If you switch to another program and leave a field or a list open, the next change from a client closes it first and keeps what you typed. Only `editor_action` with `save` writes the file. The file tools still work on an open effect, but they change the file alone: their result then names the window, whose next save would overwrite the change.
 
@@ -447,6 +489,7 @@ Limits of the Godot export:
 - **No display needed.** `fxtool` needs nothing; `fxplay --headless` and `fxforge --headless` draw offscreen and need only a Vulkan device (lavapipe will do).
 - **Seeing an effect.** `fxplay --sheet` puts the effect's whole life in one picture; `--screenshot` is one moment; `--record` is for people.
 - **Reading and changing an effect.** `fxtool`, or the same tools over MCP. Property ids are stable, values are checked and clamped, and errors say what would have worked.
+- **Judging a change.** `fxtool compare` shows two versions, or a version and a reference picture, with numbers; `fxtool variants` tries several values at once; `fxtool cost` holds an effect to a budget.
 - **Checking.** `fxtool validate` and `fxtool simulate` need no GPU. Runs are deterministic: fixed time steps and seeded particles.
 - **Machine-readable.** `--json` on `fxplay` and `fxtool`; exit codes are 0 done, 1 failed, 2 bad arguments.
 - **Driving the editor itself.** `--cmd`, `--input`, `--screenshot` and `--record`, with `--list-commands` for the command names. For an editor that keeps running, the [`editor_*` tools](#working-in-an-open-editor).
@@ -457,12 +500,12 @@ Limits of the Godot export:
 
 | Path | Contents |
 |---|---|
-| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), the Godot export (`godot_export.h`), PNG, contact sheet and video writing (`video.h`) |
+| `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), the Godot export (`godot_export.h`), PNG, contact sheet and video writing (`video.h`), picture comparison (`picture.h`), what a frame costs (`cost.h`) |
 | `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`, the particle solver's `sim.slang`, which `gpu_particles.h` runs, the liquid surface's `fluid.slang`, which `fluid_surface.h` runs) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `web` | `fxweb` and `fxedit`, the player and the editor for the browser: their pages, build script and WebGPU / WebGL 2 renderer |
-| `src/tool` | `fxtool`: the tools (`tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
+| `src/tool` | `fxtool`: the tools (`tools.cpp`), those that compare and measure (`study_tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Nine effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
@@ -475,6 +518,7 @@ Limits of the Godot export:
 - The browser player and editor do not draw decal tracks or shadows. The player plays only the samples packed into the page; the editor opens those and dropped files, and saves by downloading.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
 - The `editor_*` tools take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
+- `fxtool cost` has run on Apple silicon only. Where a Vulkan device has no timestamps it reports the time from submit to finish instead, and says so in `gpuClock`.
 - Free particles are simulated on the CPU, dynamic and fluid ones on the GPU in the editor and `fxplay`. A seek re-simulates from the start of the track.
 - Particles do not collide with mesh tracks, only with collider tracks, and only dynamic and fluid ones collide with each other, within their own track.
 - The liquid surface is a screen effect: it casts no shadow, and it bends only what was drawn before it.

@@ -738,7 +738,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				}
 				std::shared_ptr<StreamedParticles> streamed;
 				if (sim.stream()) {
-					streamed = std::make_shared<StreamedParticles>(sim.stream(), em, world);
+					streamed = std::make_shared<StreamedParticles>(sim.stream(), em, world, sim.particles().size());
 					m_particleCount += sim.particles().size();
 				}
 				m_particleCount += scratch.size();

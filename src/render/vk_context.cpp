@@ -6,6 +6,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -612,6 +613,27 @@ bool Context::recreateSwapchain()
 	return true;
 }
 
+void Context::setTiming(bool on)
+{
+	m_timing = on;
+	if (!on || m_timestamps)
+		return;
+	uint32_t count = 0;
+	vkGetPhysicalDeviceQueueFamilyProperties(m_dev.physical, &count, nullptr);
+	std::vector<VkQueueFamilyProperties> families(count);
+	vkGetPhysicalDeviceQueueFamilyProperties(m_dev.physical, &count, families.data());
+	VkPhysicalDeviceProperties props;
+	vkGetPhysicalDeviceProperties(m_dev.physical, &props);
+	if (families[m_dev.queueFamily].timestampValidBits == 0 || props.limits.timestampPeriod <= 0.f)
+		return;
+	VkQueryPoolCreateInfo qi{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+	qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	qi.queryCount = 2;
+	if (vkCreateQueryPool(m_dev.device, &qi, nullptr, &m_timestamps) != VK_SUCCESS)
+		m_timestamps = VK_NULL_HANDLE;
+	m_timestampMs = double(props.limits.timestampPeriod) * 1e-6;
+}
+
 bool Context::beginFrame(bool aside)
 {
 	Frame& f = m_frames[m_frame];
@@ -651,6 +673,10 @@ bool Context::beginFrame(bool aside)
 	VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 	vkBeginCommandBuffer(f.cmd, &bi);
+	if (m_timing && m_timestamps) {
+		vkCmdResetQueryPool(f.cmd, m_timestamps, 0, 2);
+		vkCmdWriteTimestamp(f.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_timestamps, 0);
+	}
 	m_inFrame = true;
 	m_inPass = false;
 	return true;
@@ -716,7 +742,10 @@ void Context::endFrame(bool capture)
 		m_readbackW = m_extent.width;
 		m_readbackH = m_extent.height;
 	}
+	if (m_timing && m_timestamps)
+		vkCmdWriteTimestamp(f.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_timestamps, 1);
 	vkEndCommandBuffer(f.cmd);
+	const auto handedOver = std::chrono::steady_clock::now();
 
 	VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	VkSubmitInfo si{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
@@ -744,6 +773,18 @@ void Context::endFrame(bool capture)
 		r = vkQueuePresentKHR(m_dev.queue, &pi);
 	}
 
+	if (m_timing) {
+		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
+		m_gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - handedOver).count();
+		uint64_t ticks[2] = {};
+		m_gpuClock = m_timestamps && vkGetQueryPoolResults(m_dev.device, m_timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+			VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+		// a clock that says more than the whole wait, or nothing, is not one
+		// to go by
+		const double measured = m_gpuClock ? double(ticks[1] - ticks[0]) * m_timestampMs : 0.0;
+		m_gpuClock = m_gpuClock && ticks[1] > ticks[0] && measured <= m_gpuMs;
+		if (m_gpuClock) m_gpuMs = measured;
+	}
 	if (capture) {
 		vkWaitForFences(m_dev.device, 1, &f.fence, VK_TRUE, UINT64_MAX);
 		m_readbackValid = true;
@@ -792,6 +833,9 @@ void Context::shutdown()
 			if (f.imageAvailable) vkDestroySemaphore(m_dev.device, f.imageAvailable, nullptr);
 			f = Frame{};
 		}
+		if (m_timestamps) vkDestroyQueryPool(m_dev.device, m_timestamps, nullptr);
+		m_timestamps = VK_NULL_HANDLE;
+		m_timing = false;
 		if (m_pool) vkDestroyCommandPool(m_dev.device, m_pool, nullptr);
 		if (m_dev.uploadPool) vkDestroyCommandPool(m_dev.device, m_dev.uploadPool, nullptr);
 		if (m_renderPass) vkDestroyRenderPass(m_dev.device, m_renderPass, nullptr);

@@ -1,6 +1,7 @@
 #include "tool/tools.h"
 
 #include "core/assets.h"
+#include "core/edits.h"
 #include "core/godot_export.h"
 #include "core/inspect.h"
 #include "core/player.h"
@@ -8,276 +9,21 @@
 #include "core/serialize.h"
 #include "core/video.h"
 #include "tool/live_tools.h"
+#include "tool/study_tools.h"
+#include "tool/support.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <initializer_list>
-#ifndef _WIN32
-#include <unistd.h>
-#endif
 
 namespace fs = std::filesystem;
 
 namespace fx::tool {
 
 namespace {
-
-// ---- arguments -------------------------------------------------------------
-
-std::string text(const json& args, const char* key)
-{
-	if (!args.contains(key) || !args[key].is_string() || args[key].get<std::string>().empty())
-		throw ToolError(std::string("\"") + key + "\" is needed (a string)");
-	return args[key].get<std::string>();
-}
-
-template <class T>
-T opt(const json& args, const char* key, T fallback)
-{
-	if (!args.contains(key) || args[key].is_null())
-		return fallback;
-	try {
-		return args[key].get<T>();
-	} catch (const json::exception&) {
-		throw ToolError(std::string("\"") + key + "\" has the wrong type");
-	}
-}
-
-/// A number a float can hold: JSON has no infinity, but 1e39 turns into one
-/// (and would be saved as null).
-float finite(const json& from, const char* key, float fallback)
-{
-	if (!from.contains(key) || from[key].is_null())
-		return fallback;
-	if (!from[key].is_number() || !std::isfinite(from[key].get<float>()))
-		throw ToolError(std::string("\"") + key + "\" is a number, and not one that large");
-	return from[key].get<float>();
-}
-
-std::string lowerExtension(const std::string& path)
-{
-	std::string ext = fs::path(path).extension().string();
-	std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-	return ext;
-}
-
-void requireEffectName(const std::string& path)
-{
-	if (lowerExtension(path) != ".fxeffect")
-		throw ToolError("effect files end in .fxeffect: " + path);
-}
-
-Effect load(const json& args, std::string* pathOut = nullptr)
-{
-	const std::string path = text(args, "path");
-	requireEffectName(path);
-	Effect e;
-	std::string error;
-	if (!loadEffect(path, e, error))
-		throw ToolError("could not open " + path + ": " + error);
-	if (pathOut) *pathOut = path;
-	return e;
-}
-
-/// Writes the effect to "save_as", or back to where it came from.
-std::string save(const Effect& effect, const json& args)
-{
-	const std::string path = opt<std::string>(args, "save_as", text(args, "path"));
-	requireEffectName(path);
-	std::string error;
-	if (!saveEffect(path, effect, error))
-		throw ToolError("could not save " + path + ": " + error);
-	return path;
-}
-
-Track* trackOf(Effect& effect, const json& args, const char* key = "track")
-{
-	if (!args.contains(key) || args[key].is_null())
-		throw ToolError(std::string("\"") + key + "\" is needed: a track's index (from 0), \"#id\" or name");
-	std::string error;
-	Track* t = inspect::findTrack(effect, args[key], error);
-	if (!t)
-		throw ToolError(error);
-	return t;
-}
-
-/// The track an edit names, or null for the effect itself (no track, null,
-/// or "effect").
-Track* optionalTrack(Effect& effect, const json& args)
-{
-	if (!args.contains("track") || args["track"].is_null())
-		return nullptr;
-	if (args["track"].is_string() && args["track"].get<std::string>() == "effect")
-		return nullptr;
-	return trackOf(effect, args);
-}
-
-std::string slug(const std::string& s)
-{
-	std::string out;
-	for (char c : s) {
-		if (std::isalnum(static_cast<unsigned char>(c))) out += char(std::tolower(static_cast<unsigned char>(c)));
-		else if (!out.empty() && out.back() != '_') out += '_';
-	}
-	while (!out.empty() && out.back() == '_') out.pop_back();
-	return out.empty() ? "effect" : out;
-}
-
-json problemsOf(const Effect& effect, const std::string& path) { return inspect::validate(effect, path); }
-
-// ---- drawing, through fxplay -------------------------------------------------
-
-std::string tempPicture(const std::string& effectPath, const char* kind)
-{
-	static std::atomic<unsigned> counter{ 0 };
-	std::error_code ec;
-	// A folder of this process's own. The temporary folder may be shared
-	// (/tmp), where a fixed name could be someone else's folder or a link
-	// to anywhere: mkdtemp makes a new one only this user can open.
-	static const fs::path dir = [] {
-		std::error_code e;
-		const fs::path base = fs::temp_directory_path(e);
-#ifdef _WIN32
-		// per user already
-		const fs::path made = base / ("fxforge-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-		fs::create_directories(made, e);
-		return made;
-#else
-		std::string pattern = (base / "fxforge-XXXXXX").string();
-		const char* made = mkdtemp(pattern.data());
-		if (!made)
-			throw ToolError("cannot make a temporary folder in " + base.string() + ": give \"out\"");
-		return fs::path(made);
-#endif
-	}();
-	const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-		std::chrono::system_clock::now().time_since_epoch()).count();
-	return (dir / (slug(fs::path(effectPath).stem().string()) + "_" + kind + "_" + std::to_string(stamp) + "_"
-		+ std::to_string(counter++) + ".png")).string();
-}
-
-std::string number(double v)
-{
-	char buf[48];
-	std::snprintf(buf, sizeof(buf), "%.6g", v);
-	return buf;
-}
-
-void viewArguments(const json& args, std::vector<std::string>& argv, int width, int height)
-{
-	width = opt<int>(args, "width", width);
-	height = opt<int>(args, "height", height);
-	if (width < 16 || height < 16 || width > 4096 || height > 4096)
-		throw ToolError("width and height go from 16 to 4096");
-	argv.insert(argv.end(), { "--width", std::to_string(width), "--height", std::to_string(height) });
-	if (args.contains("camera") && args["camera"].is_object()) {
-		const json& c = args["camera"];
-		const json target = c.value("target", json::array({ 0, 1, 0 }));
-		if (!target.is_array() || target.size() != 3 || !target[0].is_number() || !target[1].is_number() || !target[2].is_number())
-			throw ToolError("camera.target is [x, y, z]");
-		argv.push_back("--camera");
-		argv.push_back(number(target[0].get<double>()) + " " + number(target[1].get<double>()) + " " + number(target[2].get<double>())
-			+ " " + number(opt<double>(c, "distance", 7.0)) + " " + number(opt<double>(c, "yaw", 35.0)) + " "
-			+ number(opt<double>(c, "pitch", 22.0)));
-	} else {
-		if (args.contains("yaw")) argv.insert(argv.end(), { "--yaw", number(opt<double>(args, "yaw", 35.0)) });
-		if (args.contains("pitch")) argv.insert(argv.end(), { "--pitch", number(opt<double>(args, "pitch", 22.0)) });
-		if (args.contains("zoom")) argv.insert(argv.end(), { "--zoom", number(opt<double>(args, "zoom", 1.0)) });
-	}
-	if (!opt<bool>(args, "grid", true)) argv.push_back("--no-grid");
-	if (args.contains("renderer")) {
-		const std::string renderer = opt<std::string>(args, "renderer", "");
-		if (renderer != "vsd" && renderer != "classic")
-			throw ToolError("renderer is \"vsd\" or \"classic\"");
-		argv.insert(argv.end(), { "--renderer", renderer });
-	}
-}
-
-/// Runs fxplay headless on an effect and returns what it reports.
-json play(const Context& ctx, const std::string& effectPath, std::vector<std::string> extra)
-{
-	if (ctx.player.empty())
-		throw ToolError("fxplay was not found: build it (it needs Vulkan), put it next to fxtool or on the PATH, "
-						"or set FXFORGE_PLAYER to its path");
-	// (a name starting with a dash would be read as an option)
-	std::vector<std::string> argv = { ctx.player, !effectPath.empty() && effectPath[0] == '-' ? "./" + effectPath : effectPath,
-		"--headless", "--json" };
-	argv.insert(argv.end(), extra.begin(), extra.end());
-	std::string output;
-	const int code = runProcess(argv, &output, false);
-	if (code < 0)
-		throw ToolError("could not run " + ctx.player);
-	const json report = json::parse(output, nullptr, false);
-	if (report.is_discarded() || !report.is_object())
-		throw ToolError("fxplay failed (exit code " + std::to_string(code) + ")" + (output.empty() ? "" : ": " + output));
-	if (!report.value("ok", false)) {
-		std::string why;
-		for (const json& e : report.value("errors", json::array()))
-			why += (why.empty() ? "" : "; ") + e.get<std::string>();
-		throw ToolError("fxplay: " + (why.empty() ? "failed" : why));
-	}
-	return report;
-}
-
-/// The parts of fxplay's report a caller wants next to its picture.
-json reportSummary(const json& report)
-{
-	json out;
-	if (!report.value("outputs", json::array()).empty())
-		out = report["outputs"][0];
-	for (const char* key : { "camera", "renderer", "maxParticles" })
-		if (report.contains(key)) out[key] = report[key];
-	if (!report.value("events", json::array()).empty()) out["events"] = report["events"];
-	if (!report.value("problems", json::array()).empty()) out["problems"] = report["problems"];
-	return out;
-}
-
-const json kViewSchema = json::parse(R"({
-	"width": { "type": "integer", "description": "Picture width in pixels." },
-	"height": { "type": "integer", "description": "Picture height in pixels." },
-	"camera": {
-		"type": "object",
-		"description": "A fixed view instead of framing the effect: look at target from distance, angles in degrees. Results report the camera used, so one render's camera can be adjusted for the next.",
-		"properties": {
-			"target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-			"distance": { "type": "number" },
-			"yaw": { "type": "number" },
-			"pitch": { "type": "number" }
-		}
-	},
-	"yaw": { "type": "number", "description": "Degrees around the up axis, keeping the automatic framing (default 35)." },
-	"pitch": { "type": "number", "description": "Degrees above the horizon, keeping the automatic framing (default 22; 89 looks straight down)." },
-	"zoom": { "type": "number", "description": "Closer than the automatic framing when above 1, further when below." },
-	"grid": { "type": "boolean", "description": "Show the ground grid (default true)." },
-	"renderer": { "type": "string", "enum": ["vsd", "classic"], "description": "vsd (default): lit, shadowed. classic: plain forward renderer." }
-})");
-
-json schemaOf(const char* own, std::vector<std::string> required, bool view = false)
-{
-	json properties = json::parse(own);
-	if (view)
-		properties.update(kViewSchema);
-	return { { "type", "object" }, { "properties", properties }, { "required", required } };
-}
-
-const char* const kPathProperty = R"("path": { "type": "string", "description": "The .fxeffect file." })";
-const char* const kSaveAsProperty =
-	R"("save_as": { "type": "string", "description": "Write the result to this .fxeffect instead of changing the file in place." })";
-const char* const kTrackProperty =
-	R"("track": { "description": "A track: its index (from 0), \"#id\" or its name.", "type": ["integer", "string"] })";
-
-std::string object(std::initializer_list<const char*> members)
-{
-	std::string out = "{";
-	for (const char* m : members) out += (out.size() > 1 ? ", " : "") + std::string(m);
-	return out + "}";
-}
 
 // ---- the tools ----------------------------------------------------------------
 
@@ -380,27 +126,8 @@ std::vector<Tool> build()
 		[](const json& args, const Context&) {
 			std::string path;
 			Effect e = load(args, &path);
-			if (!args.contains("edits") || !args["edits"].is_array() || args["edits"].empty())
-				throw ToolError("\"edits\" is needed: a list of { track?, id, value }");
+			const std::vector<std::pair<uint32_t, std::string>> touched = setAll(e, args.value("edits", json()));
 			json after = json::array();
-			std::vector<std::pair<uint32_t, std::string>> touched;
-			size_t n = 0;
-			for (const json& edit : args["edits"]) {
-				++n;
-				const std::string where = "edit " + std::to_string(n) + ": ";
-				if (!edit.is_object() || !edit.contains("id") || !edit["id"].is_string() || !edit.contains("value"))
-					throw ToolError(where + "an edit is { track?, id, value }");
-				Track* t = nullptr;
-				try {
-					t = optionalTrack(e, edit);
-				} catch (const ToolError& err) {
-					throw ToolError(where + err.what());
-				}
-				std::string error;
-				if (!inspect::setProperty(e, t, edit["id"].get<std::string>(), edit["value"], error))
-					throw ToolError(where + error);
-				touched.push_back({ t ? t->id : 0, edit["id"].get<std::string>() });
-			}
 			// The values are read back under the ids they were set by: sorting
 			// the stages afterwards can give a moved stage another number.
 			bool stagesTouched = false;
@@ -451,44 +178,24 @@ std::vector<Tool> build()
 				const std::string where = "op " + std::to_string(++n) + ": ";
 				try {
 					const std::string kind = opt<std::string>(op, "op", "");
+					std::string error;
 					if (kind == "add") {
-						TrackType type;
-						const std::string typeName = opt<std::string>(op, "type", "");
-						if (!parse(typeName, type) || type == TrackType::BakedParticles)
-							throw ToolError("type is one of particles, mesh, sound, events, force, collider, decal");
-						ParticleSimulation simulation = ParticleSimulation::Free;
-						if (op.contains("simulation")) {
-							if (type != TrackType::Particles || !parse(opt<std::string>(op, "simulation", ""), simulation))
-								throw ToolError("simulation is for particles, one of free, dynamic, fluid");
-						}
-						Track& t = simulation == ParticleSimulation::Free ? e.addTrack(type, opt<std::string>(op, "name", ""))
-							: e.addParticles(simulation, opt<std::string>(op, "name", ""));
-						if (op.contains("start")) t.start = std::max(0.f, finite(op, "start", t.start));
-						if (op.contains("end")) t.end = finite(op, "end", t.end);
-						else if (op.contains("start")) t.end = std::max(t.end, t.start + 0.1f);
-						if (!(t.end > t.start))
-							throw ToolError("a track ends after it starts");
-						done.push_back({ { "added", t.name }, { "index", e.indexOf(t.id) }, { "type", typeName } });
+						const Track* t = edit::addTrack(e, op, error);
+						if (!t) throw ToolError(error);
+						done.push_back({ { "added", t->name }, { "index", e.indexOf(t->id) }, { "type", toString(t->type()) } });
 					} else if (kind == "remove") {
 						Track* t = trackOf(e, op);
 						const std::string name = t->name;
 						e.remove(t->id);
 						done.push_back({ { "removed", name } });
 					} else if (kind == "duplicate") {
-						Track* copy = e.duplicate(trackOf(e, op)->id);
-						if (!copy) throw ToolError("could not copy the track");
-						if (op.contains("name")) copy->name = opt<std::string>(op, "name", copy->name);
+						const Track* copy = edit::duplicateTrack(e, trackOf(e, op)->id, op, error);
+						if (!copy) throw ToolError(error);
 						done.push_back({ { "added", copy->name }, { "index", e.indexOf(copy->id) } });
 					} else if (kind == "move") {
-						Track* t = trackOf(e, op);
-						const int from = e.indexOf(t->id);
-						const int to = opt<int>(op, "to", -1);
-						if (to < 0 || to >= int(e.tracks.size()))
-							throw ToolError("\"to\" goes from 0 to " + std::to_string(e.tracks.size() - 1));
-						Track moved = std::move(e.tracks[size_t(from)]);
-						e.tracks.erase(e.tracks.begin() + from);
-						e.tracks.insert(e.tracks.begin() + to, std::move(moved));
-						done.push_back({ { "moved", e.tracks[size_t(to)].name }, { "index", to } });
+						const Track moved = *trackOf(e, op);
+						if (!edit::moveTrack(e, moved.id, op.value("to", json()), error)) throw ToolError(error);
+						done.push_back({ { "moved", moved.name }, { "index", e.indexOf(moved.id) } });
 					} else {
 						throw ToolError("op is one of add, remove, duplicate, move");
 					}
@@ -514,21 +221,9 @@ std::vector<Tool> build()
 		[](const json& args, const Context&) {
 			std::string path;
 			Effect e = load(args, &path);
-			if (!args.contains("stages") || !args["stages"].is_array())
-				throw ToolError("\"stages\" is needed: a list of { name, start, loop?, crossfade? }");
-			std::vector<Stage> stages;
-			for (const json& s : args["stages"]) {
-				if (!s.is_object() || !s.contains("start") || !s["start"].is_number())
-					throw ToolError("a stage is { name, start, loop?, crossfade? }");
-				Stage st;
-				st.name = opt<std::string>(s, "name", "stage");
-				st.start = std::max(0.f, finite(s, "start", 0.f));
-				st.loop = opt<bool>(s, "loop", false);
-				st.crossfade = std::max(0.f, finite(s, "crossfade", 0.f));
-				stages.push_back(st);
-			}
-			e.stages = std::move(stages);
-			e.settle();
+			std::string error;
+			if (!edit::setStages(e, args.value("stages", json()), error))
+				throw ToolError(error);
 			const std::string saved = save(e, args);
 			return json{ { "saved", saved }, { "stages", inspect::describeEffect(e)["stages"] }, { "problems", problemsOf(e, saved) } };
 		} });
@@ -545,25 +240,11 @@ std::vector<Tool> build()
 			std::string path;
 			Effect e = load(args, &path);
 			Track* t = trackOf(e, args);
-			auto* ev = t->as<EventTrackData>();
-			if (!ev)
-				throw ToolError("\"" + t->name + "\" is not an event track");
-			if (!args.contains("events") || !args["events"].is_array())
-				throw ToolError("\"events\" is needed: a list of { time, name, payload? }");
-			std::vector<EventKey> events;
-			for (const json& k : args["events"]) {
-				if (!k.is_object() || !k.contains("time") || !k["time"].is_number())
-					throw ToolError("an event is { time, name, payload? }");
-				EventKey key;
-				key.time = std::max(0.f, finite(k, "time", 0.f));
-				key.name = opt<std::string>(k, "name", "event");
-				key.payload = opt<std::string>(k, "payload", "");
-				events.push_back(key);
-			}
-			std::stable_sort(events.begin(), events.end(), [](const EventKey& a, const EventKey& b) { return a.time < b.time; });
-			ev->events = std::move(events);
+			std::string error;
+			if (!edit::setEvents(*t, args.value("events", json()), error))
+				throw ToolError(error);
 			const std::string saved = save(e, args);
-			return json{ { "saved", saved }, { "track", t->name }, { "events", ev->events.size() }, { "problems", problemsOf(e, saved) } };
+			return json{ { "saved", saved }, { "track", t->name }, { "events", t->as<EventTrackData>()->events.size() }, { "problems", problemsOf(e, saved) } };
 		} });
 
 	list.push_back({ "create_effect",
@@ -712,9 +393,7 @@ std::vector<Tool> build()
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
-			const std::string out = args.contains("out") && !args["out"].is_null() ? opt<std::string>(args, "out", "") : tempPicture(path, "frame");
-			if (lowerExtension(out) != ".png")
-				throw ToolError("\"out\" ends in .png");
+			const std::string out = pictureOut(args, path, "frame");
 			std::vector<std::string> argv = { "--screenshot", out };
 			if (args.contains("time")) argv.insert(argv.end(), { "--time", number(opt<double>(args, "time", 0.0)) });
 			viewArguments(args, argv, 800, 450);
@@ -738,9 +417,7 @@ std::vector<Tool> build()
 		[](const json& args, const Context& ctx) {
 			std::string path;
 			load(args, &path);
-			const std::string out = args.contains("out") && !args["out"].is_null() ? opt<std::string>(args, "out", "") : tempPicture(path, "sheet");
-			if (lowerExtension(out) != ".png")
-				throw ToolError("\"out\" ends in .png");
+			const std::string out = pictureOut(args, path, "sheet");
 			std::vector<std::string> argv = { "--sheet", out };
 			const auto times = opt<std::vector<double>>(args, "times", {});
 			if (times.size() > 64)
@@ -809,6 +486,7 @@ const std::vector<Tool>& tools()
 				return out;
 			};
 		}
+		addStudyTools(all);
 		addLiveTools(all);
 		// every tool that writes takes the path to write to, and replaces
 		// what is there; so does an edit in an open window

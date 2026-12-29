@@ -96,10 +96,13 @@ add_library(fxcore STATIC
 	src/core/properties.h src/core/properties.cpp
 	src/core/gizmo.h src/core/gizmo.cpp
 	src/core/view_gizmo.h src/core/view_gizmo.cpp
+	src/core/edits.h src/core/edits.cpp
 	src/core/inspect.h src/core/inspect.cpp
 	src/core/process.h src/core/process.cpp
 	src/core/live_ipc.h src/core/live_ipc.cpp
 	src/core/version.h
+	src/core/cost.h src/core/cost.cpp
+	src/core/picture.h src/core/picture.cpp
 	src/core/video.h src/core/video.cpp
 	src/core/godot_export.h src/core/godot_export.cpp
 	src/core/third_party.cpp)
@@ -133,7 +136,7 @@ endif()
 # ---------------------------------------------------------------------------
 add_executable(fxtool
 	src/tool/main.cpp
-	src/tool/tools.h src/tool/tools.cpp
+	src/tool/tools.h src/tool/tools.cpp src/tool/support.cpp src/tool/study_tools.cpp
 	src/tool/live_tools.h src/tool/live_tools.cpp
 	src/tool/mcp.cpp)
 target_link_libraries(fxtool PRIVATE fxcore)
@@ -173,7 +176,8 @@ if(FXFORGE_BUILD_TESTS)
 		tests/live_commands_test.cpp
 		tests/live_ipc_test.cpp
 		tests/live_tools_test.cpp
-		src/tool/tools.h src/tool/tools.cpp
+		tests/study_test.cpp
+		src/tool/tools.h src/tool/tools.cpp src/tool/support.cpp src/tool/study_tools.cpp
 		src/tool/live_tools.h src/tool/live_tools.cpp
 		src/editor/editor_state.h src/editor/editor_state.cpp
 		src/editor/live_commands.h src/editor/live_commands.cpp

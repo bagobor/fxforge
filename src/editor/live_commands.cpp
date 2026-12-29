@@ -1,5 +1,6 @@
 #include "editor/live_commands.h"
 
+#include "core/edits.h"
 #include "core/inspect.h"
 #include "core/properties.h"
 
@@ -92,9 +93,18 @@ json stateOf(LiveHost& host, const std::string& session)
 	for (const TrackGroup& g : doc.effect.groups) groups.push_back({ { "name", g.name }, { "trackIds", g.tracks } });
 	out["groups"] = std::move(groups);
 	json tracks = json::array();
-	for (const Track& t : doc.effect.tracks)
+	for (const Track& t : doc.effect.tracks) {
 		tracks.push_back({ { "id", t.id }, { "name", t.name }, { "type", toString(t.type()) },
 			{ "enabled", t.enabled }, { "start", t.start }, { "end", t.end } });
+		if (const auto* data = t.as<EventTrackData>()) {
+			json events = json::array();
+			for (const EventKey& e : data->events)
+				events.push_back({ { "time", inspect::tidy(e.time) }, { "name", e.name }, { "payload", e.payload } });
+			tracks.back()["events"] = std::move(events);
+		}
+	}
+	out["durationS"] = doc.effect.duration;
+	out["stages"] = inspect::describeEffect(doc.effect)["stages"];
 	out["tracks"] = std::move(tracks);
 	return out;
 }
@@ -188,32 +198,100 @@ json view(LiveHost& host, const std::string& session, const json& params)
 	return stateOf(host, session);
 }
 
-/// One operation on the copy of the effect; `set` notes what it set.
-void applyOp(Effect& effect, const json& op, const std::string& where, std::vector<std::pair<uint32_t, std::string>>& set)
+/// One call's operations on the copy of the effect.
+struct Batch {
+	Effect& effect;
+	/// What `set` ops set, for the values in the answer: track (0 for the
+	/// effect) and property.
+	std::vector<std::pair<uint32_t, std::string>> set;
+	/// Tracks this call made, with the name later ops call them by ("" for
+	/// none).
+	std::vector<std::pair<uint32_t, std::string>> made;
+
+	/// A track an op names: its id, or the "as" of an op before it.
+	uint32_t track(const json& op, const std::string& where) const
+	{
+		const auto it = op.find("trackId");
+		if (it == op.end()) throw Refused{ "invalid_op", where + "\"trackId\" is needed" };
+		return resolve(*it, where);
+	}
+
+	uint32_t resolve(const json& ref, const std::string& where) const
+	{
+		if (!ref.is_string()) return trackId(ref, effect, where);
+		const std::string& name = ref.get_ref<const std::string&>();
+		for (const auto& [id, as] : made) {
+			if (!as.empty() && as == name) return trackId(id, effect, where);
+		}
+		throw Refused{ "invalid_op", where + "no op before this one made a track \"as\": \"" + name + "\"" };
+	}
+
+	void remember(const Track* track, const json& op, const std::string& error, const std::string& where)
+	{
+		if (!track) throw Refused{ "invalid_op", where + error };
+		std::string as;
+		if (op.contains("as")) {
+			as = textOf(op, "as", where);
+			if (std::any_of(made.begin(), made.end(), [&](const auto& m) { return m.second == as; }))
+				throw Refused{ "invalid_op", where + "\"as\": \"" + as + "\" is taken by an op before it" };
+		}
+		made.push_back({ track->id, as });
+	}
+};
+
+void applyOp(Batch& batch, const json& op, const std::string& where)
 {
+	Effect& effect = batch.effect;
 	if (!op.is_object()) throw Refused{ "invalid_op", where + "an op is an object" };
 	const std::string kind = textOf(op, "op", where);
 	std::string error;
+	auto check = [&](bool done) {
+		if (!done) throw Refused{ "invalid_op", where + error };
+	};
 	if (kind == "set") {
 		onlyKeys(op, { "op", "trackId", "id", "value" }, "invalid_op", where);
 		const std::string id = textOf(op, "id", where);
 		if (!op.contains("value")) throw Refused{ "invalid_op", where + "\"value\" is needed" };
 		Track* track = nullptr;
-		if (op.contains("trackId")) track = effect.find(trackId(op["trackId"], effect, where));
-		if (!inspect::setProperty(effect, track, id, op["value"], error))
-			throw Refused{ "invalid_op", where + error };
-		set.push_back({ track ? track->id : 0, id });
+		if (op.contains("trackId")) track = effect.find(batch.track(op, where));
+		check(inspect::setProperty(effect, track, id, op["value"], error));
+		batch.set.push_back({ track ? track->id : 0, id });
 	} else if (kind == "group.set") {
 		onlyKeys(op, { "op", "name", "trackIds" }, "invalid_op", where);
 		const std::string name = textOf(op, "name", where);
-		const std::vector<uint32_t> ids = trackIds(op.value("trackIds", json()), effect, where);
-		if (!effect.setGroup(name, ids, error)) throw Refused{ "invalid_op", where + error };
+		const auto list = op.find("trackIds");
+		if (list == op.end() || !list->is_array())
+			throw Refused{ "invalid_op", where + "a list of track ids is needed" };
+		std::vector<uint32_t> ids;
+		for (const json& v : *list) ids.push_back(batch.resolve(v, where));
+		check(effect.setGroup(name, ids, error));
 	} else if (kind == "group.remove") {
 		onlyKeys(op, { "op", "name" }, "invalid_op", where);
 		const std::string name = textOf(op, "name", where);
 		if (!effect.removeGroup(name)) throw Refused{ "invalid_op", where + "no group \"" + name + "\"" };
+	} else if (kind == "track.add") {
+		onlyKeys(op, { "op", "type", "simulation", "name", "start", "end", "as" }, "invalid_op", where);
+		batch.remember(edit::addTrack(effect, op, error), op, error, where);
+	} else if (kind == "track.duplicate") {
+		onlyKeys(op, { "op", "trackId", "name", "as" }, "invalid_op", where);
+		batch.remember(edit::duplicateTrack(effect, batch.track(op, where), op, error), op, error, where);
+	} else if (kind == "track.remove") {
+		onlyKeys(op, { "op", "trackId" }, "invalid_op", where);
+		effect.remove(batch.track(op, where));
+	} else if (kind == "track.move") {
+		onlyKeys(op, { "op", "trackId", "to" }, "invalid_op", where);
+		check(edit::moveTrack(effect, batch.track(op, where), op.value("to", json()), error));
+	} else if (kind == "stages.set") {
+		onlyKeys(op, { "op", "stages" }, "invalid_op", where);
+		check(edit::setStages(effect, op.value("stages", json()), error));
+		for (const json& stage : op["stages"]) onlyKeys(stage, { "name", "start", "loop", "crossfade" }, "invalid_op", where + "stage: ");
+	} else if (kind == "events.set") {
+		onlyKeys(op, { "op", "trackId", "events" }, "invalid_op", where);
+		check(edit::setEvents(*effect.find(batch.track(op, where)), op.value("events", json()), error));
+		for (const json& event : op["events"]) onlyKeys(event, { "time", "name", "payload" }, "invalid_op", where + "event: ");
 	} else {
-		throw Refused{ "invalid_op", where + "unknown op \"" + kind + "\" (set, group.set, group.remove)" };
+		throw Refused{ "invalid_op", where + "unknown op \"" + kind
+			+ "\" (set, track.add, track.duplicate, track.remove, track.move, stages.set, events.set, group.set, group.remove)" };
 	}
 }
 
@@ -241,14 +319,17 @@ json apply(LiveHost& host, const json& params)
 	Document& doc = host.doc();
 	checkRevision(doc, params);
 
-	std::vector<std::pair<uint32_t, std::string>> set;
+	std::vector<std::pair<uint32_t, std::string>> set, made;
 	std::optional<Refused> refused;
 	std::string error;
 	doc.apply(label->get<std::string>(), [&](Effect& effect, std::string&) {
 		try {
+			Batch batch{ effect, {}, {} };
 			size_t n = 0;
 			for (const json& op : *ops)
-				applyOp(effect, op, "op " + std::to_string(++n) + ": ", set);
+				applyOp(batch, op, "op " + std::to_string(++n) + ": ");
+			set = std::move(batch.set);
+			made = std::move(batch.made);
 		} catch (const Refused& r) {
 			refused = r;
 			return false;
@@ -261,6 +342,7 @@ json apply(LiveHost& host, const json& params)
 	json values = json::array();
 	for (const auto& [id, prop] : set) {
 		Track* track = id ? doc.effect.find(id) : nullptr;
+		if (id && !track) continue;	// a later op removed it
 		const std::vector<Property> props = track ? trackProperties(*track) : effectProperties(doc.effect);
 		if (const Property* p = findProperty(props, prop)) {
 			json row = { { "id", prop }, { "value", inspect::describeProperty(*p).value("value", json()) } };
@@ -268,7 +350,17 @@ json apply(LiveHost& host, const json& params)
 			values.push_back(std::move(row));
 		}
 	}
-	return { { "revision", doc.revision() }, { "applied", ops->size() }, { "values", values } };
+	json out = { { "revision", doc.revision() }, { "applied", ops->size() }, { "values", values } };
+	json added = json::array();
+	for (const auto& [id, as] : made) {
+		const Track* track = doc.effect.find(id);
+		if (!track) continue;
+		json row = { { "id", id }, { "name", track->name } };
+		if (!as.empty()) row["as"] = as;
+		added.push_back(std::move(row));
+	}
+	if (!added.empty()) out["added"] = std::move(added);
+	return out;
 }
 
 json action(LiveHost& host, const json& params)

@@ -51,6 +51,12 @@ bool setProperty(const Property& p, const json& value, std::string& error);
 /// Sets `id` on a track (or on the effect, for a null track).
 bool setProperty(Effect& effect, Track* track, const std::string& id, const json& value, std::string& error);
 
+/// What changed from one effect to the other, in properties: {effect:
+/// [{id, a, b}], tracks: [{track, changes: [...], events?}], onlyInA,
+/// onlyInB, stages?}, without the parts that are the same. Tracks pair up by
+/// id and name, then by name, then by id, always of one type.
+json difference(const Effect& a, const Effect& b);
+
 /// Track types, the properties each has, enum names, builtin textures and
 /// the value forms above: what an agent needs before it edits an effect.
 json schema();

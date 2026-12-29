@@ -247,6 +247,100 @@ TEST_CASE("apply, undo and redo through the same history")
 	CHECK(code(h.ask("action", { { "action", "undo" }, { "expectedRevision", 1 } })) == "revision_conflict");
 }
 
+TEST_CASE("an apply builds a track under a name of its own")
+{
+	FakeHost h;
+	const json reply = h.apply({
+		{ { "op", "track.add" }, { "type", "particles" }, { "simulation", "fluid" }, { "name", "pour" }, { "start", 0.5 }, { "end", 2 }, { "as", "pour" } },
+		{ { "op", "set" }, { "trackId", "pour" }, { "id", "track.fadeIn" }, { "value", 0.25 } },
+		{ { "op", "track.move" }, { "trackId", "pour" }, { "to", 0 } },
+		{ { "op", "track.duplicate" }, { "trackId", h.a }, { "name", "a2" }, { "as", "copy" } },
+		{ { "op", "group.set" }, { "name", "new" }, { "trackIds", { "pour", "copy", h.b } } } });
+	REQUIRE(code(reply) == "ok");
+	const json added = reply["result"]["added"];
+	REQUIRE(added.size() == 2);
+	CHECK(added[0]["as"] == "pour");
+	CHECK(added[1]["name"] == "a2");
+	const Effect& e = h.d.effect;
+	REQUIRE(e.tracks.size() == 4);
+	CHECK(e.tracks[0].id == added[0]["id"].get<uint32_t>());
+	CHECK(e.tracks[0].fadeIn == 0.25f);
+	CHECK(e.tracks[0].start == 0.5f);
+	CHECK((e.tracks[0].as<ParticleTrackData>()->emitter.simulation == ParticleSimulation::Fluid));
+	CHECK(e.tracks[2].name == "a2");	// right after the one it copies
+	REQUIRE(e.findGroup("new"));
+	CHECK(e.findGroup("new")->tracks.size() == 3);
+	// one step of the history, whatever the number of ops
+	REQUIRE(code(h.ask("action", { { "action", "undo" } })) == "ok");
+	CHECK(h.d.effect.tracks.size() == 2);
+	CHECK(h.d.effect.groups.empty());
+}
+
+TEST_CASE("removing a track takes it out of the selection, its groups and the answer")
+{
+	FakeHost h;
+	h.d.selectTracks({ h.a, h.b });
+	REQUIRE(code(h.apply({ { { "op", "group.set" }, { "name", "both" }, { "trackIds", { h.a, h.b } } } })) == "ok");
+	const json reply = h.apply({ setStart(h.a, 0.5f), { { "op", "track.remove" }, { "trackId", h.a } },
+		{ { "op", "track.add" }, { "type", "decal" }, { "as", "x" } }, { { "op", "track.remove" }, { "trackId", "x" } } });
+	REQUIRE(code(reply) == "ok");
+	CHECK(reply["result"]["values"].empty());
+	CHECK(!reply["result"].contains("added"));
+	CHECK(h.d.selected() == std::vector<uint32_t>{ h.b });
+	CHECK(h.d.effect.findGroup("both")->tracks == std::vector<uint32_t>{ h.b });
+}
+
+TEST_CASE("stages and events are replaced, in time order, and state shows them")
+{
+	FakeHost h;
+	const json reply = h.apply({
+		{ { "op", "stages.set" }, { "stages", { { { "name", "end" }, { "start", 2 } }, { { "name", "hold" }, { "start", 0 }, { "loop", true } } } } },
+		{ { "op", "track.add" }, { "type", "events" }, { "name", "cues" }, { "as", "cues" } },
+		{ { "op", "events.set" }, { "trackId", "cues" },
+			{ "events", { { { "time", 1 }, { "name", "hit" }, { "payload", "big" } }, { { "time", 0.5 }, { "name", "whoosh" } } } } } });
+	REQUIRE(code(reply) == "ok");
+	const json state = h.ask("state")["result"];
+	CHECK(state["durationS"] == h.d.effect.duration);
+	REQUIRE(state["stages"].size() == 2);
+	CHECK(state["stages"][0]["name"] == "hold");
+	CHECK(state["stages"][0]["loop"] == true);
+	CHECK(state["stages"][1]["start"] == 2.0);
+	const json events = state["tracks"].back()["events"];
+	REQUIRE(events.size() == 2);
+	CHECK(events[0]["name"] == "whoosh");
+	CHECK(events[1]["payload"] == "big");
+	CHECK(!state["tracks"][0].contains("events"));
+}
+
+TEST_CASE("a bad structural op refuses the whole call")
+{
+	FakeHost h;
+	const Effect before = h.d.effect;
+	const json add = { { "op", "track.add" }, { "type", "decal" }, { "as", "x" } };
+	for (const json& bad : std::vector<json>{
+			{ { "op", "track.add" }, { "type", "baked" } },
+			{ { "op", "track.add" } },
+			{ { "op", "track.add" }, { "type", "mesh" }, { "simulation", "fluid" } },
+			{ { "op", "track.add" }, { "type", "mesh" }, { "start", 2 }, { "end", 1 } },
+			{ { "op", "track.add" }, { "type", "mesh" }, { "colour", "red" } },
+			add,	// the name is taken
+			{ { "op", "track.remove" } },
+			{ { "op", "track.remove" }, { "trackId", "y" } },
+			{ { "op", "track.remove" }, { "trackId", 99 } },
+			{ { "op", "track.move" }, { "trackId", "x" }, { "to", 3 } },
+			{ { "op", "track.move" }, { "trackId", "x" } },
+			{ { "op", "stages.set" } },
+			{ { "op", "stages.set" }, { "stages", { 5 } } },
+			{ { "op", "stages.set" }, { "stages", { { { "name", "a" }, { "start", 1e39 } } } } },
+			{ { "op", "stages.set" }, { "stages", { { { "name", "a" }, { "start", 0 }, { "lop", true } } } } },
+			{ { "op", "events.set" }, { "trackId", h.a }, { "events", json::array() } },
+			{ { "op", "group.set" }, { "name", "g" }, { "trackIds", 5 } } }) {
+		CAPTURE(bad.dump());
+		CHECK(code(h.apply({ add, bad })) == "invalid_op");
+		CHECK(h.d.effect == before);
+	}
+}
+
 TEST_CASE("hello gives the file's full path, whatever folder the editor started in")
 {
 	FakeHost h;
