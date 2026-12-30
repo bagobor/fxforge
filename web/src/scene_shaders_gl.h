@@ -1,7 +1,7 @@
 #pragma once
 
-// GLSL ES 3.00 for GlSceneRenderer: the WGSL in scene_shaders.h, line for
-// line. Change both together. WebGL 2 has no storage buffers and no push
+// GLSL ES 3.00 for GlSceneRenderer: a port of src/render/shaders/fx.slang and
+// fx_web.slang. Change them together. WebGL 2 has no storage buffers and no push
 // constants, so the joints come from a float texture (four texels a matrix,
 // 256 matrices a row) and the push block is a uniform vec4 array, with the
 // mesh push's integer row in its own ivec4 and a decal's block in another array.
@@ -21,11 +21,11 @@ layout(std140) uniform Camera {
 	vec4 camRight;
 	vec4 camUp;
 	vec4 lightDir;		// xyz: towards the key light (fx.slang's lighting)
+	vec4 sky;			// rgb: the display colour behind the effect, for what decals mirror
 	vec4 lightPos;		// body: the key light's position, w its intensity
 	vec4 lightColor;	// body: rgb
 	vec4 ambient;		// body: rgb, w intensity
 	vec4 fog;			// body: linear sky colour, w density
-	vec4 sky;			// rgb: the display colour behind the effect, for what decals mirror
 } cam;
 
 // fx.slang's push block: MeshPush or ParticlePush
@@ -196,7 +196,7 @@ void main() {
 }
 )glsl";
 
-// ---- body: vsd-render's lighting, tonemap and sRGB encode (see scene_shaders.h)
+// ---- body: vsd-render's lighting, tonemap and sRGB encode (see fx_web.slang)
 
 inline constexpr const char* kGlBodyFS = R"glsl(
 in vec3 vNormal;

@@ -13,6 +13,10 @@
 //   surface    normals from the smoothed depth, and the light on it
 //
 // A package of its own, since its set 0 is not fx.slang's.
+//
+// The browser player's WebGPU backend (web/src/fluid_renderer.cpp) draws with
+// it too, cooked to WGSL with -DFX_WEB. The maths is in Vulkan's clip space,
+// y down, either way.
 
 import sfx;
 
@@ -24,14 +28,25 @@ struct FluidFrame
     float4 light;    // xyz: towards the light, in the world
     float4 sky;      // rgb: the colour behind the effect; w: 1 with a backdrop
     float4 tiles;    // x, y: how many across and down; z: pixels along a side
+#ifdef FX_WEB
+    float4 part;     // where the scene is in the backdrop: corner and size, 0..1
+#endif
 };
 [[vk::binding(0, 0)]] ConstantBuffer<FluidFrame> frame;
-[[vk::binding(1, 0)]] Sampler2D depthMap;    // r: distance along the view, 0 for none; g: ball radius
-[[vk::binding(2, 0)]] Sampler2D colorSum;    // rgb: colour, a: thickness, in balls
-[[vk::binding(3, 0)]] Sampler2D lookSum;     // x: alpha, y: emissive, z: presence, each times the thickness; w: once softened, the share of liquid around
-[[vk::binding(5, 0)]] Sampler2D nearest;     // the depth buffer: solids, and the liquid's front
-[[vk::binding(4, 0)]] Sampler2D backdrop;    // the picture behind the liquid
-[[vk::binding(6, 0)]] Sampler2D tileMap;     // a texel for each tile: 1 where a ball touches it
+
+// WGSL has no combined samplers, and only the backdrop is filtered.
+#ifdef FX_WEB
+typealias Map = Texture2D<float4>;
+[[vk::binding(7, 0)]] SamplerState backdropSampler;
+#else
+typealias Map = Sampler2D;
+#endif
+[[vk::binding(1, 0)]] Map depthMap;    // r: distance along the view, 0 for none; g: ball radius
+[[vk::binding(2, 0)]] Map colorSum;    // rgb: colour, a: thickness, in balls
+[[vk::binding(3, 0)]] Map lookSum;     // x: alpha, y: emissive, z: presence, each times the thickness; w: once softened, the share of liquid around
+[[vk::binding(5, 0)]] Map nearest;     // the depth buffer: solids, and the liquid's front
+[[vk::binding(4, 0)]] Map backdrop;    // the picture behind the liquid
+[[vk::binding(6, 0)]] Map tileMap;     // a texel for each tile: 1 where a ball touches it
 
 struct FluidPush
 {
@@ -89,6 +104,15 @@ Placed place(BallIn i)
 
 static const float4 outside = float4(0.0, 0.0, -1.0, 1.0);
 
+// From Vulkan's clip space to the device's: WebGPU's has y up.
+float4 toDevice(float4 p)
+{
+#ifdef FX_WEB
+    p.y = -p.y;
+#endif
+    return p;
+}
+
 [shader("vertex")]
 [Pass("thickness")]
 [Pass("depth")]
@@ -102,7 +126,7 @@ BallOut ballVS(BallIn i, uint vertex : SV_VulkanVertexID)
     o.look = float4(-b.centre.z, b.r, b.presence, 0.0);
     float2 p = b.centre.xy + b.across * c.x + b.along * c.y;
     float d = -b.centre.z;
-    o.pos = b.dead() ? outside : float4(p * frame.proj.xy, frame.proj.w - frame.proj.z * d, d);
+    o.pos = b.dead() ? outside : toDevice(float4(p * frame.proj.xy, frame.proj.w - frame.proj.z * d, d));
     return o;
 }
 
@@ -120,7 +144,7 @@ float4 tileVS(BallIn i, uint vertex : SV_VulkanVertexID) : SV_Position
     float2 side = (abs(b.across) + abs(b.along)) * abs(frame.proj.xy);
     float2 ndc = clamp((b.centre.xy * frame.proj.xy + side * c) / d, -2.0, 2.0);
     float2 tile = (ndc * 0.5 + 0.5) * frame.size.xy / frame.tiles.z + c * 0.51;
-    return float4(tile / frame.tiles.xy * 2.0 - 1.0, (frame.proj.w - frame.proj.z * d) / d, 1.0);
+    return toDevice(float4(tile / frame.tiles.xy * 2.0 - 1.0, (frame.proj.w - frame.proj.z * d) / d, 1.0));
 }
 
 [shader("fragment")]
@@ -195,7 +219,7 @@ ScreenOut screenVS(uint vertex : SV_VulkanVertexID)
     ScreenOut o;
     // the last tiles reach past the picture
     o.uv = min((float2(x, row) + c * 0.5 + 0.5) * frame.tiles.z, frame.size.xy) * frame.size.zw;
-    o.pos = x >= 0 && x < end ? float4(o.uv * 2.0 - 1.0, 0.0, 1.0) : outside;
+    o.pos = x >= 0 && x < end ? toDevice(float4(o.uv * 2.0 - 1.0, 0.0, 1.0)) : outside;
     return o;
 }
 
@@ -338,6 +362,18 @@ float3 mirrored(float3 r)
     return c + float3(1.5, 1.45, 1.35) * lamp;
 }
 
+// The picture behind the liquid, in linear light.
+float3 behindAt(float2 uv)
+{
+#ifdef FX_WEB
+    // half a pixel inside the scene's part: the editor's panels are around it
+    uv = clamp(uv, frame.size.zw * 0.5, 1.0 - frame.size.zw * 0.5);
+    return toLinear(backdrop.SampleLevel(backdropSampler, frame.part.xy + uv * frame.part.zw, 0.0).rgb);
+#else
+    return toLinear(backdrop.SampleLevel(uv, 0.0).rgb);
+#endif
+}
+
 struct SurfaceOut
 {
     float4 color : SV_Target;
@@ -377,7 +413,8 @@ SurfaceOut surfaceFS(ScreenOut i)
     // As many layers of its colour as there are balls: alpha 1 is paint or
     // lava, a low one clear water.
     float murk = 1.0 - pow(1.0 - min(look.x, 0.995), thick * 0.3);
-    float3 tint = exp(-(1.0 - base) * thick * 0.18);
+    // not -(1.0 - base): Slang drops those brackets in WGSL
+    float3 tint = exp((base - 1.0) * thick * 0.18);
 
     float diffuse = saturate(dot(worldN, l) * 0.75 + 0.25);
     float3 body = base * (0.30 + 0.25 * (0.5 + 0.5 * worldN.y) + 0.95 * diffuse) + base * look.y;
@@ -395,7 +432,7 @@ SurfaceOut surfaceFS(ScreenOut i)
         float2 uv = i.uv + float2(-n.x, n.y * frame.size.x * frame.size.w) * bend;
         // something in front of the liquid is not behind it
         if (depthAt(int2(uv * frame.size.xy)).x <= 0.0) uv = i.uv;
-        float3 behind = toLinear(backdrop.SampleLevel(uv, 0.0).rgb) * tint;
+        float3 behind = behindAt(uv) * tint;
         float3 c = lerp(lerp(behind, body, murk), mirror, fresnel) + shine;
         o.color = float4(toDisplay(c) * edge, edge);
     } else {

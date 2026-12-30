@@ -1,9 +1,13 @@
 #include "fluid_renderer.h"
 
-#include "fluid_shaders.h"
+#include "fluid_web_sfxpkg.h"
+
+#include <sfx/wgpu.h>
 
 #include <array>
+#include <cstdio>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -17,6 +21,16 @@ constexpr wgpu::TextureFormat kMapFormat = wgpu::TextureFormat::RG32Float;
 constexpr wgpu::TextureFormat kTileFormat = wgpu::TextureFormat::R8Unorm;
 /// A push block's slot, bound with a dynamic offset.
 constexpr uint32_t kPushStride = 256;
+/// The groups of fluid.slang's passes: what they read, and their push block.
+constexpr uint32_t kReadGroup = 0, kPushGroup = 1;
+
+const sfx::wgpu::VertexBuffer kBallBuffers[] = { { sizeof(ParticleInstance), wgpu::VertexStepMode::Instance } };
+const sfx::wgpu::VertexAttribute kBallAttributes[] = {
+	{ "PARTICLE", 0, 0, offsetof(ParticleInstance, posSize), wgpu::VertexFormat::Float32x4 },
+	{ "PARTICLE", 1, 0, offsetof(ParticleInstance, color), wgpu::VertexFormat::Float32x4 },
+	{ "PARTICLE", 2, 0, offsetof(ParticleInstance, velRot), wgpu::VertexFormat::Float32x4 },
+	{ "PARTICLE", 3, 0, offsetof(ParticleInstance, extra), wgpu::VertexFormat::Float32x4 },
+};
 
 } // namespace
 
@@ -25,141 +39,88 @@ struct FluidRenderer::Impl {
 		wgpu::Texture tex;
 		wgpu::TextureView view;
 	};
-	enum Blend { Opaque, Add, Premultiplied };
+	struct Pass {
+		const sfx::PassRec* rec = nullptr;
+		wgpu::RenderPipeline pipeline;
+		wgpu::BindGroup read[2];	///< over the first and the second of each pair
+		wgpu::BindGroup push;		///< null if it reads no push block
+	};
 
 	Gpu* gpu = nullptr;	///< set with the pipelines, by the first liquid
-	wgpu::ShaderModule module;
-	wgpu::BindGroupLayout frameLayout, readLayout, backdropLayout;
-	wgpu::PipelineLayout ballLayout, screenLayout, surfaceLayout;
-	wgpu::RenderPipeline tiles, thickness, depth, smooth, soften, surface;
+	bool failed = false;
+	std::optional<sfx::wgpu::Effect> effect;
+	Pass tiles, thickness, depth, smooth, soften, surface;
 	wgpu::Sampler sampler;
 	wgpu::Buffer frame, pushes;
 	size_t pushCapacity = 0;
-	wgpu::BindGroup frameGroup;
 
 	glm::uvec2 size{ 0 };
 	fluid::Tiles grid;
 	Target map[2], color[2], look[2], solid, tileMap;
-	wgpu::BindGroup read[2];	///< over the first and the second of each pair
-	wgpu::BindGroup backdropGroup;
-	wgpu::TextureView backdropView;	///< what backdropGroup was made for
+	wgpu::TextureView backdropView;	///< what the surface's group was made for
 	std::vector<uint8_t> pushData;
 
-	void build(Gpu& g);
-	wgpu::RenderPipeline pipeline(const char* label, const wgpu::PipelineLayout& layout, const char* vs, const char* fs,
-		std::span<const wgpu::TextureFormat> targets, Blend blend, bool balls, bool depthTest, bool depthWrite, uint32_t samples = 1);
+	bool build(Gpu& g);
+	Pass pass(const char* name, std::span<const wgpu::TextureFormat> targets, bool withDepth, uint32_t samples = 1,
+		const sfx::StateOverride* state = nullptr);
+	/// What `p` reads, from the `i`th of each pair.
+	wgpu::BindGroup readGroup(const Pass& p, int i);
 	void createTargets(glm::uvec2 wanted);
 	uint32_t push(const fluid::Push& p);
 	void uploadPushes();
 };
 
-wgpu::RenderPipeline FluidRenderer::Impl::pipeline(const char* label, const wgpu::PipelineLayout& layout, const char* vs,
-	const char* fs, std::span<const wgpu::TextureFormat> targets, Blend blend, bool balls, bool depthTest, bool depthWrite,
-	uint32_t samples)
+FluidRenderer::Impl::Pass FluidRenderer::Impl::pass(const char* name, std::span<const wgpu::TextureFormat> targets,
+	bool withDepth, uint32_t samples, const sfx::StateOverride* state)
 {
-	const std::array<wgpu::VertexAttribute, 4> attrs{ {
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, posSize), 0 },
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, color), 1 },
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, velRot), 2 },
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, extra), 3 },
-	} };
-	const wgpu::VertexBufferLayout instance{ nullptr, wgpu::VertexStepMode::Instance, sizeof(ParticleInstance), attrs.size(),
-		attrs.data() };
-	wgpu::BlendState bs{};
-	const wgpu::BlendFactor under = blend == Add ? wgpu::BlendFactor::One : wgpu::BlendFactor::OneMinusSrcAlpha;
-	bs.color = { wgpu::BlendOperation::Add, wgpu::BlendFactor::One, under };
-	bs.alpha = bs.color;
-	std::array<wgpu::ColorTargetState, kSumTargets> states{};
-	for (size_t i = 0; i < targets.size(); ++i) {
-		states[i].format = targets[i];
-		states[i].blend = blend == Opaque ? nullptr : &bs;
-	}
-	wgpu::FragmentState fragment{};
-	fragment.module = module;
-	fragment.entryPoint = fs;
-	fragment.targetCount = targets.size();
-	fragment.targets = states.data();
-	wgpu::DepthStencilState ds{};
-	ds.format = Gpu::kDepthFormat;
-	ds.depthWriteEnabled = depthWrite ? wgpu::OptionalBool::True : wgpu::OptionalBool::False;
-	ds.depthCompare = wgpu::CompareFunction::LessEqual;
-
-	wgpu::RenderPipelineDescriptor d{};
-	d.label = label;
-	d.layout = layout;
-	d.vertex.module = module;
-	d.vertex.entryPoint = vs;
-	d.vertex.bufferCount = balls ? 1 : 0;
-	d.vertex.buffers = &instance;
-	d.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
-	d.primitive.cullMode = wgpu::CullMode::None;
-	d.depthStencil = depthTest ? &ds : nullptr;
-	d.multisample.count = samples;
-	d.fragment = &fragment;
-	return gpu->device().CreateRenderPipeline(&d);
+	Pass p;
+	p.rec = effect->pass(name);
+	if (!p.rec) return p;
+	sfx::wgpu::PipelineDesc d;
+	d.colorFormats = targets;
+	d.depthFormat = withDepth ? Gpu::kDepthFormat : wgpu::TextureFormat::Undefined;
+	d.samples = samples;
+	d.vertexBuffers = kBallBuffers;
+	d.vertexAttributes = kBallAttributes;
+	d.override = state;
+	p.pipeline = effect->renderPipeline(*p.rec, d);
+	return p;
 }
 
-void FluidRenderer::Impl::build(Gpu& g)
+bool FluidRenderer::Impl::build(Gpu& g)
 {
 	gpu = &g;
 	const wgpu::Device& dev = g.device();
-	module = shaderModule(dev, "fluid", kFluidWgsl);
-
-	constexpr wgpu::ShaderStage both = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
-	std::array<wgpu::BindGroupLayoutEntry, 2> fe{};
-	for (uint32_t i = 0; i < fe.size(); ++i) {
-		fe[i].binding = i;
-		fe[i].visibility = both;
-		fe[i].buffer.type = wgpu::BufferBindingType::Uniform;
-		fe[i].buffer.hasDynamicOffset = i == 1;
-		fe[i].buffer.minBindingSize = i == 1 ? sizeof(fluid::Push) : sizeof(FluidUBO);
-	}
-	// no sampler: every one of these is read texel by texel, and the 32-bit
-	// floats could not be filtered
-	std::array<wgpu::BindGroupLayoutEntry, 5> re{};
-	for (uint32_t i = 0; i < re.size(); ++i) {
-		re[i].binding = i;
-		re[i].visibility = i == 4 ? wgpu::ShaderStage::Vertex : wgpu::ShaderStage::Fragment;
-		re[i].texture.sampleType = i == 3 ? wgpu::TextureSampleType::Depth : wgpu::TextureSampleType::UnfilterableFloat;
-		re[i].texture.viewDimension = wgpu::TextureViewDimension::e2D;
-	}
-	std::array<wgpu::BindGroupLayoutEntry, 2> be{};
-	be[0].binding = 0;
-	be[0].visibility = wgpu::ShaderStage::Fragment;
-	be[0].texture.sampleType = wgpu::TextureSampleType::Float;
-	be[0].texture.viewDimension = wgpu::TextureViewDimension::e2D;
-	be[1].binding = 1;
-	be[1].visibility = wgpu::ShaderStage::Fragment;
-	be[1].sampler.type = wgpu::SamplerBindingType::Filtering;
-	auto groupLayout = [&](std::span<const wgpu::BindGroupLayoutEntry> entries) {
-		wgpu::BindGroupLayoutDescriptor d{};
-		d.entryCount = entries.size();
-		d.entries = entries.data();
-		return dev.CreateBindGroupLayout(&d);
+	auto fail = [&](const std::string& why) {
+		std::fprintf(stderr, "fluid shaders: %s\n", why.c_str());
+		failed = true;
+		return false;
 	};
-	frameLayout = groupLayout(fe);
-	readLayout = groupLayout(re);
-	backdropLayout = groupLayout(be);
-	const wgpu::BindGroupLayout layouts[3] = { frameLayout, readLayout, backdropLayout };
-	auto pipelineLayout = [&](size_t groups) {
-		wgpu::PipelineLayoutDescriptor d{};
-		d.bindGroupLayoutCount = groups;
-		d.bindGroupLayouts = layouts;
-		return dev.CreatePipelineLayout(&d);
-	};
-	ballLayout = pipelineLayout(1);
-	screenLayout = pipelineLayout(2);
-	surfaceLayout = pipelineLayout(3);
+	std::string why;
+	std::optional<sfx::Package> package =
+		sfx::Package::fromMemory(std::as_bytes(std::span(fluid_web_sfxpkg, fluid_web_sfxpkg_size)), &why);
+	if (!package) return fail(why);
+	effect.emplace(dev, std::move(*package));
+	// read texel by texel, and neither 32-bit floats nor depth can be filtered
+	for (const char* map : { "depthMap", "colorSum", "lookSum", "nearest", "tileMap" })
+		effect->setSampleType(map, wgpu::TextureSampleType::UnfilterableFloat);
 
 	const wgpu::TextureFormat sums[kSumTargets] = { kSumFormat, kSumFormat };
 	const wgpu::TextureFormat canvas = g.format();
-	tiles = pipeline("fluid tiles", ballLayout, "tileVS", "tileFS", { &kTileFormat, 1 }, Opaque, true, false, false);
-	thickness = pipeline("fluid thickness", ballLayout, "ballVS", "thicknessFS", sums, Add, true, true, false);
-	depth = pipeline("fluid depth", ballLayout, "ballVS", "depthFS", { &kMapFormat, 1 }, Opaque, true, true, true);
-	smooth = pipeline("fluid smooth", screenLayout, "screenVS", "smoothFS", { &kMapFormat, 1 }, Opaque, false, false, false);
-	soften = pipeline("fluid soften", screenLayout, "screenVS", "softenFS", sums, Opaque, false, false, false);
-	surface = pipeline("fluid surface", surfaceLayout, "screenVS", "surfaceFS", { &canvas, 1 }, Premultiplied, false, true, false,
-		Gpu::kSamples);
+	// the sums add up as they are, as FluidSurface's do
+	sfx::StateOverride adding;
+	sfx::BlendTarget add;
+	add.enable = 1;
+	add.srcColor = add.dstColor = add.srcAlpha = add.dstAlpha = sfx::BlendFactor::One;
+	for (uint32_t i = 0; i < kSumTargets; ++i) adding.targets[i] = add;
+	tiles = pass("tiles", { &kTileFormat, 1 }, false);
+	thickness = pass("thickness", sums, true, 1, &adding);
+	depth = pass("depth", { &kMapFormat, 1 }, true);
+	smooth = pass("smooth", { &kMapFormat, 1 }, false);
+	soften = pass("soften", sums, false);
+	surface = pass("surface", { &canvas, 1 }, true, Gpu::kSamples);
+	for (const Pass* p : { &tiles, &thickness, &depth, &smooth, &soften, &surface })
+		if (!p->pipeline) return fail(p->rec ? effect->error() : "a pass is missing");
 
 	wgpu::SamplerDescriptor sd{};	// clamps to the edge unless told otherwise
 	sd.magFilter = wgpu::FilterMode::Linear;
@@ -171,6 +132,22 @@ void FluidRenderer::Impl::build(Gpu& g)
 	bd.size = sizeof(FluidUBO);
 	bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
 	frame = dev.CreateBuffer(&bd);
+	return true;
+}
+
+wgpu::BindGroup FluidRenderer::Impl::readGroup(const Pass& p, int i)
+{
+	const sfx::wgpu::Resource resources[] = {
+		resource("frame", frame),
+		resource("depthMap", map[i].view),
+		resource("colorSum", color[i].view),
+		resource("lookSum", look[i].view),
+		resource("nearest", solid.view),
+		resource("tileMap", tileMap.view),
+		resource("backdrop", backdropView),
+		resource("backdropSampler", sampler),
+	};
+	return effect->bindGroup(*p.rec, kReadGroup, resources);
 }
 
 void FluidRenderer::Impl::createTargets(glm::uvec2 wanted)
@@ -196,19 +173,13 @@ void FluidRenderer::Impl::createTargets(glm::uvec2 wanted)
 	target(solid, "fluid depth", Gpu::kDepthFormat, size.x, size.y);
 	target(tileMap, "fluid tiles", kTileFormat, grid.across, grid.down);
 
+	// the balls read no target, but have the frame in the same group
+	for (Pass* p : { &tiles, &thickness, &depth }) p->read[0] = readGroup(*p, 0);
 	for (int i = 0; i < 2; ++i) {
-		const wgpu::TextureView views[5] = { map[i].view, color[i].view, look[i].view, solid.view, tileMap.view };
-		std::array<wgpu::BindGroupEntry, 5> e{};
-		for (uint32_t b = 0; b < e.size(); ++b) {
-			e[b].binding = b;
-			e[b].textureView = views[b];
-		}
-		wgpu::BindGroupDescriptor d{};
-		d.layout = readLayout;
-		d.entryCount = e.size();
-		d.entries = e.data();
-		read[i] = dev.CreateBindGroup(&d);
+		smooth.read[i] = readGroup(smooth, i);
+		soften.read[i] = readGroup(soften, i);
 	}
+	backdropView = nullptr;	// the surface's is made with the backdrop, in draw()
 }
 
 /// Keeps a push block for this frame; its offset for SetBindGroup.
@@ -229,18 +200,9 @@ void FluidRenderer::Impl::uploadPushes()
 		bd.size = pushCapacity;
 		bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
 		pushes = gpu->device().CreateBuffer(&bd);
-		std::array<wgpu::BindGroupEntry, 2> e{};
-		e[0].binding = 0;
-		e[0].buffer = frame;
-		e[0].size = sizeof(FluidUBO);
-		e[1].binding = 1;
-		e[1].buffer = pushes;
-		e[1].size = sizeof(fluid::Push);
-		wgpu::BindGroupDescriptor d{};
-		d.layout = frameLayout;
-		d.entryCount = e.size();
-		d.entries = e.data();
-		frameGroup = gpu->device().CreateBindGroup(&d);
+		const sfx::wgpu::Resource resources[] = { resource("pc", pushes) };
+		for (Pass* p : { &tiles, &thickness, &depth, &smooth, &soften })
+			p->push = effect->bindGroup(*p->rec, kPushGroup, resources);
 	}
 	gpu->queue().WriteBuffer(pushes, 0, pushData.data(), pushData.size());
 }
@@ -252,7 +214,7 @@ void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, 
 	const std::function<void(const wgpu::RenderPassEncoder&)>& solids)
 {
 	Impl& r = *m_impl;
-	if (!r.gpu) r.build(gpu);
+	if (r.failed || (!r.gpu && !r.build(gpu))) return;
 	r.createTargets(size);
 	const FluidUBO ubo = plan.fluidUniforms(size, corner, { gpu.width(), gpu.height() }, false);
 	gpu.queue().WriteBuffer(r.frame, 0, &ubo, sizeof(ubo));
@@ -289,12 +251,13 @@ void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, 
 		d.depthStencilAttachment = withDepth ? &depth : nullptr;
 		return encoder.BeginRenderPass(&d);
 	};
-	auto drawBalls = [&](const wgpu::RenderPassEncoder& pass, const wgpu::RenderPipeline& p) {
-		pass.SetPipeline(p);
+	auto drawBalls = [&](const wgpu::RenderPassEncoder& pass, const Impl::Pass& p) {
+		pass.SetPipeline(p.pipeline);
+		pass.SetBindGroup(kReadGroup, p.read[0]);
 		pass.SetVertexBuffer(0, instances);
 		for (size_t i = 0; i < plan.surface.size(); ++i) {
 			const uint32_t slot = uint32_t(i) * kPushStride;
-			pass.SetBindGroup(0, r.frameGroup, 1, &slot);
+			pass.SetBindGroup(kPushGroup, p.push, 1, &slot);
 			pass.Draw(6, plan.surface[i].count, 0, plan.surface[i].first);
 		}
 	};
@@ -311,10 +274,10 @@ void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, 
 
 	// The rows leave the rest of a target as it is, and it has to be empty:
 	// the second of a pair is cleared when it is first drawn to.
-	auto drawRows = [&](const wgpu::RenderPipeline& p, size_t i, uint32_t slot) {
-		pass.SetPipeline(p);
-		pass.SetBindGroup(0, r.frameGroup, 1, &slot);
-		pass.SetBindGroup(1, r.read[i % 2]);
+	auto drawRows = [&](const Impl::Pass& p, size_t i, uint32_t slot) {
+		pass.SetPipeline(p.pipeline);
+		pass.SetBindGroup(kReadGroup, p.read[i % 2]);
+		pass.SetBindGroup(kPushGroup, p.push, 1, &slot);
 		pass.Draw(6 * r.grid.down);
 		pass.End();
 	};
@@ -333,25 +296,13 @@ void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, 
 void FluidRenderer::draw(const wgpu::RenderPassEncoder& pass)
 {
 	Impl& r = *m_impl;
-	if (!r.gpu || !r.read[0]) return;
-	if (!r.backdropGroup || r.backdropView.Get() != r.gpu->backdrop().Get()) {
+	if (!r.gpu || r.failed) return;
+	if (!r.backdropView || r.backdropView.Get() != r.gpu->backdrop().Get()) {
 		r.backdropView = r.gpu->backdrop();
-		std::array<wgpu::BindGroupEntry, 2> e{};
-		e[0].binding = 0;
-		e[0].textureView = r.backdropView;
-		e[1].binding = 1;
-		e[1].sampler = r.sampler;
-		wgpu::BindGroupDescriptor d{};
-		d.layout = r.backdropLayout;
-		d.entryCount = e.size();
-		d.entries = e.data();
-		r.backdropGroup = r.gpu->device().CreateBindGroup(&d);
+		r.surface.read[0] = r.readGroup(r.surface, 0);
 	}
-	const uint32_t slot = 0;	// it reads no push
-	pass.SetPipeline(r.surface);
-	pass.SetBindGroup(0, r.frameGroup, 1, &slot);
-	pass.SetBindGroup(1, r.read[0]);
-	pass.SetBindGroup(2, r.backdropGroup);
+	pass.SetPipeline(r.surface.pipeline);
+	pass.SetBindGroup(kReadGroup, r.surface.read[0]);	// it reads no push
 	pass.Draw(6 * r.grid.down);
 }
 

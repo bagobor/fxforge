@@ -49,12 +49,13 @@ struct SceneFrame {
 	}
 };
 
-/// The shaders' camera block (std140 and WGSL's uniform layout agree).
+/// The shaders' camera block: fx.slang's CameraData with FX_WEB (std140 and
+/// WGSL's uniform layout agree).
 struct CameraUBO {
 	glm::mat4 viewProj;	///< clip space y-up, depth 0..1
 	glm::vec4 camPos, camRight, camUp, lightDir;
-	glm::vec4 lightPos, lightColor, ambient, fog;
 	glm::vec4 sky;	///< rgb: the display colour behind the effect, for what decals mirror
+	glm::vec4 lightPos, lightColor, ambient, fog;	///< the bodies' lighting
 };
 
 struct MeshPush {
@@ -115,7 +116,8 @@ struct SurfaceBalls {
 	uint32_t first = 0, count = 0;	///< in ScenePlan::instances
 };
 
-/// The uniform block of the liquid's shaders (std140 and WGSL's agree).
+/// The uniform block of the liquid's shaders: fluid.slang's FluidFrame with
+/// FX_WEB (std140 and WGSL's agree).
 struct FluidUBO {
 	fx::fluid::Frame frame;
 	glm::vec4 backdrop;	///< the scene in the backdrop texture: corner and size, 0..1

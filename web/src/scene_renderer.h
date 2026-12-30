@@ -8,9 +8,11 @@
 // fxforge's Renderer3D draws everything else on top in display values. This
 // renderer keeps that split in one pass: the meshes vsd would take go through
 // a "body" shader that does vsd's lighting, tonemap and encode itself (no
-// shadows), and the rest goes through a port of Renderer3D's fx.slang
+// shadows), and the rest goes through Renderer3D's own fx.slang
 // (blend modes, skinning, sprites, mesh particles, lines). FluidRenderer does
 // the liquid surfaces. ScenePlanner decides what to draw; GlSceneRenderer draws the same plan with WebGL 2.
+//
+// The shaders are fx_web.slang, which includes fx.slang, cooked to WGSL.
 
 #include "scene_plan.h"
 #include "web_gpu.h"

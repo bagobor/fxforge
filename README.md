@@ -325,13 +325,19 @@ Every push to `main` rebuilds it and publishes it to GitHub Pages (`.github/work
 ./web/build.sh
 ```
 
+The first run also builds `sfxc`, the shader cooker, for this machine and downloads the Slang SDK it needs. With a native build at hand, use that one instead:
+
+```bash
+FXWEB_CMAKE_ARGS="-DSFXC_EXE=$PWD/build/_deps/slang_effects-build/sfxc" ./web/build.sh
+```
+
 The player and the editor are then in `build/web/site`. Serve that folder over `http://localhost` (WebGPU needs a secure context, which plain http on another address is not):
 
 ```bash
 python3 -m http.server 8750 --directory build/web/site
 ```
 
-The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
+The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it over the same dark ground as the native player. WebGPU uses the native shaders, cooked from Slang to WGSL, plus vsd-render's lighting without its shadows (`fx_web.slang`); WebGL 2 has a GLSL port. The player solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
 
 ## Effect files from the command line: fxtool
 
