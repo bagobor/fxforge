@@ -851,6 +851,13 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 		} else if (const auto* d = t.as<DecalTrackData>()) {
 			if (m_assets && !m_assets->texture(d->texture))
 				m_problems[t.id] = "missing " + d->texture;	// and project a plain white box
+			// a missing map leaves the decal without it
+			auto map = [&](const std::string& file) {
+				if (file.empty() || !m_assets || m_assets->texture(file)) return file;
+				m_problems[t.id] = "missing " + file;
+				return std::string();
+			};
+			const std::string reliefMap = map(d->reliefMap), surfaceMap = map(d->surfaceMap), glowMap = map(d->glowMap);
 			const int tilesX = std::clamp(d->tilesX, 1, 64), tilesY = std::clamp(d->tilesY, 1, 64);
 			for (int vi = 0; vi < voiceCount; ++vi) {
 				const float local = t.localTime(voices[vi].time);
@@ -869,6 +876,14 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.lit = d->lit;
 				draw.meshes = d->meshes;
 				draw.maxSlope = d->maxSlope;
+				draw.reliefMap = reliefMap;
+				draw.surfaceMap = surfaceMap;
+				draw.glowMap = glowMap;
+				draw.relief = d->relief;
+				draw.depth = d->depth;
+				draw.roughness = d->roughness;
+				const float glow = glowMap.empty() ? 0.f : d->glow.eval(local);
+				draw.glow = std::isfinite(glow) ? std::clamp(glow, 0.f, 100.f) : 0.f;
 				out.decals.push_back(std::move(draw));
 			}
 		} else if (const auto* snd = t.as<SoundTrackData>()) {

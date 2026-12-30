@@ -13,6 +13,8 @@ import zlib
 import sys
 import wave
 
+import decal_maps
+
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "samples")
 
 FLOAT, USHORT, UINT = 5126, 5123, 5125
@@ -414,6 +416,29 @@ def box_tris(lo, hi):
     c = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
     quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     return [t for a, b, d, e in quads for t in ((c[a], c[b], c[d]), (c[a], c[d], c[e]))]
+
+
+def wall(path):
+    """A concrete wall of three slabs on a kerb, 4.4 wide and 1.9 high; its face is at z = 0."""
+    g = Gltf()
+    slab, kerb = [], []
+    for k in (-1, 0, 1):
+        a, b = 1.46 * k - 0.725, 1.46 * k + 0.725
+        slab += box_tris((a, 0.0, -0.22), (b, 1.9, 0.0))
+    slab += box_tris((-2.17, 0.0, -0.2), (2.17, 1.88, -0.025))  # what shows in the joints
+    kerb += box_tris((-2.24, 1.9, -0.27), (2.24, 1.99, 0.04))
+    for name, tris, colour in (("slabs", slab, (0.33, 0.325, 0.31, 1.0)), ("cap", kerb, (0.25, 0.245, 0.24, 1.0))):
+        pos, nrm, uv, idx = flat_mesh(tris)
+        g.node(name, mesh=g.mesh(name, pos, nrm, uv, idx, g.material(name, colour)))
+    g.save(path)
+
+
+def floor(path):
+    """A concrete slab, 6 x 4.6, its top at 0.04."""
+    g = Gltf()
+    pos, nrm, uv, idx = flat_mesh(box_tris((-3.0, 0.004, -2.3), (3.0, 0.04, 2.3)))
+    g.node("floor", mesh=g.mesh("floor", pos, nrm, uv, idx, g.material("concrete", (0.15, 0.15, 0.148, 1.0))))
+    g.save(path)
 
 
 def tank(path):
@@ -1609,6 +1634,157 @@ def effects(dirpath):
     e.save(os.path.join(dirpath, "smoke.fxeffect"))
 
 
+    # 10. Surface decals: what a decal's relief, surface and glow maps do. The
+    # ground breaks open over something molten, shots chip a wall, a blast
+    # leaves embers in its soot and a leak spreads into a puddle.
+    D = 9.0
+    e = EffectBuilder("Surface Decals", D, background=(0.045, 0.05, 0.062))
+    maps = lambda name, *kinds: {"texture": "../textures/%s.png" % name,
+                                 **{k + "Map": "../textures/%s_%s.png" % (name, k) for k in kinds}}
+    out = 0.9   # how long the scene takes to clear at the end
+    wall_z = -1.45
+    top = 0.04  # of the floor
+    e.track("mesh", "floor", 0.0, D, {"model": "../models/floor.glb"}, blend="alpha", position=(0, 0, 0.4))
+    e.track("mesh", "wall", 0.0, D, {"model": "../models/wall.glb"}, blend="alpha", position=(0.15, top, wall_z))
+    split = (-0.95, top, 0.5)
+    alive = keys((0, 0), (0.5, 0.0), (1.4, 1), (7.4, 1), (8.0, 0))
+    e.track("decal", "molten ground (decal)", 0.3, D,
+            {**maps("molten", "relief", "surface", "glow"), "size": [3.2, 0.5, 3.2], "lit": True, "relief": 1.0,
+             "depth": 0.12, "softEdge": 0.06,
+             "erosion": keys((0, 1), (0.25, 0.86, "smooth"), (2.6, 0.0)),
+             "glow": keys((0, 3.2), (0.5, 2.6, "smooth"), (2.2, 1.5, "smooth"), (3.2, 2.1, "smooth"),
+                          (4.3, 1.4, "smooth"), (5.4, 2.0, "smooth"), (6.6, 1.3, "smooth"), (8.7, 0.1))},
+            blend="alpha", fade=(0, out), position=split, rotation=(0, 20, 0))
+    e.track("particles", "heat on the ground", 0.0, D,
+            {"emitter": emitter(rate=30, rateScale=alive, shape="point", speedMin=0, speedMax=0, lifeMin=0.3, lifeMax=0.45,
+                                gravity=[0, 0, 0], drag=0, spinMin=0, spinMax=0, sizeOverLife=3.0, sizeRandom=0.1,
+                                colorOverLife=keys((0, (1.2, 0.4, 0.09, 0)), (0.5, (1.2, 0.4, 0.09, 0.055)),
+                                                   (1, (1.2, 0.4, 0.09, 0))),
+                                texture="glow", orient="horizontal", seed=31)},
+            position=(split[0], top + 0.02, split[2]))
+    e.track("particles", "embers", 0.5, D,
+            {"emitter": emitter(rate=26, rateScale=alive, shape="cone", radius=0.8, coneAngle=10, speedMin=0.3,
+                                speedMax=1.0, lifeMin=1.0, lifeMax=2.2, gravity=[0, 0.5, 0], drag=0.6, turbulence=3.5,
+                                sizeOverLife=keys((0, 0.0), (0.1, 0.035), (0.7, 0.025), (1, 0.0)),
+                                colorOverLife=keys((0, (1.9, 0.9, 0.3, 1)), (0.5, (1.6, 0.5, 0.1, 1)),
+                                                   (1, (1.0, 0.18, 0.03, 0))),
+                                orient="velocity", stretch=0.35, texture="spark", seed=32)},
+            position=(split[0], top + 0.02, split[2]))
+
+    # shots along the wall: x, height, size, the atlas tile
+    shots = [(-1.45, 1.22, 0.40, 0), (-1.02, 1.42, 0.34, 3), (-0.62, 1.12, 0.42, 1), (-0.12, 1.36, 0.36, 2),
+             (0.28, 1.05, 0.44, 0), (0.62, 1.44, 0.35, 1), (1.02, 1.18, 0.41, 3)]
+    for k, (x, y, size, tile) in enumerate(shots):
+        at = round(2.5 + 0.19 * k, 3)
+        spot = (x + 0.15, y, wall_z)
+        e.track("decal", "bullet hole %d (decal)" % (k + 1), at, D,
+                {**maps("bullet_holes", "relief", "surface"), "size": [1.4 * size, 0.3, 1.4 * size], "tilesX": 2, "tilesY": 2,
+                 "frame": tile, "lit": True, "relief": 1.0, "depth": 0.05, "maxSlope": 60},
+                blend="alpha", fade=(0, out), position=spot, rotation=(-90, 180, 0) if k % 3 == 1 else (90, 0, 0))
+    # One emitter each for all the shots: it steps along the wall between
+    # them and its rate pulses at each. Bursts would go on after the last.
+    step = lambda z: keys(*((max(round(0.19 * (k - 0.5), 3), 0), (x + 0.15, y, z), "step")
+                            for k, (x, y, _, _) in enumerate(shots)))
+    pulse = 0.02
+    pulses = keys(*(key for k in range(len(shots))
+                    for key in ((round(0.19 * k, 3), 1.0, "step"), (round(0.19 * k + pulse, 3), 0.0, "step"))))
+    e.track("particles", "shot sparks", 2.5, 4.4,
+            {"emitter": emitter(rate=13 / pulse, rateScale=pulses, shape="cone", radius=0.02, coneAngle=52, speedMin=1.6, speedMax=5.0,
+                                lifeMin=0.15, lifeMax=0.45, gravity=[0, -6, 0], drag=1.5,
+                                sizeOverLife=keys((0, 0.045), (1, 0.0)),
+                                colorOverLife=keys((0, (2.2, 1.6, 0.8, 1)), (1, (1.5, 0.4, 0.06, 0))),
+                                orient="velocity", stretch=0.6, texture="spark", seed=33)},
+            position=step(wall_z + 0.03), rotation=(90, 0, 0))
+    e.track("particles", "shot dust", 2.5, 5.6,
+            {"emitter": emitter(rate=6 / pulse, rateScale=pulses, shape="cone", radius=0.04, coneAngle=30, speedMin=0.3, speedMax=1.3,
+                                lifeMin=0.5, lifeMax=1.1, gravity=[0, -0.25, 0], drag=2.6, spinMin=-50, spinMax=50,
+                                sizeOverLife=keys((0, 0.1), (1, 0.5)), sizeRandom=0.3,
+                                colorOverLife=keys((0, (0.52, 0.51, 0.49, 0.5)), (1, (0.42, 0.41, 0.4, 0))),
+                                erosionOverLife=keys((0, 0), (1, 0.8)), softEdge=0.5, shading="lit",
+                                texture="puffs", tilesX=4, tilesY=4, flipMode="life", seed=34)},
+            blend="alpha", position=step(wall_z + 0.03), rotation=(90, 0, 0))
+
+    # the blast at the foot of the wall
+    burst, boom = (1.0, top, -0.5), 4.55
+    e.track("decal", "scorch (decal)", boom, D,
+            {**maps("scorch", "relief", "surface", "glow"), "size": [2.1, 1.0, 2.1], "lit": True, "relief": 1.0,
+             "depth": 0.02, "maxSlope": 80, "softEdge": 0.3, "erosion": keys((0, 0.5), (0.18, 0)),
+             "glow": keys((0, 6.0), (0.5, 3.4, "smooth"), (3.4, 0.7, "smooth"), (4.4, 0.0))},
+            blend="alpha", fade=(0, out), position=burst, rotation=(0, 35, 0))
+    e.track("particles", "blast flash", boom, boom + 0.4,
+            {"emitter": emitter(rate=0, burstCount=2, shape="point", speedMin=0, speedMax=0, lifeMin=0.16, lifeMax=0.22,
+                                gravity=[0, 0, 0], drag=0, sizeOverLife=keys((0, 1.4), (1, 2.8)),
+                                colorOverLife=keys((0, (2.0, 1.4, 0.8, 0.9)), (1, (1.2, 0.4, 0.1, 0))),
+                                texture="glow", seed=35)}, position=(burst[0], top + 0.3, burst[2]))
+    e.track("particles", "blast fire", boom, boom + 1.0,
+            {"emitter": emitter(rate=0, burstCount=22, shape="hemisphere", radius=0.12, speedMin=0.8, speedMax=2.6,
+                                lifeMin=0.3, lifeMax=0.7, gravity=[0, 1.2, 0], drag=3.0, spinMin=-90, spinMax=90,
+                                sizeOverLife=keys((0, 0.3), (1, 0.9)), sizeRandom=0.4,
+                                colorOverLife=keys((0, (1.9, 1.2, 0.5, 1)), (0.4, (1.4, 0.45, 0.09, 0.9)),
+                                                   (1, (0.3, 0.05, 0.02, 0))),
+                                erosionOverLife=keys((0, 0), (1, 0.85)), softEdge=0.35,
+                                texture="billow", tilesX=4, tilesY=4, flipMode="life", seed=36)},
+            blend="screen", position=(burst[0], top + 0.12, burst[2]))
+    e.track("particles", "blast sparks", boom, boom + 1.4,
+            {"emitter": emitter(rate=0, burstCount=60, shape="hemisphere", radius=0.08, speedMin=2.0, speedMax=6.5,
+                                lifeMin=0.4, lifeMax=1.1, gravity=[0, -7, 0], drag=1.0,
+                                sizeOverLife=keys((0, 0.06), (1, 0.0)),
+                                colorOverLife=keys((0, (2.2, 1.5, 0.7, 1)), (1, (1.4, 0.3, 0.05, 0))),
+                                orient="velocity", stretch=0.5, texture="spark", collide=True, seed=37)},
+            position=(burst[0], top + 0.1, burst[2]))
+    e.track("particles", "scorch smoke", boom, D,
+            {"emitter": emitter(rate=11, rateScale=keys((0, 2.5), (0.4, 1.2), (3.0, 0.2), (3.3, 0)), burstCount=10,
+                                shape="cone", radius=0.25, coneAngle=14, speedMin=0.3, speedMax=0.9,
+                                lifeMin=1.2, lifeMax=2.1, gravity=[0, 0.35, 0], drag=0.9, turbulence=0.8,
+                                spinMin=-25, spinMax=25, sizeOverLife=keys((0, 0.3), (1, 1.3)), sizeRandom=0.35,
+                                colorOverLife=keys((0, (0.16, 0.13, 0.12, 0)), (0.15, (0.17, 0.16, 0.16, 0.42)),
+                                                   (1, (0.27, 0.27, 0.29, 0))),
+                                erosionOverLife=keys((0, 0), (1, 0.8)), softEdge=0.6, shading="lit",
+                                texture="puffs", tilesX=4, tilesY=4, flipMode="life", seed=38)},
+            blend="alpha", position=(burst[0], top + 0.1, burst[2]))
+
+    # drops fall into the puddle, and each leaves its rings
+    pool = (1.5, top, 1.15)
+    e.track("decal", "puddle (decal)", 0.2, D,
+            {**maps("puddle", "relief", "surface"), "size": [2.0, 0.4, 2.0], "lit": True, "relief": 1.0,
+             "softEdge": 0.05, "erosion": keys((0, 0.97), (0.8, 0.72, "smooth"), (5.2, 0.0))},
+            blend="alpha", fade=(0.2, out), position=pool, rotation=(0, -25, 0))
+    fall, height, every, first = 0.5, 1.6, 0.8, 0.1
+    drops = [round(first + every * k, 3) for k in range(9)]
+    spots = [(0.06, 0.02), (-0.18, 0.1), (0.2, -0.12), (-0.05, -0.2), (0.26, 0.14), (-0.3, -0.04), (0.08, 0.26),
+             (0.34, -0.2), (-0.14, 0.04)]
+    over = lambda y: keys(*((max(round(t - first - every / 2, 3), 0), (round(pool[0] + x, 3), round(top + y, 3), round(pool[2] + z, 3)), "step")
+                            for t, (x, z) in zip(drops, spots)))
+    e.track("particles", "drops", first, 7.6,
+            {"emitter": emitter(rate=0, burstCount=1, burstInterval=every, shape="point", speedMin=0, speedMax=0,
+                                lifeMin=fall, lifeMax=fall, gravity=[0, round(-2 * height / fall ** 2, 3), 0], drag=0,
+                                sizeOverLife=0.05, colorOverLife=keys((0, (0.6, 0.72, 0.85, 0.9))),
+                                orient="velocity", stretch=0.5, texture="dot", seed=39)},
+            blend="alpha", position=over(height))
+    e.track("particles", "drop splash", first + fall, 7.9,
+            {"emitter": emitter(rate=0, burstCount=9, burstInterval=every, shape="cone", radius=0.02, coneAngle=38,
+                                speedMin=0.6, speedMax=1.5, lifeMin=0.15, lifeMax=0.35, gravity=[0, -7, 0], drag=0.3,
+                                sizeOverLife=keys((0, 0.03), (1, 0.01)),
+                                colorOverLife=keys((0, (0.6, 0.72, 0.85, 0.85)), (1, (0.6, 0.72, 0.85, 0))),
+                                texture="dot", seed=40)}, blend="alpha", position=over(0.02))
+    for k, (t, (x, z)) in enumerate(zip(drops, spots)):
+        if k == 0:
+            continue    # there is no water yet
+        lap = 1.5
+        size = lambda s: (s, 0.3, s)
+        e.track("decal", "ring %d (decal)" % k, round(t + fall, 3), round(t + fall + lap, 3),
+                {**maps("ripple", "relief"), "size": [1.0, 1.0, 1.0], "lit": True, "roughness": 0.05,
+                 "relief": 1.0},
+                blend="alpha", weight=keys((0, 0), (0.08, 0.9), (lap, 0)),
+                position=(round(pool[0] + x, 3), top, round(pool[2] + z, 3)),
+                scale=keys((0, size(0.08)), (lap, size(0.85))))
+    e.track("collider", "ground", 0.0, D, {"shape": "plane", "bounce": 0.35, "friction": 0.3}, position=(0, top, 0))
+    e.track("collider", "wall collider", 0.0, D, {"shape": "box", "size": [4.4, 1.9, 0.22], "bounce": 0.3, "friction": 0.3},
+            position=(0.15, top + 0.95, wall_z - 0.11))
+    e.track("sound", "blast", boom, boom + 2.0, {"file": "../sounds/fire_explosion.wav", "volume": 0.7})
+    e.save(os.path.join(dirpath, "surface_decals.fxeffect"))
+
+
 def main():
     for d in ("models", "sounds", "effects"):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
@@ -1625,6 +1801,9 @@ def main():
     tank(os.path.join(ROOT, "models", "tank.glb"))
     plinth(os.path.join(ROOT, "models", "plinth.glb"))
     rock(os.path.join(ROOT, "models", "rock.glb"))
+    wall(os.path.join(ROOT, "models", "wall.glb"))
+    floor(os.path.join(ROOT, "models", "floor.glb"))
+    decal_maps.write(os.path.join(ROOT, "textures"))
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))
     sparkle(os.path.join(ROOT, "sounds", "sparkle.wav"))

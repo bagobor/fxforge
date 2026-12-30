@@ -67,6 +67,116 @@ if(out GREATER 40)
 	message(FATAL_ERROR "the decal is painted over the glass: ${out} pixels differ")
 endif()
 
+# Each surface map of a decal, and its depth, changes the picture, in both
+# renderers. Without them the decal is the plain one.
+set(maps "${SOURCE_DIR}/samples/textures")
+set(plain "\"lit\": true")
+set(relief "${plain}, \"reliefMap\": \"${maps}/molten_relief.png\"")
+set(deep "${relief}, \"depth\": 0.4")
+set(surface "${plain}, \"surfaceMap\": \"${maps}/molten_surface.png\", \"roughness\": 0.3")
+set(glow "${plain}, \"glowMap\": \"${maps}/molten_glow.png\"")
+foreach(renderer vsd classic)
+	foreach(look plain relief deep surface glow)
+		file(WRITE "${WORK_DIR}/maps_${look}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 2, \"tracks\": [
+			{\"id\": 1, \"name\": \"mark\", \"type\": \"decal\", \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+			 \"data\": {\"texture\": \"${maps}/molten.png\", \"size\": [4, 1, 4], ${${look}}}}]}")
+		run("${FXPLAY}" "${WORK_DIR}/maps_${look}.fxeffect" --headless --renderer ${renderer} --width 320 --height 180
+			--camera "0 0 0 5 35 35" --time 0.5 --screenshot "${WORK_DIR}/maps_${look}.png")
+	endforeach()
+	foreach(pair "plain relief" "relief deep" "plain surface" "plain glow")
+		separate_arguments(pair)
+		list(GET pair 0 before)
+		list(GET pair 1 after)
+		run("${IMAGE_DIFF}" "${WORK_DIR}/maps_${before}.png" "${WORK_DIR}/maps_${after}.png")
+		if(out LESS 500)
+			message(FATAL_ERROR "${renderer}: a decal looks the same with ${after}: ${out} pixels differ")
+		endif()
+	endforeach()
+endforeach()
+
+# Empty pictures, for decals that cover their whole tile.
+foreach(size 4 256)
+	run("${FXPLAY}" "${WORK_DIR}/glass_false.fxeffect" --headless --no-grid --width ${size} --height ${size}
+		--camera "0 500 0 1 0 -80" --time 0.5 --screenshot "${WORK_DIR}/flat_${size}.png")
+endforeach()
+
+# A decal reads its maps to their own borders, however small its picture is.
+foreach(size 4 256)
+	file(WRITE "${WORK_DIR}/size_${size}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 2, \"tracks\": [
+		{\"id\": 1, \"name\": \"mark\", \"type\": \"decal\", \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"data\": {\"texture\": \"${WORK_DIR}/flat_${size}.png\", \"size\": [4, 1, 4], ${relief}, \"depth\": 0.2,
+			\"surfaceMap\": \"${maps}/molten_surface.png\", \"glowMap\": \"${maps}/molten_glow.png\"}}]}")
+	run("${FXPLAY}" "${WORK_DIR}/size_${size}.fxeffect" --headless --width 320 --height 180
+		--camera "0 0 0 5 35 35" --time 0.5 --screenshot "${WORK_DIR}/size_${size}.png")
+endforeach()
+run("${IMAGE_DIFF}" "${WORK_DIR}/size_4.png" "${WORK_DIR}/size_256.png")
+if(out GREATER 200)
+	message(FATAL_ERROR "a small picture changes how a decal's maps lie: ${out} pixels differ")
+endif()
+
+# Where the view leaves the tile under the surface, the decal ends: it does not
+# draw its border out. "dot" is clear, so deep, all around its border.
+foreach(on true false)
+	file(WRITE "${WORK_DIR}/border_${on}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 2, \"tracks\": [
+		{\"id\": 1, \"name\": \"mark\", \"type\": \"decal\", \"enabled\": ${on}, \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+		 \"tint\": [1, 0, 0, 1],
+		 \"data\": {\"texture\": \"dot\", \"size\": [4, 1, 4], \"reliefMap\": \"dot\", \"depth\": 0.4,
+			\"glowMap\": \"${WORK_DIR}/flat_256.png\", \"glow\": 8}}]}")
+	run("${FXPLAY}" "${WORK_DIR}/border_${on}.fxeffect" --headless --width 320 --height 180
+		--camera "0 0 0 5 0 20" --time 0.5 --screenshot "${WORK_DIR}/border_${on}.png")
+endforeach()
+
+run("${IMAGE_DIFF}" "${WORK_DIR}/border_true.png" "${WORK_DIR}/border_false.png")
+if(out LESS 1000)
+	message(FATAL_ERROR "the deep decal is not drawn: ${out} pixels differ")
+endif()
+# the far edge of its tile
+run("${IMAGE_DIFF}" "${WORK_DIR}/border_true.png" "${WORK_DIR}/border_false.png" 0.45 0.385 0.55 0.43)
+if(out GREATER 20)
+	message(FATAL_ERROR "a deep decal draws its border out: ${out} pixels differ")
+endif()
+
+# More combinations of maps than the renderer keeps descriptor sets for: 16 new
+# ones a frame, and the last frame still has all of its decals.
+set(names dot spark smoke ring star shard puffs)
+set(tracks "")
+set(id 0)
+foreach(frame RANGE 19)
+	math(EXPR from "${frame} * 50 - 20")
+	math(EXPR to "${from} + 50")
+	if(from LESS 0)
+		set(from 0)
+	endif()
+	foreach(k RANGE 15)
+		math(EXPR a "${id} % 7")
+		math(EXPR b "${id} / 7 % 7")
+		math(EXPR c "${id} / 49 % 7")
+		list(GET names ${a} a)
+		list(GET names ${b} b)
+		list(GET names ${c} c)
+		math(EXPR id "${id} + 1")
+		math(EXPR x "${k} % 4 * 2 - 3")
+		math(EXPR z "${k} / 4 * 2 - 3")
+		string(APPEND tracks "{\"id\": ${id}, \"name\": \"mark ${id}\", \"type\": \"decal\", \"start\": ${from}e-3, \"end\": ${to}e-3, \"blend\": \"alpha\",
+			\"transform\": {\"position\": [${x}, 0, ${z}], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1]},
+			\"data\": {\"texture\": \"scorch\", \"size\": [2, 1, 2], \"lit\": true, \"reliefMap\": \"${a}\", \"surfaceMap\": \"${b}\", \"glowMap\": \"${c}\", \"glow\": 0.3}},")
+	endforeach()
+endforeach()
+string(REGEX REPLACE ",$" "" tracks "${tracks}")
+math(EXPR id "${id} + 1")
+file(WRITE "${WORK_DIR}/combinations.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": ${id}, \"tracks\": [${tracks}]}")
+run("${FXPLAY}" "${WORK_DIR}/combinations.fxeffect" --headless --width 320 --height 180 --camera "0 0 0 7 0 45"
+	--time 0.95 --screenshot "${WORK_DIR}/combinations.png" --record "${WORK_DIR}/combinations/" --fps 20 --duration 1)
+file(GLOB frames "${WORK_DIR}/combinations/*.png")
+list(SORT frames)
+list(GET frames -1 last)
+run("${FXPLAY}" "${WORK_DIR}/combinations.fxeffect" --headless --width 320 --height 180 --camera "0 0 0 7 0 45"
+	--time 0.95 --screenshot "${WORK_DIR}/combinations_alone.png")
+run("${IMAGE_DIFF}" "${last}" "${WORK_DIR}/combinations_alone.png")
+if(out GREATER 40)
+	message(FATAL_ERROR "decals are gone after many combinations of maps: ${out} pixels differ")
+endif()
+
 # Rebuilding the depth after the glass must not paint solid things over the
 # decals again: a cutout under the ground, with no grid to hide it.
 foreach(glass true false)

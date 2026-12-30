@@ -101,7 +101,16 @@ The file stores them as an optional `stages` array, so effects without stages ar
   needs no scene depth texture, so it runs unchanged inside the window's pass of the classic backend
   and after vsd's frame. vsd's glass is already on screen by then, so its depth is written while the
   decals draw and the depth is rebuilt without it afterwards: a decal behind glass does not show. The price is one draw per decal per receiver, which suits a preview; a game
-  with many decals would project them from its depth buffer.
+  with many decals would project them from its depth buffer. Its three surface maps sit in a
+  descriptor set of their own, cached by the maps' names, with a white texture for each missing one,
+  so a decal without maps runs the same maths as before. Depth is parallax occlusion: the shader
+  walks down the view ray until it is under the height map, halves the last step, then walks to the
+  key light for the shadow. A glow over an alpha decal draws premultiplied, which lets it add light
+  where the picture is clear. The browser's planner (`web/src/scene_plan.cpp`) repeats this in
+  `planDecals`: neither backend there has instanced decal data, so a decal's block follows the
+  receiver's push block in its uniform slot (WebGPU) or goes into a uniform array (WebGL 2). Its ground
+  is a mesh in the render list, which the planner leaves out of the receivers, or decals would land on
+  the ground twice.
 
 Force and collider tracks draw nothing. While their clip plays they act on the particles of every
 particle track, whatever is soloed. An emitter chooses how much it feels the forces (`forceScale`),
@@ -455,6 +464,9 @@ whatever the simulation gains later need no second implementation.
 - **Decals.** A decal track is fifteen floats a frame (position, rotation, size, colour, which
   picture) driving a Godot `Decal`. Godot takes whole pictures, so each atlas tile the track shows
   is cut out into its own file; a glow's is multiplied by its alpha, which Godot's emission ignores.
+  Surface maps are cut the same way. `relief` and `roughness` have no field in Godot, so they go
+  into the pixels, and a mirrored tile's normals have their red turned round. The glow curve is a
+  list of its own beside the samples, so an older addon still reads the fifteen floats.
 - **The bundle.** `<name>.fxbaked`: the bytes `FXGD`, a version, the sizes of the two parts, a
   JSON manifest (tracks, stages, loop regions, events, where each array sits) and one block
   of half or full floats. Textures, models and sounds are files beside it. Times in the

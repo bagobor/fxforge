@@ -123,11 +123,11 @@ build/fxtool cost my.fxeffect particles 2000 fill 12
   `?renderer=webgl` to check the WebGL 2 fallback. `Module._fxweb_seek(T)` and
   `Module.UTF8ToString(Module._fxweb_state())` in the page's console seek and report. Its
   shaders port `fx.slang` (WGSL in `scene_shaders.h`, GLSL in `scene_shaders_gl.h`): a change
-  to how `fx.slang` draws goes in all three.
+  to how `fx.slang` draws, decals included, goes in all three.
 - Dynamic and fluid particles are solved twice: `src/core/particle_solver.cpp` (CPU) and
   `src/render/shaders/sim.slang` (GPU). Change both, constants included; `render_headless` compares them.
-- The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) is in the native renderers only: the browser and
-  Godot draw such a track's sprites. After a change to its look, check the sample with `surface` off too.
+- The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) has browser ports in `web/src/fluid_shaders.h` and
+  `fluid_shaders_gl.h`: change the three together. Godot draws such a track's sprites. After a change to its look, check the sample with `surface` off too.
 - Browser editor (`web/editor.html`, target `fxedit`): `src/editor` built with
   `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
   and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs

@@ -148,12 +148,15 @@ static func named_file_types(manifest: Dictionary) -> Dictionary:
 			var file: Variant = track.get(key, "")
 			if file is String and file != "" and not types.has(file):
 				types[file] = keys[key]
-		# a decal has a picture for each atlas tile it shows
-		var tiles: Variant = track.get("textures", []) if track.get("type", "") == "decal" else []
-		if tiles is Array:
-			for file: Variant in tiles:
-				if file is String and file != "" and not types.has(file):
-					types[file] = "Texture2D"
+		if track.get("type", "") != "decal":
+			continue
+		# a decal has a picture for each atlas tile it shows, and as many of each map
+		for list: String in ["textures", "normals", "orms", "emissions"]:
+			var tiles: Variant = track.get(list, [])
+			if tiles is Array:
+				for file: Variant in tiles:
+					if file is String and file != "" and not types.has(file):
+						types[file] = "Texture2D"
 	return types
 
 

@@ -123,7 +123,9 @@ void AssetCost::add(const RenderList& list, AssetCache& assets)
 		if (b.mesh) model(b.mesh);
 		else named(b.texture);
 	}
-	for (const DecalDraw& d : list.decals) named(d.texture);
+	for (const DecalDraw& d : list.decals)
+		for (const std::string* map : { &d.texture, &d.reliefMap, &d.surfaceMap, &d.glowMap })
+			if (!map->empty()) named(*map);
 	for (const MeshDraw& m : list.meshes) model(m.model);
 }
 

@@ -16,7 +16,8 @@ using fx::BlendMode;
 /// A draw's push block lives in its own slot of one uniform buffer, bound
 /// with a dynamic offset: WebGPU has no push constants.
 constexpr uint32_t kPushStride = 256;
-constexpr uint32_t kPushSize = sizeof(PushBlock);
+constexpr uint32_t kPushSize = sizeof(PushBlock) + sizeof(DecalBlock);	///< the shader's Push
+static_assert(kPushSize <= kPushStride);
 
 bool writesDepth(BlendMode blend)
 {
@@ -71,13 +72,14 @@ struct SceneRenderer::Impl {
 		wgpu::Buffer vertices, indices;
 		std::vector<std::unique_ptr<Texture>> images;
 	};
-	enum class Kind : uint8_t { Mesh, Sprites, MeshParticles };
+	enum class Kind : uint8_t { Mesh, Decal, Sprites, MeshParticles };
 	/// One draw, worked out in prepare().
 	struct Draw {
 		wgpu::RenderPipeline pipeline;
 		Kind kind;
 		Model* model;	///< null for sprites
 		const wgpu::BindGroup* texture;
+		const wgpu::BindGroup* maps;	///< decals: the surface maps
 		uint32_t push;	///< byte offset of its push slot
 		uint32_t first, count;	///< index range (meshes), vertices (sprites)
 		int32_t baseVertex;
@@ -86,11 +88,11 @@ struct SceneRenderer::Impl {
 	};
 	Gpu* gpu = nullptr;
 	wgpu::ShaderModule module;
-	wgpu::BindGroupLayout frameLayout, texLayout;
-	wgpu::PipelineLayout layout;
+	wgpu::BindGroupLayout frameLayout, texLayout, decalMapLayout;
+	wgpu::PipelineLayout layout, decalLayout;
 	wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid;
 	wgpu::RenderPipeline solid;	///< a mesh's depth, in FluidRenderer's measuring pass
-	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, particlePipe, particleMeshPipe;
+	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, decalPipe, particlePipe, particleMeshPipe;
 	wgpu::Sampler sampler;
 	std::unique_ptr<Texture> white;
 
@@ -99,7 +101,8 @@ struct SceneRenderer::Impl {
 	wgpu::BindGroup frameGroup;
 	bool frameGroupStale = true;
 
-	std::map<std::string, std::unique_ptr<Texture>> particleTextures;
+	std::map<std::string, std::unique_ptr<Texture>> particleTextures;	///< and decals'
+	std::map<std::array<std::string, 3>, wgpu::BindGroup> decalMaps;	///< by the names of the maps
 	std::map<const fx::Model*, std::unique_ptr<Model>> models;
 	uint64_t assetGeneration = 0;
 	ScenePlanner planner;
@@ -128,6 +131,7 @@ struct SceneRenderer::Impl {
 	void ensure(wgpu::Buffer& buf, size_t& capacity, size_t bytes, wgpu::BufferUsage usage, const char* label);
 	std::unique_ptr<Texture> texture(const fx::ModelImage& img, bool srgb);
 	Texture* particleTexture(const std::string& name, fx::AssetCache& assets);
+	const wgpu::BindGroup& mapsOf(const fx::DecalDraw& d, fx::AssetCache& assets);
 	Model* model(const std::shared_ptr<const fx::Model>& m);
 	const wgpu::RenderPipeline& pipelineFor(const SceneDraw& d) const;
 	void measureLiquid();
@@ -213,7 +217,7 @@ wgpu::RenderPipeline SceneRenderer::Impl::pipeline(const char* label, Kind kind,
 
 	wgpu::RenderPipelineDescriptor d{};
 	d.label = label;
-	d.layout = layout;
+	d.layout = kind == Kind::Decal ? decalLayout : layout;
 	d.vertex.module = module;
 	d.vertex.entryPoint = vs;
 	d.vertex.bufferCount = bufferCount;
@@ -261,11 +265,22 @@ void SceneRenderer::Impl::build()
 	td.entries = te.data();
 	texLayout = dev.CreateBindGroupLayout(&td);
 
-	const wgpu::BindGroupLayout layouts[2] = { frameLayout, texLayout };
+	std::array<wgpu::BindGroupLayoutEntry, 3> me{};
+	for (uint32_t i = 0; i < me.size(); ++i) {
+		me[i] = te[0];
+		me[i].binding = i;
+	}
+	td.entryCount = me.size();
+	td.entries = me.data();
+	decalMapLayout = dev.CreateBindGroupLayout(&td);
+
+	const wgpu::BindGroupLayout layouts[3] = { frameLayout, texLayout, decalMapLayout };
 	wgpu::PipelineLayoutDescriptor pld{};
 	pld.bindGroupLayoutCount = 2;
 	pld.bindGroupLayouts = layouts;
 	layout = dev.CreatePipelineLayout(&pld);
+	pld.bindGroupLayoutCount = 3;
+	decalLayout = dev.CreatePipelineLayout(&pld);
 
 	wgpu::SamplerDescriptor sd{};
 	sd.magFilter = wgpu::FilterMode::Linear;
@@ -328,6 +343,8 @@ void SceneRenderer::Impl::build()
 	for (int b = 0; b < fx::kBlendModeCount; ++b) {
 		const bool dw = writesDepth(BlendMode(b));
 		meshPipe[size_t(b)] = pipeline("mesh", Kind::Mesh, "meshVS", "meshFS", b, dw);
+		// decals lie on what is there: they never write depth, cutout ones included
+		decalPipe[size_t(b)] = pipeline("decal", Kind::Decal, "decalVS", "decalFS", b, false);
 		particlePipe[size_t(b)] = pipeline("sprites", Kind::Sprites, "particleVS", "particleFS", b, dw);
 		particleMeshPipe[size_t(b)] = pipeline("mesh particles", Kind::MeshParticles, "particleMeshVS", "particleMeshFS", b, dw);
 	}
@@ -378,6 +395,24 @@ SceneRenderer::Impl::Texture* SceneRenderer::Impl::particleTexture(const std::st
 	return it->second ? it->second.get() : white.get();
 }
 
+const wgpu::BindGroup& SceneRenderer::Impl::mapsOf(const fx::DecalDraw& d, fx::AssetCache& assets)
+{
+	const std::array<std::string, 3> key{ d.reliefMap, d.surfaceMap, d.glowMap };
+	const auto it = decalMaps.find(key);
+	if (it != decalMaps.end()) return it->second;
+	// the shader does not read the white one that stands for a missing map
+	std::array<wgpu::BindGroupEntry, 3> e{};
+	for (uint32_t i = 0; i < e.size(); ++i) {
+		e[i].binding = i;
+		e[i].textureView = (key[i].empty() ? white.get() : particleTexture(key[i], assets))->tex.CreateView();
+	}
+	wgpu::BindGroupDescriptor bgd{};
+	bgd.layout = decalMapLayout;
+	bgd.entryCount = e.size();
+	bgd.entries = e.data();
+	return decalMaps.emplace(key, gpu->device().CreateBindGroup(&bgd)).first->second;
+}
+
 SceneRenderer::Impl::Model* SceneRenderer::Impl::model(const std::shared_ptr<const fx::Model>& m)
 {
 	auto it = models.find(m.get());
@@ -401,6 +436,7 @@ const wgpu::RenderPipeline& SceneRenderer::Impl::pipelineFor(const SceneDraw& d)
 	switch (d.shader) {
 	case SceneDraw::Shader::Body: return body;
 	case SceneDraw::Shader::Mesh: return d.blend < 0 ? meshOpaque : meshPipe[size_t(d.blend)];
+	case SceneDraw::Shader::Decal: return decalPipe[size_t(d.blend)];
 	case SceneDraw::Shader::Sprites: return particlePipe[size_t(d.blend)];
 	case SceneDraw::Shader::MeshParticles:
 		return d.depthWrite && BlendMode(d.blend) == BlendMode::Alpha ? particleMeshSolid : particleMeshPipe[size_t(d.blend)];
@@ -443,6 +479,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
+		r.decalMaps.clear();
 		r.assetGeneration = assets.generation();
 	}
 	for (auto it = r.models.begin(); it != r.models.end();)
@@ -464,7 +501,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	for (const std::shared_ptr<const fx::Model>& m : plan.models) resolved[m.get()] = r.model(m);
 	r.pushData.resize(std::max<size_t>(plan.pushes.size(), 1) * kPushStride, 0);
 	for (size_t i = 0; i < plan.pushes.size(); ++i)
-		std::memcpy(r.pushData.data() + i * kPushStride, plan.pushes[i].data(), kPushSize);
+		std::memcpy(r.pushData.data() + i * kPushStride, plan.pushes[i].data(), sizeof(PushBlock));
 	r.lineDrawIndex = r.surfaceDrawIndex = SIZE_MAX;
 	for (size_t i = 0; i < plan.draws.size(); ++i) {
 		const SceneDraw& s = plan.draws[i];
@@ -473,6 +510,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		Impl::Draw d{};
 		d.pipeline = r.pipelineFor(s);
 		d.push = s.push * kPushStride;
+		d.maps = nullptr;
 		d.first = s.first;
 		d.count = s.count;
 		d.baseVertex = s.baseVertex;
@@ -487,6 +525,18 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 			d.kind = s.shader == SceneDraw::Shader::MeshParticles ? Impl::Kind::MeshParticles : Impl::Kind::Mesh;
 			d.model = resolved[s.model];
 			if (!d.model) continue;
+			if (s.shader == SceneDraw::Shader::Decal) {
+				d.kind = Impl::Kind::Decal;
+				d.texture = &r.particleTexture(*s.texture, assets)->group;
+				d.maps = &r.mapsOf(*s.decal, assets);
+				// its slot: the mesh's push block, and the decal's own after it
+				d.push = uint32_t(r.pushData.size());
+				r.pushData.resize(r.pushData.size() + kPushStride, 0);
+				std::memcpy(r.pushData.data() + d.push, plan.pushes[s.push].data(), sizeof(PushBlock));
+				std::memcpy(r.pushData.data() + d.push + sizeof(PushBlock), &plan.decals[s.decalBlock], sizeof(DecalBlock));
+				r.draws.push_back(d);
+				continue;
+			}
 			d.texture = &r.white->group;
 			if (s.image >= 0 && s.image < int(d.model->images.size()) && d.model->images[size_t(s.image)])
 				d.texture = &d.model->images[size_t(s.image)]->group;
@@ -631,6 +681,7 @@ void SceneRenderer::record()
 			pass.SetBindGroup(1, *d.texture);
 			boundTex = d.texture;
 		}
+		if (d.maps) pass.SetBindGroup(2, *d.maps);
 		if (d.kind == Impl::Kind::Sprites) {
 			pass.SetVertexBuffer(0, r.instances);
 			boundModel = nullptr;

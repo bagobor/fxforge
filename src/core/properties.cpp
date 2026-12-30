@@ -352,6 +352,14 @@ std::vector<Property> trackProperties(Track& t)
 		b.flag("lit", "lit", &dc->lit);
 		b.flag("meshes", "on meshes", &dc->meshes);
 		b.num("maxSlope", "max slope", &dc->maxSlope, 0.f, 90.f, 5.f);
+		b.section("Surface");
+		b.text("reliefMap", "relief map", &dc->reliefMap).isFile = true;
+		b.num("relief", "relief", &dc->relief, 0.f, 10.f, 0.1f);
+		b.num("depth", "depth", &dc->depth, 0.f, 10.f, 0.01f);
+		b.text("surfaceMap", "surface map", &dc->surfaceMap).isFile = true;
+		b.num("roughness", "roughness", &dc->roughness, 0.f, 1.f, 0.05f);
+		b.text("glowMap", "glow map", &dc->glowMap).isFile = true;
+		b.fcurve("glow", "glow", &dc->glow, 0.f, 100.f);
 	} else if (auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			EventKey& k = ev->events[i];

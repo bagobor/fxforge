@@ -83,6 +83,12 @@ struct DecalDraw {
 	bool lit = false;
 	bool meshes = true;
 	float maxSlope = 70.f;	///< degrees
+	/// DecalTrackData's surface maps; one that cannot be loaded is empty here.
+	std::string reliefMap, surfaceMap, glowMap;
+	float relief = 1.f;
+	float depth = 0.f;		///< metres
+	float roughness = 1.f;
+	float glow = 0.f;		///< strength of the glow map now, without the envelope
 };
 
 /// Everything to draw for an effect at one time, in the order of its tracks.

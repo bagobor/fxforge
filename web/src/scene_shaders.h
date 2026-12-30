@@ -1,7 +1,7 @@
 #pragma once
 
-// WGSL for SceneRenderer: fxforge's fx.slang (lines, meshes, sprites, mesh
-// particles) ported by hand, plus "body", vsd-render's lighting for the solid
+// WGSL for SceneRenderer: fxforge's fx.slang (lines, meshes, decals,
+// sprites, mesh particles) ported by hand, plus "body", vsd-render's lighting for the solid
 // meshes the native vsd backend draws. Keep the fx.slang parts in step with
 // fxforge's src/render/shaders/fx.slang.
 
@@ -18,12 +18,14 @@ struct Camera {
 	lightColor: vec4f,	// body: rgb
 	ambient: vec4f,		// body: rgb, w intensity
 	fog: vec4f,			// body: linear sky colour, w density
+	sky: vec4f,			// rgb: the display colour behind the effect, for what decals mirror
 };
 @group(0) @binding(0) var<uniform> cam: Camera;
 @group(0) @binding(1) var<storage, read> joints: array<mat4x4f>;
 
-// fx.slang's push block: MeshPush or ParticlePush, one 256-byte slot a draw.
-struct Push { v: array<vec4f, 8> };
+// fx.slang's push block: MeshPush or ParticlePush, one 256-byte slot a draw,
+// with a decal's DecalBlock after it.
+struct Push { v: array<vec4f, 8>, decal: array<vec4f, 7> };
 @group(0) @binding(2) var<uniform> pc: Push;
 
 @group(1) @binding(0) var baseTex: texture_2d<f32>;
@@ -233,6 +235,201 @@ fn srgbEncode(c: vec3f) -> vec3f {
 	color = mix(color, cam.fog.rgb, clamp(fogAmount, 0.0, 1.0));
 	color = color / (color + vec3f(1.0));
 	return vec4f(srgbEncode(color), 1.0);
+}
+
+// ---- decals: a mesh, or the ground square, drawn again and showing a texture
+// projected from a box. No texture has mipmaps, so level 0 is what fx.slang's
+// SampleGrad reads.
+
+@group(2) @binding(0) var reliefTex: texture_2d<f32>;
+@group(2) @binding(1) var surfaceTex: texture_2d<f32>;
+@group(2) @binding(2) var glowTex: texture_2d<f32>;
+
+// How far a decal's surface is pulled towards the camera, as a share of the
+// distance: enough to win the depth test against the surface it lies on.
+const kDecalPull = 0.001;
+const DECAL_LIT = 8;
+const DECAL_RELIEF = 16;	// each: there is such a map
+const DECAL_SURFACE = 32;
+const DECAL_GLOW = 64;
+
+fn decalRow(i: i32) -> vec4f { return pc.decal[i]; }	// world -> the decal's unit box
+fn decalColor() -> vec4f { return pc.decal[3]; }
+fn decalParams() -> vec4f { return pc.decal[4]; }	// x: blend mode + DECAL_ flags, y: erosion, z: edge width, w: cos(max slope)
+fn decalTile() -> vec4f { return pc.decal[5]; }		// xy: the tile's corner, zw: its size, in texture space
+fn decalSurface() -> vec4f { return pc.decal[6]; }	// x: relief, y: depth in metres, z: roughness, w: glow
+
+struct DecalOut {
+	@builtin(position) pos: vec4f,
+	@location(0) normal: vec3f,
+	@location(1) world: vec3f,
+};
+
+@vertex fn decalVS(i: MeshIn) -> DecalOut {
+	let m = meshModel() * skinMatrix(i.joints, i.weights);
+	let world = m * vec4f(i.pos, 1.0);
+	var o: DecalOut;
+	o.normal = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz) * i.normal;
+	o.world = world.xyz;
+	o.pos = cam.viewProj * vec4f(mix(world.xyz, cam.camPos.xyz, kDecalPull), 1.0);
+	return o;
+}
+
+fn toLinear(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(2.2)); }
+fn toDisplay(c: vec3f) -> vec3f { return pow(max(c, vec3f(0.0)), vec3f(1.0 / 2.2)); }
+
+fn mirrored(r: vec3f, rough: f32) -> vec3f {
+	let room = toLinear(cam.sky.rgb);
+	let above = room * 1.5 + vec3f(0.34, 0.42, 0.52);
+	let below = room * 0.5 + vec3f(0.015, 0.018, 0.022);
+	var c = mix(below, above, smoothstep(-0.25 - rough, 0.85 + rough, r.y));
+	let lamp = smoothstep(0.80 - 0.5 * rough, 0.95, dot(r, normalize(cam.lightDir.xyz)));
+	c += vec3f(1.5, 1.45, 1.35) * lamp * (1.0 - rough);
+	let ceiling = r.xz / max(r.y, 0.05);
+	let lampAt = abs(fract(ceiling * vec2f(0.62, 0.34) + vec2f(0.8, 0.1)) - 0.5);
+	let soft = 0.05 + 0.4 * rough;
+	// 1 - smoothstep: its edges must rise here
+	let lamps = (1.0 - smoothstep(0.10 - soft, 0.10 + soft, lampAt.x)) * (1.0 - smoothstep(0.36 - soft, 0.36 + soft, lampAt.y));
+	return c + vec3f(3.0, 3.3, 3.7) * mix(lamps, 0.25, rough) * smoothstep(0.08, 0.4, r.y) * (1.0 - rough);
+}
+
+fn shadeSurface(base: vec3f, n: vec3f, v: vec3f, occlusion: f32, rough: f32, metal: f32, open: f32) -> vec3f {
+	let l = normalize(cam.lightDir.xyz);
+	let h = normalize(l + v);
+	let nl = max(dot(n, l), 0.0) * open;
+	let nv = max(dot(n, v), 1e-3);
+	let sky = 0.5 + 0.5 * n.y;
+	let diffuse = base * (1.0 - metal) * ((0.25 + 0.2 * sky) * occlusion + 0.85 * nl);
+
+	let f0 = mix(vec3f(0.04), toLinear(base), metal);
+	let a = max(rough * rough, 0.012);
+	let nh = max(dot(n, h), 0.0);
+	let d = nh * nh * (a * a - 1.0) + 1.0;
+	let k = 0.5 * a;
+	let glint = a * a / (3.14159 * d * d) / (4.0 * mix(nv, 1.0, k) * mix(max(nl, 1e-3), 1.0, k));
+	let fh = f0 + (1.0 - f0) * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
+	let fr = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(max(1.0 - nv, 0.0), 5.0);
+	let shine = fh * min(glint, 60.0) * nl * 2.0
+		+ fr * mirrored(reflect(-v, n), rough) * occlusion * mix(1.0, 0.35, rough);
+	return toDisplay(toLinear(diffuse) + shine);
+}
+
+// Half a texel of a picture, over the tile: sampling closer to the tile's border
+// would mix in the next tile. A decal's picture and maps differ in size.
+fn borderOf(picture: texture_2d<f32>) -> vec2f {
+	return 0.5 / (vec2f(textureDimensions(picture)) * decalTile().zw);
+}
+
+fn inTile(uv: vec2f, border: vec2f) -> vec2f {
+	let tile = decalTile();
+	return tile.xy + clamp(uv, border, 1.0 - border) * tile.zw;
+}
+
+fn reliefDepth(uv: vec2f, border: vec2f) -> f32 {
+	return 1.0 - textureSampleLevel(reliefTex, baseSampler, inTile(uv, border), 0.0).a;
+}
+
+fn slide(dir: vec3f, n: vec3f) -> vec2f {
+	let along = (dir - n * dot(dir, n)) / max(abs(dot(dir, n)), 0.2);
+	return vec2f(dot(decalRow(0).xyz, along), dot(decalRow(2).xyz, along));
+}
+
+@fragment fn decalFS(i: DecalOut) -> @location(0) vec4f {
+	let row0 = decalRow(0);
+	let row1 = decalRow(1);
+	let row2 = decalRow(2);
+	let params = decalParams();
+	let shape = decalSurface();
+	let world = vec4f(i.world, 1.0);
+	let p = vec3f(dot(row0, world), dot(row1, world), dot(row2, world));
+	if (any(abs(p) > vec3f(0.5))) { discard; }
+	let bits = i32(params.x + 0.5);
+	let mode = bits & 7;
+	let lit = (bits & DECAL_LIT) != 0;
+	let hasRelief = (bits & DECAL_RELIEF) != 0;
+	let hasSurface = (bits & DECAL_SURFACE) != 0;
+	let glows = (bits & DECAL_GLOW) != 0;
+
+	var n = normalize(i.normal);
+	let v = normalize(cam.camPos.xyz - i.world);
+	if (dot(n, v) < 0.0) { n = -n; }
+	// Surfaces turned too far from the projector would only get a smear, and
+	// the box's top and bottom end softly.
+	let facing = dot(n, normalize(row1.xyz));
+	let fade = smoothstep(params.w - 0.1, params.w, facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
+
+	let reliefBorder = borderOf(reliefTex);
+	var uv = p.xz + 0.5;	// the texture's top is -Z
+
+	// Depth: follow the view ray down into the relief to where it lands, then
+	// look from there to the light.
+	var open = 1.0;
+	if (hasRelief && shape.y > 0.0) {
+		let whole = slide(-v, n) * shape.y;	// over the tile, from top to bottom
+		let steps = i32(mix(40.0, 14.0, clamp(dot(n, v), 0.0, 1.0)));
+		let stride = 1.0 / f32(steps);
+		var at = 0.0;
+		for (var s = 0; s < steps; s++) {
+			if (reliefDepth(uv + whole * at, reliefBorder) <= at) { break; }
+			at += stride;
+		}
+		// it went under within the last step: halve that down
+		var above = max(at - stride, 0.0);
+		for (var s = 0; s < 5; s++) {
+			let mid = 0.5 * (above + at);
+			if (reliefDepth(uv + whole * mid, reliefBorder) > mid) { above = mid; } else { at = mid; }
+		}
+		uv += whole * at;
+		// The view left the tile under the surface: the decal ends here, or its
+		// border would be drawn out.
+		if (any(abs(uv - 0.5) > vec2f(0.5))) { discard; }
+		if (lit) {
+			let up = slide(normalize(cam.lightDir.xyz), n) * shape.y;
+			var block = 0.0;
+			for (var s = 1; s <= 10; s++) {
+				let rise = at * f32(s) / 10.0;
+				let gap = (at - rise) - reliefDepth(uv + up * rise, reliefBorder);
+				block = max(block, gap / (0.15 + rise));
+			}
+			open = 1.0 - clamp(block * 2.5, 0.0, 1.0);
+		}
+	}
+
+	var t = textureSampleLevel(baseTex, baseSampler, inTile(uv, borderOf(baseTex)), 0.0);
+	var surface = vec4f(1.0, 1.0, 0.0, 1.0);
+	if (hasSurface) { surface = textureSampleLevel(surfaceTex, baseSampler, inTile(uv, borderOf(surfaceTex)), 0.0); }
+	let left = eroded(t.a * surface.a, params.y, params.z);
+	t.a *= left;
+	var c = t * decalColor();
+	let rough = surface.g * shape.z;
+	if (lit) {
+		if (hasRelief || hasSurface || rough < 1.0) {
+			var bent = n;
+			if (hasRelief) {
+				let m = textureSampleLevel(reliefTex, baseSampler, inTile(uv, reliefBorder), 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+				let right = row0.xyz - n * dot(row0.xyz, n);
+				let top = n * dot(row2.xyz, n) - row2.xyz;
+				bent = normalize(right / max(length(right), 1e-6) * m.x * shape.x
+					+ top / max(length(top), 1e-6) * m.y * shape.x + n * max(m.z, 0.05));
+			}
+			c = vec4f(shadeSurface(c.rgb, bent, v, surface.r, rough, surface.b, open), c.a);
+		} else {
+			c = vec4f(shade(c.rgb, n, v, 0.0), c.a);
+		}
+	}
+	var glow = vec3f(0.0);
+	if (glows) { glow = textureSampleLevel(glowTex, baseSampler, inTile(uv, borderOf(glowTex)), 0.0).rgb * shape.w; }
+	c.a *= fade;
+	// Over paint the glow adds light of its own, where the picture is clear
+	// too. The other modes have one colour, and it joins that.
+	if (glows && mode == BLEND_PREMULTIPLIED) {
+		glow *= decalColor().a * fade * left;
+		if (max(c.a, max(glow.r, max(glow.g, glow.b))) <= 0.002) { discard; }
+		return vec4f(rolloff(rolloff(c.rgb) * c.a + glow), c.a);
+	}
+	c = vec4f(rolloff(c.rgb + glow), c.a);
+	if (select(c.a <= 0.002, c.a < kCutoutAlpha, mode == BLEND_CUTOUT)) { discard; }
+	return blendOutput(c, mode);
 }
 
 // ---- sprites

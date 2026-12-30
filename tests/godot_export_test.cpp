@@ -488,6 +488,73 @@ TEST_CASE("a decal is baked as samples of its box, with a picture per tile it sh
 		[](const std::string& w) { return w.find("erosion") != std::string::npos; }));
 }
 
+TEST_CASE("a decal's maps are baked beside its picture, for each tile")
+{
+	const fs::path file = scratch("decal_map.png");
+	// two tiles, one pixel each: leaning right and up, then flat
+	const std::vector<uint8_t> png = encodePng({ 218, 218, 128, 90, 128, 128, 255, 255 }, 2, 1);
+	std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+	Effect e;
+	e.duration = 1.f;
+	Track& t = e.addTrack(TrackType::Decal, "crack");
+	t.end = 1.f;
+	t.blend = BlendMode::Alpha;
+	DecalTrackData& d = *t.as<DecalTrackData>();
+	d.tilesX = 2;
+	d.frame = FloatCurve(0.f);
+	d.reliefMap = d.surfaceMap = d.glowMap = file.string();
+	d.lit = true;
+	d.depth = 0.1f;
+	d.roughness = 0.5f;
+	d.glow.keys = { { 0.f, 0.f }, { 1.f, 3.f } };
+
+	auto pixel = [](const GodotBundle& b, const char* list) {
+		const std::string name = b.manifest["tracks"][0][list][0];
+		const auto it = std::find_if(b.files.begin(), b.files.end(), [&](const GodotExportFile& f) { return f.name == name; });
+		REQUIRE(it != b.files.end());
+		const fs::path out = scratch((std::string("decal_map_") + list + ".png").c_str());
+		std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(it->bytes.data()), std::streamsize(it->bytes.size()));
+		AssetCache decode;
+		const auto image = decode.texture(out.string());
+		REQUIRE(image);
+		CHECK(image->width == 1);
+		return glm::ivec4(image->rgba[0], image->rgba[1], image->rgba[2], image->rgba[3]);
+	};
+	GodotBundle b = bake(e);
+	const json& j = b.manifest["tracks"][0];
+	CHECK(j["samples"]["stride"] == 15);	// older copies of the addon read this
+	CHECK(j["emission"].size() == j["samples"]["count"]);
+	CHECK(j["emission"].back().get<float>() == doctest::Approx(3.f));
+	CHECK(pixel(b, "normals").x > 200);
+	CHECK(pixel(b, "normals").y > 200);
+	CHECK(pixel(b, "normals").w == 255);
+	CHECK(pixel(b, "orms") == glm::ivec4(218, 109, 128, 255));	// roughness halved
+	CHECK(pixel(b, "emissions") == glm::ivec4(218, 218, 128, 255));
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("no depth") != std::string::npos; }));
+
+	// a mirrored slope leans the other way
+	t.transform.scale = Vec3Curve(glm::vec3(-1.f, 1.f, 1.f));
+	b = bake(e);
+	CHECK(pixel(b, "normals").x < 56);
+	CHECK(pixel(b, "normals").y > 200);
+
+	// unlit, the relief and the surface have nothing to do; the glow has
+	t.transform.scale = Vec3Curve(glm::vec3(1.f));
+	d.lit = false;
+	b = bake(e);
+	CHECK_FALSE(b.manifest["tracks"][0].contains("normals"));
+	CHECK_FALSE(b.manifest["tracks"][0].contains("orms"));
+	CHECK(b.manifest["tracks"][0].contains("emissions"));
+
+	// Godot has one emission, and an additive decal's own light takes it
+	t.blend = BlendMode::Additive;
+	b = bake(e);
+	CHECK_FALSE(b.manifest["tracks"][0].contains("emissions"));
+	CHECK(std::any_of(b.warnings.begin(), b.warnings.end(),
+		[](const std::string& w) { return w.find("take no maps") != std::string::npos; }));
+}
+
 TEST_CASE("an additive decal glows, and a multiplying one is warned about")
 {
 	Effect e;

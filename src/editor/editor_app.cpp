@@ -855,6 +855,7 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 		sf.assets = &m_assets;
 		sf.camera = &m_viewport.camera;
 		sf.lines = &m_sceneLines;
+		sf.ground = ground ? m_ground.get() : nullptr;
 		sf.background = m_doc.effect.previewBackground;
 		sf.width = m_web->width();
 		sf.height = m_web->height();

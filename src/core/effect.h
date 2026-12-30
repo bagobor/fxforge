@@ -307,6 +307,16 @@ struct DecalTrackData {
 	FloatCurve erosion{ 0.f };			///< dissolves from the faint parts, over track time; 0 none, 1 gone
 	float softEdge = 0.1f;				///< width of the dissolving edge
 	bool lit = false;					///< shaded by the key light, instead of showing its own colour
+	/// Surface maps, on the same tiles as `texture`. All are files, none when
+	/// empty. The relief's shading and the surface map need `lit`; depth and
+	/// glow do not.
+	std::string reliefMap;				///< rgb: normal (+Y to the picture's top, as glTF), a: height, 1 at the surface
+	std::string surfaceMap;				///< r: occlusion, g: roughness, b: metal, as glTF; a: what erosion takes last
+	std::string glowMap;				///< light added on top, black for none
+	float relief = 1.f;					///< how steep the relief map's slopes are
+	float depth = 0.f;					///< metres from the relief map's highest to its lowest
+	float roughness = 1.f;				///< times the surface map's; under 1 the decal shines
+	FloatCurve glow{ 1.f };				///< strength of the glow map, over track time
 	bool meshes = true;					///< land on meshes too, not on the ground alone
 	float maxSlope = 70.f;				///< degrees a surface may tilt from the box's up and still take it
 

@@ -231,6 +231,7 @@ void WebPlayer::frame()
 	sf.assets = &m_assets;
 	sf.camera = &m_camera;
 	sf.lines = m_showGrid ? &m_grid : nullptr;
+	sf.ground = m_showGrid ? m_ground.get() : nullptr;
 	sf.background = background;
 	sf.width = m_backend->width();
 	sf.height = m_backend->height();
@@ -283,9 +284,6 @@ std::string WebPlayer::state() const
 {
 	nlohmann::json stages = nlohmann::json::array();
 	for (const fx::Stage& s : m_effect.stages) stages.push_back({ { "name", s.name }, { "start", s.start } });
-	// the browser renderer does not draw decal tracks yet; the page says so
-	const bool decals = std::any_of(m_effect.tracks.begin(), m_effect.tracks.end(),
-		[](const fx::Track& t) { return t.enabled && t.type() == fx::TrackType::Decal; });
 	const nlohmann::json j = {
 		{ "effect", m_name },
 		{ "name", m_effect.name },
@@ -297,7 +295,6 @@ std::string WebPlayer::state() const
 		{ "stages", stages },
 		{ "particles", m_player.particleCount() },
 		{ "grid", m_showGrid },
-		{ "decals", decals },
 		{ "sound", m_audioStarted && !m_muted },
 		{ "renderer", m_backend ? m_backend->name() : "" },
 		{ "camera", { { "target", { m_camera.target.x, m_camera.target.y, m_camera.target.z } },

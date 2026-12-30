@@ -16,7 +16,7 @@ A game effects editor. An effect is a set of tracks on one timeline:
 - **Events**: named keys with a payload string, reported to the game when playback crosses them.
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
 - **Colliders**: planes, spheres and boxes that particles bounce off.
-- **Decals**: a texture projected onto the ground and over meshes, such as a scorch mark or a rune circle. See [Decals](#decals) below.
+- **Decals**: a texture projected onto the ground and over meshes, such as a scorch mark or a rune circle, with maps for relief, wetness and glow. See [Decals](#decals) below.
 
 An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over. A looping sound that spans the whole loop plays straight through the seam instead of restarting each lap.
 
@@ -120,10 +120,27 @@ A decal track is a box that projects a texture down its own -Y. The picture lies
 - `texture`: a builtin or a file. `tiles across` and `tiles down` make it an atlas, and the `tile` curve picks one over the track's time.
 - `erosion`: a curve that dissolves the decal from its faint parts.
 - `lit`: shade it with the key light instead of showing the texture's own colour.
+- `relief map`, `surface map` and `glow map`: see [Surface maps](#surface-maps).
 - `on meshes`: off keeps it to the ground.
 - `max slope`: surfaces tilted further than this from the box's up are left clean, so a mark does not smear down a wall.
 
-In the editor and `fxplay` the receivers are the ground at y = 0 and the effect's solid meshes (full alpha, not cutout). In `fxcore` a decal is a `DecalDraw` in the render list, for the game to project onto its own world.
+In the editor, `fxplay` and the browser player the receivers are the ground at y = 0 and the effect's solid meshes (full alpha, not cutout). In `fxcore` a decal is a `DecalDraw` in the render list, for the game to project onto its own world.
+
+### Surface maps
+
+Three more pictures, on the same tiles as the texture, give a decal a surface of its own. All are optional.
+
+![Surface decals: molten cracked ground, bullet holes in a wall, a scorch with embers and a puddle with ripples](docs/surface_decals.png)
+
+| Map | Channels | Settings |
+|---|---|---|
+| `relief map` | rgb: a normal map, +Y to the top of the picture (as in glTF and Godot). a: height, white at the surface. | `relief` sets how steep the slopes are. `depth`, in metres, sinks the picture into the ground, and its high parts then hide and shadow its low ones. |
+| `surface map` | r: occlusion, g: roughness, b: metal, as in glTF. a: the parts that erosion takes last. | `roughness` multiplies the map's. Below 0.3 or so a surface looks wet and mirrors the preview's sky and lamps. |
+| `glow map` | rgb: light added on top, black for none. | `glow` is a curve over the track's time, so cracks can pulse and embers cool. |
+
+Relief shading and the surface map need `lit`; depth and glow work without it. `fxtool validate` warns about a map that has no effect. The mirrored lamps are the preview's own, and a decal mirrors no other tracks. A decal with depth costs more, as each pixel looks along the view ray for the point it lands on.
+
+The `surface_decals` sample uses all of them. `tools/decal_maps.py` draws its textures, and shows how to pack the channels.
 
 ## Build
 
@@ -314,7 +331,7 @@ The player and the editor are then in `build/web/site`. Serve that folder over `
 python3 -m http.server 8750 --directory build/web/site
 ```
 
-The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It does not draw decal tracks yet, and it solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
+The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it with ports of `fx.slang` and of vsd-render's lighting (no shadows), over the same dark ground as the native player. It solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
 
 ## Effect files from the command line: fxtool
 
@@ -481,7 +498,7 @@ Limits of the Godot export:
 - Lit tracks use FX Forge's own simple lighting (`FxEffect.light_direction`), not the scene's lights, and cast no shadows. Glass is see-through with no refraction, as in the classic backend.
 - Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
 - Forces and colliders need no export: their work is in the recorded particles.
-- Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
+- Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). The relief map becomes the decal's normal texture, the surface map its ORM texture and the glow map its emission, with `glow` as the energy; `depth` is left out, with a warning, and additive and screen decals take no maps. Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
 - Tested with Godot 4.7.1 on macOS (Forward+).
 
 ## For scripts and AI agents
@@ -507,7 +524,7 @@ Limits of the Godot export:
 | `web` | `fxweb` and `fxedit`, the player and the editor for the browser: their pages, build script and WebGPU / WebGL 2 renderer |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those that compare and measure (`study_tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
-| `samples` | Nine effects with their models, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `samples` | Ten effects with their models, textures, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
 | `tests` | doctest unit tests for `fxcore` and the live session's requests, an MCP session test, offscreen drawing and editor tests |
 | `docs/DESIGN.md` | Design notes |
@@ -515,7 +532,7 @@ Limits of the Godot export:
 ## Known limits
 
 - Tested on macOS (Apple silicon, MoltenVK) only.
-- The browser player and editor do not draw decal tracks or shadows. The player plays only the samples packed into the page; the editor opens those and dropped files, and saves by downloading.
+- The browser player and editor do not draw shadows. The player plays only the samples packed into the page; the editor opens those and dropped files, and saves by downloading.
 - Video: the built-in `.mov` is Motion-JPEG, so files are large (about 1 MB a second at 960x540); other formats need `ffmpeg`. Sound is recorded only in `.mov` and the formats made from it.
 - The `editor_*` tools take times in seconds, not frame numbers. A window with a system file dialog open does not answer until the dialog closes.
 - `fxtool cost` has run on Apple silicon only. Where a Vulkan device has no timestamps it reports the time from submit to finish instead, and says so in `gpuClock`.
