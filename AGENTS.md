@@ -70,14 +70,32 @@ build/fxplay my.fxeffect --headless --sheet /tmp/sheet.png --count 8
 build/fxplay my.fxeffect --headless --screenshot /tmp/frame.png --time 1.2 --json
 ```
 
+Compare a change with the version before it, try several values at once, and check what it
+costs (README, "Comparing and measuring"):
+
+```bash
+build/fxtool compare before.fxeffect my.fxeffect /tmp/diff.png 0.5 1 2
+```
+
+```bash
+build/fxtool variants my.fxeffect /tmp/rates.png "orb fire" emitter.rate 20 80 200
+```
+
+```bash
+build/fxtool cost my.fxeffect particles 2000 fill 12
+```
+
+- `cost` exits 1 over a limit. Compare GPU time between versions by `gpuRelative`; `gpuMs`
+  moves with the GPU's clock.
 - `fxtool schema` lists every track type and property; `fxtool tools` lists every tool.
 - `fxtool call TOOL 'JSON'` runs any tool with JSON arguments and prints JSON.
 - With the MCP server connected (`.mcp.json` points at `./build/fxtool mcp`), the same tools
   are `describe_effect`, `get_properties`, `set_properties`, `render_sheet` and so on;
-  `render_frame` and `render_sheet` return the picture itself.
+  `render_frame`, `render_sheet`, `compare_effects` and `render_variants` return the picture itself.
 - A video for a person to watch: `build/fxplay my.fxeffect --headless --record out.mov`.
 - For an effect open in an editor window, use `editor_sessions`, `editor_state`, `editor_view`,
   `editor_capture`, `editor_apply` and `editor_action` (README, "Working in an open editor").
+  `editor_apply` also adds, copies, moves and removes tracks and sets stages and events.
   A file tool on that effect changes the file alone. To try them with no window, keep
   `build/fxforge my.fxeffect --headless --listen` running in the background.
 - Exit codes everywhere: 0 done, 1 failed, 2 bad arguments.

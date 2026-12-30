@@ -4,8 +4,8 @@
 //
 // Every command is one of the tools in tools.cpp. `fxtool call TOOL JSON`
 // runs any of them with JSON arguments; the commands below are shorter ways
-// to say the common ones. Results are JSON on stdout, except `info`, `props`
-// and `validate`, which print tables unless --json is given.
+// to say the common ones. Results are JSON on stdout, except `info`, `props`,
+// `validate` and `cost`, which print tables unless --json is given.
 
 #include "core/version.h"
 #include "tool/tools.h"
@@ -42,7 +42,7 @@ void usage()
 		"                                [1,0.5,0], {\"keys\":[[0,1],[1,0,\"smooth\"]]}) or\n"
 		"                                plain text\n"
 		"  add FILE TYPE [NAME]          add a track: particles, mesh, sound, events,\n"
-		"                                force, collider\n"
+		"                                force, collider, decal\n"
 		"  remove FILE TRACK             delete a track\n"
 		"  duplicate FILE TRACK [NAME]   copy a track\n"
 		"  bake FILE TRACK               bake a particle track into a cache\n"
@@ -55,6 +55,12 @@ void usage()
 		"  frame FILE OUT.png [TIME]     a still\n"
 		"  sheet FILE OUT.png [COUNT]    a contact sheet of the effect over time\n"
 		"  video FILE OUT.mov            a video with sound (.mp4/.webm/.gif need ffmpeg)\n"
+		"  compare A B OUT.png [TIME]... two effects, or an effect and a picture: one above\n"
+		"                                the other with their difference, and numbers\n"
+		"  variants FILE OUT.png TRACK ID VALUE...\n"
+		"                                the effect with each VALUE of one property\n"
+		"  cost FILE [METRIC LIMIT]...   what it takes to play: GPU and CPU time, particles,\n"
+		"                                draw calls, fill, memory; exits 1 over a LIMIT\n"
 		"\n"
 		"everything:\n"
 		"  tools                         the tools and what they take\n"
@@ -64,7 +70,8 @@ void usage()
 		"TRACK is an index (from 0), #id or a name; use \"effect\" (or -) for the effect's\n"
 		"own properties. Options: --json (machine-readable output everywhere),\n"
 		"-o OUT, --version, --help.\n"
-		"exit codes: 0 done, 1 failed (validate: problems found), 2 bad arguments\n";
+		"exit codes: 0 done, 1 failed (validate: problems found; cost: over a limit),\n"
+		"2 bad arguments\n";
 }
 
 /// A track argument as the tools take it: a name, "#id", or an index as its
@@ -149,6 +156,29 @@ void printProps(const json& r)
 		std::printf("  %-28s %-12s %s%s\n", p.value("id", "").c_str(), p.value("kind", "").c_str(),
 			p.contains("value") ? show(p["value"]).c_str() : "", notes.c_str());
 	}
+}
+
+void printCost(const json& r)
+{
+	std::printf("%s, %dx%d, %d frames from %g s at %d fps\n", r.value("gpu", "").c_str(), r.value("width", 0),
+		r.value("height", 0), r.value("frames", 0), r.value("from", 0.0), r.value("fps", 0));
+	std::printf("  %-12s %10s %10s %10s %8s\n", "", "mean", "p95", "max", "at");
+	for (const char* key : { "gpuMs", "gpuRelative", "cpuMs", "particles", "drawCalls", "triangles", "fill", "overdraw" }) {
+		const json& m = r[key];
+		std::printf("  %-12s %10.6g %10.6g %10.6g %6.2f s\n", key, m.value("mean", 0.0), m.value("p95", 0.0), m.value("max", 0.0), m.value("at", 0.0));
+	}
+	for (const char* key : { "textureMB", "modelMB" }) std::printf("  %-12s %10.4g\n", key, r.value(key, 0.0));
+	std::printf("tracks:%26s %10s %10s %10s\n", "GPU ms", "particles", "triangles", "fill");
+	for (const json& t : r["tracks"])
+		std::printf("  %-20s %10.4g %10d %10d %10s\n", t.value("track", "").c_str(), t.value("gpuMsAtWorst", 0.0), t.value("particles", 0),
+			t.value("triangles", 0), t["fill"].is_null() ? "?" : show(t["fill"]).c_str());
+	if (r.contains("fillLeavesOut")) std::printf("fill and overdraw leave out what the GPU solves: %s\n", show(r["fillLeavesOut"]).c_str());
+	if (r.contains("note")) std::printf("note: %s\n", r.value("note", "").c_str());
+	if (!r.contains("budget")) return;
+	std::printf("budget:\n");
+	for (const json& b : r["budget"])
+		std::printf("  %-12s %10.6g of %-10.6g %s\n", b.value("metric", "").c_str(), b.value("value", 0.0), b.value("limit", 0.0),
+			b.value("ok", false) ? "ok" : "OVER");
 }
 
 } // namespace
@@ -316,6 +346,24 @@ int main(int argc, char** argv)
 		tool = "render_video";
 		input = { { "path", args[0] }, { "out", args[1] } };
 		asJson = true;
+	} else if (command == "compare") {
+		if (!need(3)) return bad("compare takes two files and a .png to write");
+		tool = "compare_effects";
+		input = { { "path", args[0] }, { "with", args[1] }, { "out", args[2] } };
+		for (size_t i = 3; i < args.size(); ++i) input["times"].push_back(valueArg(args[i]));
+		asJson = true;
+	} else if (command == "variants") {
+		if (!need(5)) return bad("variants takes a file, a .png to write, a track, a property id and its values");
+		tool = "render_variants";
+		json values = json::array();
+		for (size_t i = 4; i < args.size(); ++i) values.push_back(valueArg(args[i]));
+		input = { { "path", args[0] }, { "out", args[1] }, { "vary", { { "track", trackArg(args[2]) }, { "id", args[3] }, { "values", values } } } };
+		asJson = true;
+	} else if (command == "cost") {
+		if (!need(1) || args.size() % 2 == 0) return bad("cost takes a file, then METRIC LIMIT pairs");
+		tool = "effect_cost";
+		input = { { "path", args[0] } };
+		for (size_t i = 1; i + 1 < args.size(); i += 2) input["budget"][args[i]] = valueArg(args[i + 1]);
 	} else {
 		return bad("unknown command \"" + command + "\"");
 	}
@@ -369,7 +417,10 @@ int main(int argc, char** argv)
 			printProps(result);
 		} else if (command == "get") {
 			std::cout << show(result["properties"][0].value("value", json())) << "\n";
+		} else if (command == "cost") {
+			printCost(result);
 		}
+		if (command == "cost" && !result.value("withinBudget", true)) return 1;
 	} catch (const fx::tool::ToolError& e) {
 		if (asJson && command == "call") std::cout << json{ { "error", e.what() } }.dump(2, ' ', false, json::error_handler_t::replace) << "\n";
 		std::cerr << "fxtool: " << e.what() << "\n";

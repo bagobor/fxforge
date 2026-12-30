@@ -12,6 +12,7 @@
 
 #include "core/assets.h"
 #include "core/audio.h"
+#include "core/cost.h"
 #include "core/inspect.h"
 #include "core/player.h"
 #include "core/serialize.h"
@@ -25,11 +26,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -38,6 +41,7 @@
 namespace fs = std::filesystem;
 using nlohmann::json;
 using fx::inspect::tidy;
+using Clock = std::chrono::steady_clock;
 
 namespace {
 
@@ -56,11 +60,17 @@ void usage()
 		"      --times \"0,0.5,1\"    which times, or\n"
 		"      --count N            N evenly spread frames (default 8)\n"
 		"      --columns N          frames per row (default: a square-ish grid)\n"
+		"  --stills DIR           the frames of a sheet as files, without labels:\n"
+		"                         DIR/still_00.png and on\n"
 		"  --record OUT           a video, played at a fixed frame rate:\n"
 		"                         OUT.mov (built in, with sound), OUT.mp4/.webm/.gif\n"
 		"                         (through ffmpeg), a folder or f_%04d.png (PNG frames)\n"
 		"      --fps N              frames per second (default 30)\n"
 		"      --quality Q          JPEG quality of the .mov, 1..100 (default 92)\n"
+		"  --cost                 play --from for --duration and report, with --json,\n"
+		"                         what it takes: GPU and CPU time, particles, draw\n"
+		"                         calls, triangles, how often sprites cover the picture\n"
+		"      --fps N              frames per second it is played at (default 60)\n"
 		"  --frames N             just draw N frames (a smoke test)\n"
 		"\n"
 		"what to play:\n"
@@ -94,10 +104,12 @@ void usage()
 
 struct Options {
 	std::string effect;
-	std::string screenshot, sheet, record;
+	std::string screenshot, sheet, stills, record;
+	std::string assets;	///< where the effect's files are looked up; its own folder when empty
 	std::vector<float> times;
 	int count = 8, columns = 0;
-	int fps = 30, quality = 92;
+	int fps = 0, quality = 92;	///< 0: 60 for the cost, 30 for a video
+	bool cost = false;
 	int frames = 0;
 	float time = -1.f, from = 0.f, duration = -1.f;
 	int stage = -1;
@@ -115,7 +127,7 @@ struct Options {
 	bool physicsOnCpu = false;
 	bool watch = false, mute = false, jsonOut = false, validation = false;
 
-	bool timed() const { return !screenshot.empty() || !sheet.empty() || !record.empty() || frames > 0; }
+	bool timed() const { return !screenshot.empty() || !sheet.empty() || !stills.empty() || cost || !record.empty() || frames > 0; }
 };
 
 class Player {
@@ -136,7 +148,8 @@ private:
 	bool load(std::string& error);
 	void measureEffect();
 	void frameEffect();
-	bool draw(bool capture);
+	bool draw(bool capture, bool effect = true);
+	bool doCost();
 	bool still(float t, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
 	/// Progress lines; with --json the report says it all.
 	void info(const std::string& line) const
@@ -149,7 +162,9 @@ private:
 		m_errors.push_back(message);
 	}
 	bool doScreenshot();
+	bool sheetFrames(std::vector<fx::SheetFrame>& frames, json& times, json& particles);
 	bool doSheet();
+	bool doStills();
 	bool doRecord();
 	void interactive();
 	void reloadIfChanged();
@@ -171,6 +186,7 @@ private:
 	glm::vec3 m_boundsMin{ -1.f, 0.f, -1.f }, m_boundsMax{ 1.f, 2.f, 1.f };	///< what the effect draws, over its length
 	bool m_grid = true;
 	size_t m_maxParticles = 0;
+	Clock::time_point m_recorded;	///< when the last frame was ready for the GPU
 	json m_outputs = json::array();
 	json m_events = json::array();
 	std::vector<std::string> m_errors;
@@ -207,7 +223,7 @@ bool Player::init(std::string& error)
 	// A sheet's frames are small unless a size was asked for.
 	int width = m_o.width, height = m_o.height;
 	if (width <= 0 || height <= 0) {
-		const bool small = !m_o.sheet.empty();
+		const bool small = !m_o.sheet.empty() || !m_o.stills.empty();
 		width = small ? 480 : 1280;
 		height = small ? 270 : 720;
 	}
@@ -274,7 +290,7 @@ bool Player::init(std::string& error)
 		if (kind == "mov" || kind == "ffmpeg") m_audio.initOffline(48000);
 		else if (!m_o.timed()) m_audio.init();
 	}
-	m_assets.setBaseDir(fx::directoryOf(m_o.effect));
+	m_assets.setBaseDir(m_o.assets.empty() ? fx::directoryOf(m_o.effect) : m_o.assets);
 #ifdef FXFORGE_SAMPLES_DIR
 	m_assets.addSearchPath(FXFORGE_SAMPLES_DIR);
 #endif
@@ -374,12 +390,18 @@ void Player::frameEffect()
 	if (m_o.yawSet) m_camera.yaw = m_o.cameraYaw;
 	if (m_o.pitchSet) m_camera.pitch = m_o.cameraPitch;
 	m_camera.distance /= std::clamp(m_o.zoom, 0.05f, 20.f);
+	// Exactly what the report says, so a run given that camera draws the
+	// same pictures.
+	for (float* v : { &m_camera.target.x, &m_camera.target.y, &m_camera.target.z, &m_camera.distance, &m_camera.yaw, &m_camera.pitch })
+		*v = float(tidy(*v));
 }
 
-bool Player::draw(bool capture)
+/// Draws the effect where the player stands, or with `effect` false only
+/// the scene around it.
+bool Player::draw(bool capture, bool effect)
 {
 	m_list.clear();
-	m_player.collect(m_list);
+	if (effect) m_player.collect(m_list);
 	m_preload.clear();
 	m_player.preloadMeshes(m_preload);
 	m_maxParticles = std::max(m_maxParticles, m_player.particleCount());
@@ -397,6 +419,7 @@ bool Player::draw(bool capture)
 	const glm::vec3 bg = m_effect.previewBackground;
 	m_ctx.beginPass(glm::vec4(bg, 1.f));
 	m_renderer->record(m_ctx.cmd());
+	m_recorded = Clock::now();
 	m_ctx.endFrame(capture);
 	return true;
 }
@@ -427,18 +450,18 @@ bool Player::doScreenshot()
 	return true;
 }
 
-bool Player::doSheet()
+/// Draws every frame of the sheet: the times given, or --count of them
+/// spread over the span.
+bool Player::sheetFrames(std::vector<fx::SheetFrame>& frames, json& times, json& particles)
 {
-	std::vector<float> times = m_o.times;
+	std::vector<float> at = m_o.times;
 	const float span = m_o.duration > 0.f ? m_o.duration : std::max(0.f, m_effect.duration - m_o.from);
-	if (times.empty()) {
+	if (at.empty()) {
 		const int n = std::clamp(m_o.count, 1, 64);
 		for (int i = 0; i < n; ++i)
-			times.push_back(m_o.from + span * (float(i) + 0.5f) / float(n));
+			at.push_back(m_o.from + span * (float(i) + 0.5f) / float(n));
 	}
-	std::vector<fx::SheetFrame> frames;
-	json particles = json::array();
-	for (float t : times) {
+	for (float t : at) {
 		fx::SheetFrame f;
 		if (!still(t, f.rgba, f.width, f.height)) {
 			fail("could not draw the frame at " + std::to_string(t) + " s");
@@ -448,19 +471,49 @@ bool Player::doSheet()
 		std::snprintf(label, sizeof(label), "%.2fs", double(t));
 		f.label = label;
 		frames.push_back(std::move(f));
+		times.push_back(tidy(t));
 		particles.push_back(m_player.particleCount());
 	}
+	return true;
+}
+
+bool Player::doSheet()
+{
+	std::vector<fx::SheetFrame> frames;
+	json times = json::array(), particles = json::array();
+	if (!sheetFrames(frames, times, particles))
+		return false;
 	std::vector<uint8_t> rgba;
 	uint32_t w = 0, h = 0;
 	if (!fx::composeSheet(frames, m_o.columns, rgba, w, h) || !fx::writePng(m_o.sheet, rgba, w, h)) {
 		fail("could not write " + m_o.sheet);
 		return false;
 	}
-	json tidyTimes = json::array();
-	for (float t : times) tidyTimes.push_back(tidy(t));
-	m_outputs.push_back({ { "kind", "sheet" }, { "path", m_o.sheet }, { "times", tidyTimes }, { "width", w }, { "height", h },
-		{ "particles", particles } });
 	info("sheet " + m_o.sheet + " (" + std::to_string(times.size()) + " frames, " + std::to_string(w) + "x" + std::to_string(h) + ")");
+	m_outputs.push_back({ { "kind", "sheet" }, { "path", m_o.sheet }, { "times", std::move(times) }, { "width", w }, { "height", h },
+		{ "particles", std::move(particles) } });
+	return true;
+}
+
+bool Player::doStills()
+{
+	std::vector<fx::SheetFrame> frames;
+	json times = json::array(), particles = json::array(), files = json::array();
+	if (!sheetFrames(frames, times, particles))
+		return false;
+	for (const fx::SheetFrame& f : frames) {
+		char name[32];
+		std::snprintf(name, sizeof(name), "still_%02zu.png", files.size());
+		const std::string path = (fs::path(m_o.stills) / name).string();
+		if (!fx::writePng(path, f.rgba, f.width, f.height)) {
+			fail("could not write " + path);
+			return false;
+		}
+		files.push_back(path);
+	}
+	info("stills " + m_o.stills + " (" + std::to_string(files.size()) + " frames)");
+	m_outputs.push_back({ { "kind", "stills" }, { "path", m_o.stills }, { "files", std::move(files) }, { "times", std::move(times) },
+		{ "width", frames[0].width }, { "height", frames[0].height }, { "particles", std::move(particles) } });
 	return true;
 }
 
@@ -475,7 +528,7 @@ bool Player::doRecord()
 		from = m_effect.stages[size_t(m_o.stage)].start;
 	}
 	const float span = m_o.duration > 0.f ? m_o.duration : std::max(0.f, m_effect.duration - from);
-	const int fps = std::clamp(m_o.fps, 1, 240);
+	const int fps = std::clamp(m_o.fps > 0 ? m_o.fps : 30, 1, 240);
 	const int total = std::max(1, int(std::lround(double(span) * fps)));
 	const float dt = 1.f / float(fps);
 
@@ -657,6 +710,177 @@ void Player::onKey(int key, int action, int mods)
 	}
 }
 
+namespace {
+
+double median(std::vector<double> v)
+{
+	if (v.empty()) return 0.0;
+	std::nth_element(v.begin(), v.begin() + ptrdiff_t(v.size() / 2), v.end());
+	return v[v.size() / 2];
+}
+
+/// {mean, p95, max, at}: `at` is the time of the largest.
+json spread(const std::vector<double>& v, const std::vector<double>& times)
+{
+	std::vector<double> sorted = v;
+	std::sort(sorted.begin(), sorted.end());
+	double sum = 0.0;
+	for (double x : v) sum += x;
+	const size_t top = size_t(std::max_element(v.begin(), v.end()) - v.begin());
+	return { { "mean", tidy(sum / double(v.size())) }, { "p95", tidy(sorted[std::min(v.size() - 1, v.size() * 95 / 100)]) },
+		{ "max", tidy(v[top]) }, { "at", tidy(times[top]) } };
+}
+
+double msSince(Clock::time_point from, Clock::time_point to = Clock::now())
+{
+	return std::chrono::duration<double, std::milli>(to - from).count();
+}
+
+} // namespace
+
+bool Player::doCost()
+{
+	const float span = m_o.duration > 0.f ? m_o.duration : std::max(0.f, m_effect.duration - m_o.from);
+	const int fps = std::clamp(m_o.fps > 0 ? m_o.fps : 60, 1, 240);
+	const int total = std::clamp(int(std::lround(double(span) * fps)), 1, 3600);
+	const float dt = 1.f / float(fps);
+	const size_t n = size_t(total);
+
+	// Before the first timed frame the scene has loaded what it needs and
+	// the GPU has had the work to speed up.
+	m_player.pause();
+	m_player.seek(m_o.from);
+	m_ctx.setTiming(true);
+	for (int i = 0; i < 4; ++i)
+		if (!draw(false)) {
+			fail("could not draw a frame");
+			return false;
+		}
+	for (const auto from = Clock::now(); msSince(from) < 300.0;) draw(false, false);
+
+	// The scene without the effect is timed in turn with it. A GPU runs
+	// slower when it has little to do, by a factor of two and more, and the
+	// scene's own time says how fast it ran at that moment. Whatever else the
+	// machine does only adds time, so the effect plays more than once and
+	// each frame keeps its shortest.
+	std::vector<std::vector<double>> whole, alone;	// of each lap
+	std::vector<double> gpu(n, 1e9), cpu(n, 1e9), particles(n), draws(n), fill(n), overdraw(n), triangles(n), times(n);
+	std::map<uint32_t, fx::TrackCost> tracks;	// the most of each
+	fx::AssetCost files;
+	auto count = [&](size_t f) {
+		fx::FillView view;
+		view.view = m_camera.view();
+		view.fov = m_camera.fov;
+		view.aspect = float(m_ctx.extent().width) / float(m_ctx.extent().height);
+		view.nearZ = m_camera.nearZ;
+		const fx::FrameCost c = fx::frameCost(m_list, view);
+		files.add(m_list, m_assets);
+		times[f] = m_o.from + double(f) * dt;
+		particles[f] = double(m_player.particleCount());
+		draws[f] = double(m_renderer->drawCalls());
+		fill[f] = c.fill;
+		overdraw[f] = c.overdraw;
+		triangles[f] = double(c.triangles);
+		for (const auto& [id, t] : c.tracks) {
+			fx::TrackCost& p = tracks[id];
+			p.fill = std::max(p.fill, t.fill);
+			p.particles = std::max(p.particles, t.particles);
+			p.triangles = std::max(p.triangles, t.triangles);
+			p.fillUnknown = p.fillUnknown || t.fillUnknown;
+		}
+	};
+	bool clock = true;
+	int laps = 0;
+	const auto start = Clock::now();
+	for (; laps < 3 && (laps < 2 || msSince(start) < 5000.0); ++laps) {
+		m_player.seek(m_o.from);
+		draw(false);	// takes what the seek left to do
+		m_player.play();
+		whole.emplace_back(n);
+		alone.emplace_back(n);
+		for (size_t f = 0; f < n; ++f) {
+			const auto began = Clock::now();
+			if (f > 0) m_player.advanceOnce(dt);
+			if (!draw(false)) {
+				fail("could not draw frame " + std::to_string(f));
+				return false;
+			}
+			cpu[f] = std::min(cpu[f], msSince(began, m_recorded));
+			whole.back()[f] = m_ctx.gpuMs();
+			clock = clock && m_ctx.gpuClock();
+			if (laps == 0) count(f);
+			draw(false, false);
+			alone.back()[f] = m_ctx.gpuMs();
+		}
+	}
+	// Every time as it would be at the speed the GPU reached: the scene's
+	// at its shorter times, without the few that are shorter by chance.
+	std::vector<double> sorted;
+	for (const auto& lap : alone) sorted.insert(sorted.end(), lap.begin(), lap.end());
+	std::sort(sorted.begin(), sorted.end());
+	const double scene = sorted[sorted.size() / 5];
+	json lapTimes = json::array();
+	for (int lap = 0; lap < laps; ++lap) {
+		std::vector<double> own(n);
+		for (size_t f = 0; f < n; ++f) {
+			// around the frame, so one that was held up does not count
+			std::vector<double> near;
+			for (size_t k = f >= 3 ? f - 3 : 0; k <= f + 3 && k < n; ++k) near.push_back(alone[size_t(lap)][k]);
+			own[f] = std::max(0.0, whole[size_t(lap)][f] * scene / std::max(median(near), 1e-6) - scene);
+			gpu[f] = std::min(gpu[f], own[f]);
+		}
+		lapTimes.push_back(spread(own, times)["p95"]);
+	}
+
+	std::vector<double> relative(n);
+	for (size_t f = 0; f < n; ++f) relative[f] = gpu[f] / std::max(scene, 1e-6);
+
+	// What each track adds at the frame that takes longest, drawn on its own.
+	const size_t worst = size_t(std::max_element(gpu.begin(), gpu.end()) - gpu.begin());
+	m_player.pause();
+	m_player.seek(float(times[worst]));
+	json perTrack = json::array();
+	const std::vector<uint32_t> solo = m_player.viewSolo();
+	for (const fx::Track& t : m_effect.tracks) {
+		const auto found = tracks.find(t.id);
+		if (found == tracks.end()) continue;
+		const fx::TrackCost& c = found->second;
+		m_player.setViewSolo({ t.id });
+		std::vector<double> with, without;
+		for (int i = 0; i < 10; ++i) {
+			draw(false);
+			if (i >= 2) with.push_back(m_ctx.gpuMs());
+			draw(false, false);
+			if (i >= 2) without.push_back(m_ctx.gpuMs());
+		}
+		json row = { { "track", t.name }, { "gpuMsAtWorst", tidy(std::max(0.0, (median(with) / std::max(median(without), 1e-6) - 1.0) * scene)) }, { "particles", c.particles }, { "fill", tidy(c.fill) },
+			{ "triangles", c.triangles } };
+		if (c.fillUnknown) row["fill"] = nullptr;
+		perTrack.push_back(std::move(row));
+	}
+	m_player.setViewSolo(solo);
+	m_ctx.setTiming(false);
+
+	json unknown = json::array();
+	for (const json& row : perTrack)
+		if (row["fill"].is_null()) unknown.push_back(row["track"]);
+	VkPhysicalDeviceProperties props;
+	vkGetPhysicalDeviceProperties(m_ctx.device().physical, &props);
+	json out = { { "kind", "cost" }, { "gpu", props.deviceName }, { "gpuClock", clock ? "timestamps" : "wait" }, { "width", m_ctx.extent().width },
+		{ "height", m_ctx.extent().height }, { "from", tidy(m_o.from) }, { "seconds", tidy(double(n) * dt) }, { "fps", fps }, { "frames", n },
+		{ "gpuMsOfLaps", std::move(lapTimes) }, { "sceneGpuMs", tidy(scene) }, { "gpuMs", spread(gpu, times) },
+		{ "gpuRelative", spread(relative, times) }, { "cpuMs", spread(cpu, times) },
+		{ "particles", spread(particles, times) }, { "drawCalls", spread(draws, times) }, { "triangles", spread(triangles, times) },
+		{ "fill", spread(fill, times) }, { "overdraw", spread(overdraw, times) },
+		{ "textureMB", tidy(double(files.textureBytes()) / 1048576.0) }, { "modelMB", tidy(double(files.modelBytes()) / 1048576.0) },
+		{ "tracks", std::move(perTrack) } };
+	if (!unknown.empty()) out["fillLeavesOut"] = std::move(unknown);
+	info("cost: " + std::to_string(out["gpuMs"]["p95"].get<double>()) + " ms GPU, " + std::to_string(out["cpuMs"]["p95"].get<double>())
+		+ " ms CPU (95th percentile of " + std::to_string(n) + " frames)");
+	m_outputs.push_back(std::move(out));
+	return true;
+}
+
 int Player::run()
 {
 	std::string error;
@@ -668,7 +892,9 @@ int Player::run()
 	} else {
 		if (!m_o.screenshot.empty()) ok = doScreenshot() && ok;
 		if (!m_o.sheet.empty()) ok = doSheet() && ok;
+		if (!m_o.stills.empty()) ok = doStills() && ok;
 		if (!m_o.record.empty()) ok = doRecord() && ok;
+		if (m_o.cost) ok = doCost() && ok;
 		if (m_o.frames > 0) {
 			m_player.seek(std::max(m_o.time, 0.f));
 			m_player.play();
@@ -745,7 +971,9 @@ int main(int argc, char** argv)
 			return 0;
 		} else if (a == "--screenshot") o.screenshot = next();
 		else if (a == "--sheet") o.sheet = next();
+		else if (a == "--stills") o.stills = next();
 		else if (a == "--record") o.record = next();
+		else if (a == "--assets") o.assets = next();
 		else if (a == "--times") {
 			std::stringstream in(next());
 			std::string item;
@@ -793,6 +1021,7 @@ int main(int argc, char** argv)
 			o.physicsOnCpu = where == "cpu";
 		} else if (a == "--watch") o.watch = true;
 		else if (a == "--mute") o.mute = true;
+		else if (a == "--cost") o.cost = true;
 		else if (a == "--json") o.jsonOut = true;
 		else if (a == "--validation") o.validation = true;
 		else if (!a.empty() && a[0] == '-') return bad("unknown option " + a);
@@ -802,10 +1031,10 @@ int main(int argc, char** argv)
 	if (o.effect.empty())
 		return bad("no effect file given");
 	if (o.headless && !o.timed())
-		return bad("--headless needs an output: --screenshot, --sheet, --record or --frames");
+		return bad("--headless needs an output: --screenshot, --sheet, --stills, --record, --cost or --frames");
 	if (!o.record.empty() && fx::VideoWriter::kindOf(o.record).empty())
 		return bad("--record takes .mov, .mp4, .webm, .mkv, .gif, a folder/ or frame_%04d.png");
-	if (o.fps < 1 || o.fps > 240)
+	if (o.fps < 0 || o.fps > 240)
 		return bad("--fps takes 1 to 240");
 	if (o.quality < 1 || o.quality > 100)
 		return bad("--quality takes 1 to 100");

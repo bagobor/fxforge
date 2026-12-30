@@ -43,6 +43,15 @@ public:
 	/// readPixels() after this returns.
 	void endFrame(bool capture = false);
 
+	/// Has endFrame wait for the GPU and take the time of each frame, for
+	/// measuring; frames no longer overlap.
+	void setTiming(bool on);
+	/// Milliseconds the GPU spent on the last frame.
+	double gpuMs() const { return m_gpuMs; }
+	/// Whether that came from the GPU's own clock. Otherwise it is the time
+	/// from handing the frame over to its end, which counts the way there.
+	bool gpuClock() const { return m_gpuClock; }
+
 	VkCommandBuffer cmd() const { return m_frames[m_frame].cmd; }
 	uint32_t frameIndex() const { return m_frame; }
 	VkExtent2D extent() const { return m_extent; }
@@ -119,6 +128,12 @@ private:
 	uint32_t m_image = 0;
 	bool m_inFrame = false;
 	bool m_inPass = false;
+
+	bool m_timing = false;
+	VkQueryPool m_timestamps = VK_NULL_HANDLE;	///< null where the GPU has no clock to read
+	double m_timestampMs = 0.0;	///< of one tick
+	double m_gpuMs = 0.0;
+	bool m_gpuClock = false;
 
 	Buffer m_readback;
 	uint32_t m_readbackW = 0, m_readbackH = 0;

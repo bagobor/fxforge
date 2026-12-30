@@ -401,6 +401,88 @@ bool setProperty(Effect& effect, Track* track, const std::string& id, const json
 	return setProperty(*p, value, error);
 }
 
+namespace {
+
+json changedProperties(const json& a, const json& b)
+{
+	std::map<std::string, json> before, after;
+	std::vector<std::string> ids;	// in the order the inspector shows them
+	for (const json& p : a) {
+		ids.push_back(p["id"]);
+		before[ids.back()] = p.value("value", json());
+	}
+	for (const json& p : b) {
+		const std::string id = p["id"];
+		if (!before.count(id)) ids.push_back(id);
+		after[id] = p.value("value", json());
+	}
+	json out = json::array();
+	for (const std::string& id : ids) {
+		const auto l = before.find(id), r = after.find(id);
+		const json from = l == before.end() ? json() : l->second, to = r == after.end() ? json() : r->second;
+		if (from != to) out.push_back({ { "id", id }, { "a", from }, { "b", to } });
+	}
+	return out;
+}
+
+} // namespace
+
+json difference(const Effect& before, const Effect& after)
+{
+	Effect a = before, b = after;	// the property lists point into them
+	json out = json::object();
+
+	// the stages are properties too, but by index: one added at the front
+	// would read as a change of all of them
+	auto own = [](Effect& e) {
+		json kept = json::array();
+		for (json& p : describeProperties(e, nullptr))
+			if (p["id"].get<std::string>().rfind("stage", 0) != 0) kept.push_back(std::move(p));
+		return kept;
+	};
+	if (json changes = changedProperties(own(a), own(b)); !changes.empty()) out["effect"] = std::move(changes);
+	if (a.stages != b.stages) out["stages"] = { { "a", describeEffect(a)["stages"] }, { "b", describeEffect(b)["stages"] } };
+
+	std::vector<Track*> partner(a.tracks.size(), nullptr);
+	std::set<const Track*> taken;
+	auto pair = [&](auto&& same) {
+		for (size_t i = 0; i < a.tracks.size(); ++i) {
+			if (partner[i]) continue;
+			for (Track& t : b.tracks) {
+				if (taken.count(&t) || t.type() != a.tracks[i].type() || !same(a.tracks[i], t)) continue;
+				partner[i] = &t;
+				taken.insert(&t);
+				break;
+			}
+		}
+	};
+	pair([](const Track& l, const Track& r) { return l.id == r.id && l.name == r.name; });
+	pair([](const Track& l, const Track& r) { return l.name == r.name; });
+	pair([](const Track& l, const Track& r) { return l.id == r.id; });
+
+	json tracks = json::array(), onlyA = json::array(), onlyB = json::array();
+	for (size_t i = 0; i < a.tracks.size(); ++i) {
+		if (!partner[i]) {
+			onlyA.push_back(a.tracks[i].name);
+			continue;
+		}
+		json row = json::object();
+		if (json changes = changedProperties(describeProperties(a, &a.tracks[i]), describeProperties(b, partner[i])); !changes.empty())
+			row["changes"] = std::move(changes);
+		if (const auto* l = a.tracks[i].as<EventTrackData>(); l && l->events != partner[i]->as<EventTrackData>()->events)
+			row["events"] = { { "a", trackDetail(a.tracks[i])["events"] }, { "b", trackDetail(*partner[i])["events"] } };
+		if (row.empty()) continue;
+		row["track"] = a.tracks[i].name;
+		tracks.push_back(std::move(row));
+	}
+	for (const Track& t : b.tracks)
+		if (!taken.count(&t)) onlyB.push_back(t.name);
+	if (!tracks.empty()) out["tracks"] = std::move(tracks);
+	if (!onlyA.empty()) out["onlyInA"] = std::move(onlyA);
+	if (!onlyB.empty()) out["onlyInB"] = std::move(onlyB);
+	return out;
+}
+
 json schema()
 {
 	json out;

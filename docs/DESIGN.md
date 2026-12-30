@@ -409,6 +409,17 @@ with no window, by a script or an AI agent, and still be seen.
   and back, so a new property shows up in the tools with no further work. Drawing tools run
   `fxplay --headless --json` as a child process, started without a shell, which keeps the GPU
   out of the server.
+- **Study tools** (`src/tool/study_tools.cpp`): compare, variants and cost. The player draws the
+  stills into a scratch folder and `src/core/picture.*` compares them on the CPU. Frames of the
+  second effect use the first one's camera, or a change that moves the bounds would move the
+  whole picture.
+- **Cost** (`fxplay --cost`): the GPU slows its clock when it has little to do, and an effect
+  that needs 2 ms at full clock can measure 6. Each frame is therefore drawn twice, with the
+  effect and without, and the time of the bare scene around that frame says how fast the GPU
+  ran. Times are scaled to the speed the run reached, the bare scene is taken off, and each frame keeps
+  its shortest of two or three laps. Fill and overdraw (`src/core/cost.*`) are computed from the
+  render list on a 96 by 54 grid, so they need no GPU and repeat exactly. They count a
+  sprite's whole square, since the GPU shades the transparent corners too.
 
 ## Godot export
 

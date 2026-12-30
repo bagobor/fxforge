@@ -74,15 +74,15 @@ private:
 struct SheetFrame {
 	std::vector<uint8_t> rgba;
 	uint32_t width = 0, height = 0;
-	std::string label;	///< drawn in the corner; digits and ".s:-x " only
+	std::string label;	///< drawn in the corner, cut to the frame's width; see drawLabel
 };
 
 /// Tiles frames of one size, row by row, `columns` to a row (0 = a square-ish
 /// grid), with a thin gap and each frame's label.
 bool composeSheet(const std::vector<SheetFrame>& frames, int columns, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
 
-/// Draws a label (digits and ".s:-x ") on a dark plate with its top left
-/// corner at x, y.
+/// Draws a label on a dark plate with its top left corner at x, y. It has
+/// letters, digits and ".:-_+=/%,#()[]"; anything else leaves a gap.
 void drawLabel(std::vector<uint8_t>& rgba, uint32_t width, uint32_t height, int x, int y, const std::string& text, int scale = 2);
 
 } // namespace fx

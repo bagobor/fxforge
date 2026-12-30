@@ -125,6 +125,22 @@ def main(editors, logs):
     check(picture(a) == whole, "A2 undo brings the first picture back")
     call("editor_action", action="redo", **a)
     check(picture(a) == edited, "A2 redo brings the edited one back")
+
+    # tracks, stages and events change in the open window too, a whole edit one step
+    before_tracks = call("editor_state", **a)["tracks"]
+    added = edit(a, "a second burst",
+                 {"op": "track.duplicate", "trackId": ids["crystals"], "name": "more crystals", "as": "copy"},
+                 value("copy", "track.position", [1.5, 1, 0]),
+                 {"op": "track.add", "type": "events", "name": "cues", "as": "cues"},
+                 {"op": "events.set", "trackId": "cues", "events": [{"time": 0.5, "name": "hit"}]},
+                 {"op": "stages.set", "stages": [{"name": "all", "start": 0}]})["added"]
+    tracks = {t["name"]: t["id"] for t in call("editor_state", **a)["tracks"]}
+    check(sorted(t["id"] for t in added) == sorted([tracks["more crystals"], tracks["cues"]]),
+          "tracks are added to the open window, and the answer names them")
+    check(picture(a) != edited, "the new track shows at once")
+    call("editor_action", action="undo", **a)
+    check(call("editor_state", **a)["tracks"] == before_tracks and picture(a) == edited,
+          "one undo takes the tracks, events and stages back")
     check(refusal("editor_apply", expectedRevision=start, undoLabel="late", ops=[value(ids["crystals"],
           "mesh.emissive", 2)], **a) == "revision_conflict", "A2 a stale revision conflicts")
     revision = call("editor_state", **a)["revision"]

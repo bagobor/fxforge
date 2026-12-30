@@ -43,6 +43,7 @@ struct StreamedParticles {
 	std::shared_ptr<SolverStream> stream;
 	EmitterParams emitter;		///< what they are made of and how they look over their life
 	glm::mat4 world{ 1.f };		///< from the effect's space, which they are solved in
+	size_t count = 0;			///< how many are alive
 };
 
 /// The particles of one track, with everything a renderer needs to draw them.
