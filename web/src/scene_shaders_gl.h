@@ -335,16 +335,26 @@ vec3 shadeSurface(vec3 base, vec3 n, vec3 v, float occlusion, float rough, float
 	float d = nh * nh * (a * a - 1.0) + 1.0;
 	float k = 0.5 * a;
 	float glint = a * a / (3.14159 * d * d) / (4.0 * mix(nv, 1.0, k) * mix(max(nl, 1e-3), 1.0, k));
-	vec3 fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+	vec3 fh = f0 + (1.0 - f0) * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
 	vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(max(1.0 - nv, 0.0), 5.0);
 	vec3 shine = fh * min(glint, 60.0) * nl * 2.0
 		+ fr * mirrored(reflect(-v, n), rough) * occlusion * mix(1.0, 0.35, rough);
 	return toDisplay(toLinear(diffuse) + shine);
 }
 
-float reliefDepth(vec2 uv, vec2 inset) {
+// Half a texel of a picture, over the tile: sampling closer to the tile's border
+// would mix in the next tile. A decal's picture and maps differ in size.
+vec2 borderOf(sampler2D picture) {
+	return 0.5 / (vec2(textureSize(picture, 0)) * decalTile().zw);
+}
+
+vec2 inTile(vec2 uv, vec2 border) {
 	vec4 tile = decalTile();
-	return 1.0 - textureLod(reliefTex, tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw, 0.0).a;
+	return tile.xy + clamp(uv, border, 1.0 - border) * tile.zw;
+}
+
+float reliefDepth(vec2 uv, vec2 border) {
+	return 1.0 - textureLod(reliefTex, inTile(uv, border), 0.0).a;
 }
 
 vec2 slide(vec3 dir, vec3 n) {
@@ -357,7 +367,6 @@ void main() {
 	vec4 row1 = decalRow(1);
 	vec4 row2 = decalRow(2);
 	vec4 params = decalParams();
-	vec4 tile = decalTile();
 	vec4 shape = decalSurface();
 	vec4 world = vec4(vWorld, 1.0);
 	vec3 p = vec3(dot(row0, world), dot(row1, world), dot(row2, world));
@@ -377,7 +386,7 @@ void main() {
 	float facing = dot(n, normalize(row1.xyz));
 	float fade = smoothstep(params.w - 0.1, params.w, facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
 
-	vec2 inset = 0.5 / (vec2(textureSize(baseTex, 0)) * tile.zw);
+	vec2 reliefBorder = borderOf(reliefTex);
 	vec2 uv = p.xz + 0.5;	// the texture's top is -Z
 
 	// Depth: follow the view ray down into the relief to where it lands, then
@@ -389,32 +398,34 @@ void main() {
 		float stride = 1.0 / float(steps);
 		float at = 0.0;
 		for (int s = 0; s < steps; ++s) {
-			if (reliefDepth(uv + whole * at, inset) <= at) { break; }
+			if (reliefDepth(uv + whole * at, reliefBorder) <= at) { break; }
 			at += stride;
 		}
 		// it went under within the last step: halve that down
 		float above = max(at - stride, 0.0);
 		for (int s = 0; s < 5; ++s) {
 			float mid = 0.5 * (above + at);
-			if (reliefDepth(uv + whole * mid, inset) > mid) { above = mid; } else { at = mid; }
+			if (reliefDepth(uv + whole * mid, reliefBorder) > mid) { above = mid; } else { at = mid; }
 		}
 		uv += whole * at;
+		// The view left the tile under the surface: the decal ends here, or its
+		// border would be drawn out.
+		if (any(greaterThan(abs(uv - 0.5), vec2(0.5)))) { discard; }
 		if (lit) {
 			vec2 up = slide(normalize(cam.lightDir.xyz), n) * shape.y;
 			float block = 0.0;
 			for (int s = 1; s <= 10; ++s) {
 				float rise = at * float(s) / 10.0;
-				float gap = (at - rise) - reliefDepth(uv + up * rise, inset);
+				float gap = (at - rise) - reliefDepth(uv + up * rise, reliefBorder);
 				block = max(block, gap / (0.15 + rise));
 			}
 			open = 1.0 - clamp(block * 2.5, 0.0, 1.0);
 		}
 	}
 
-	uv = tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw;
-	vec4 t = textureLod(baseTex, uv, 0.0);
+	vec4 t = textureLod(baseTex, inTile(uv, borderOf(baseTex)), 0.0);
 	vec4 surface = vec4(1.0, 1.0, 0.0, 1.0);
-	if (hasSurface) { surface = textureLod(surfaceTex, uv, 0.0); }
+	if (hasSurface) { surface = textureLod(surfaceTex, inTile(uv, borderOf(surfaceTex)), 0.0); }
 	float left = eroded(t.a * surface.a, params.y, params.z);
 	t.a *= left;
 	vec4 c = t * decalColor();
@@ -423,7 +434,7 @@ void main() {
 		if (hasRelief || hasSurface || rough < 1.0) {
 			vec3 bent = n;
 			if (hasRelief) {
-				vec3 m = textureLod(reliefTex, uv, 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+				vec3 m = textureLod(reliefTex, inTile(uv, reliefBorder), 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
 				vec3 right = row0.xyz - n * dot(row0.xyz, n);
 				vec3 top = n * dot(row2.xyz, n) - row2.xyz;
 				bent = normalize(right / max(length(right), 1e-6) * m.x * shape.x
@@ -435,7 +446,7 @@ void main() {
 		}
 	}
 	vec3 glow = vec3(0.0);
-	if (glows) { glow = textureLod(glowTex, uv, 0.0).rgb * shape.w; }
+	if (glows) { glow = textureLod(glowTex, inTile(uv, borderOf(glowTex)), 0.0).rgb * shape.w; }
 	c.a *= fade;
 	// Over paint the glow adds light of its own, where the picture is clear
 	// too. The other modes have one colour, and it joins that.

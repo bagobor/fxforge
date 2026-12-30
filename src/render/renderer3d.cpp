@@ -11,6 +11,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -671,9 +672,30 @@ Renderer3D::GpuTexture* Renderer3D::particleTexture(const std::string& name, Ass
 	return t ? t : m_white.get();
 }
 
+/// Makes room in m_decalMaps for the combinations of maps that `decals` need:
+/// an editing session goes through more than the pool holds.
+void Renderer3D::keepDecalMaps(const std::vector<DecalDraw>& decals)
+{
+	std::set<DecalMapNames> wanted;
+	for (const DecalDraw& d : decals) wanted.insert({ d.reliefMap, d.surfaceMap, d.glowMap });
+	const size_t missing = size_t(std::count_if(wanted.begin(), wanted.end(),
+		[&](const DecalMapNames& names) { return !m_decalMaps.count(names); }));
+	if (!missing || m_decalMaps.size() + missing <= kMaxDecalMapSets)
+		return;
+	m_ctx->waitIdle();
+	for (auto it = m_decalMaps.begin(); it != m_decalMaps.end();) {
+		if (wanted.count(it->first)) {
+			++it;
+			continue;
+		}
+		vkFreeDescriptorSets(m_dev.device, m_pool, 1, &it->second);
+		it = m_decalMaps.erase(it);
+	}
+}
+
 VkDescriptorSet Renderer3D::decalMaps(const DecalDraw& d, AssetCache& assets)
 {
-	const std::array<std::string, 3> key{ d.reliefMap, d.surfaceMap, d.glowMap };
+	const DecalMapNames key{ d.reliefMap, d.surfaceMap, d.glowMap };
 	if (const auto it = m_decalMaps.find(key); it != m_decalMaps.end())
 		return it->second;
 	VkDescriptorSet set = VK_NULL_HANDLE;
@@ -1104,6 +1126,7 @@ void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
 		m_ctx->waitIdle();
 		ensure(f.decals, f.decalsCapacity, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 	}
+	keepDecalMaps(list.decals);
 	DecalInstance* inst = static_cast<DecalInstance*>(f.decals.mapped);
 	// Another renderer's ground ends somewhere; without one it goes on.
 	const float half = frame.groundDepth > 0.f ? frame.groundDepth : 1e6f;

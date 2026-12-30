@@ -357,7 +357,8 @@ float3 mirrored(float3 r, float rough)
     float2 ceiling = r.xz / max(r.y, 0.05);
     float2 from = abs(frac(ceiling * float2(0.62, 0.34) + float2(0.8, 0.1)) - 0.5);
     float soft = 0.05 + 0.4 * rough;
-    float lamps = smoothstep(0.10 + soft, 0.10 - soft, from.x) * smoothstep(0.36 + soft, 0.36 - soft, from.y);
+    // 1 - smoothstep: its edges must rise, or SPIR-V leaves the result open
+    float lamps = (1.0 - smoothstep(0.10 - soft, 0.10 + soft, from.x)) * (1.0 - smoothstep(0.36 - soft, 0.36 + soft, from.y));
     return c + float3(3.0, 3.3, 3.7) * lerp(lamps, 0.25, rough) * smoothstep(0.08, 0.4, r.y) * (1.0 - rough);
 }
 
@@ -381,18 +382,30 @@ float3 shadeSurface(float3 base, float3 n, float3 v, float occlusion, float roug
     float d = nh * nh * (a * a - 1.0) + 1.0;
     float k = 0.5 * a;
     float glint = a * a / (3.14159 * d * d) / (4.0 * lerp(nv, 1.0, k) * lerp(max(nl, 1e-3), 1.0, k));
-    float3 fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    // (the dot of two unit vectors may round above 1, and pow() then gives NaN)
+    float3 fh = f0 + (1.0 - f0) * pow(saturate(1.0 - dot(v, h)), 5.0);
     // the room; a rough surface scatters most of it
-    float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
     float3 shine = fh * min(glint, 60.0) * nl * 2.0
         + fr * mirrored(reflect(-v, n), rough) * occlusion * lerp(1.0, 0.35, rough);
     return toDisplay(toLinear(diffuse) + shine);
 }
 
-// Depth under the surface, 0 .. 1, at `uv` of a decal's tile.
-float reliefDepth(DecalOut i, float2 uv, float2 inset, float2 gx, float2 gy)
+// Half a texel of a picture, over the tile: sampling closer to the tile's border
+// would mix in the next tile. A decal's picture and maps differ in size.
+float2 borderOf(Sampler2D picture, float4 tile)
 {
-    return 1.0 - reliefTex.SampleGrad(i.tile.xy + clamp(uv, inset, 1.0 - inset) * i.tile.zw, gx, gy).a;
+    float w, h;
+    picture.GetDimensions(w, h);
+    return 0.5 / (float2(w, h) * tile.zw);
+}
+
+float2 inTile(float2 uv, float4 tile, float2 border) { return tile.xy + clamp(uv, border, 1.0 - border) * tile.zw; }
+
+// Depth under the surface, 0 .. 1, at `uv` of a decal's tile.
+float reliefDepth(DecalOut i, float2 uv, float2 border, float2 gx, float2 gy)
+{
+    return 1.0 - reliefTex.SampleGrad(inTile(uv, i.tile, border), gx, gy).a;
 }
 
 // How a step along `dir` moves over the tile while it goes one metre down (or
@@ -428,10 +441,8 @@ float4 decalFS(DecalOut i) : SV_Target
     // ... and the box's top and bottom end softly.
     fade *= 1.0 - smoothstep(0.4, 0.5, abs(p.y));
 
-    float w, h;
-    baseTex.GetDimensions(w, h);
-    float2 inset = 0.5 / (float2(w, h) * i.tile.zw);
     float2 uv = p.xz + 0.5;  // the texture's top is -Z
+    float2 reliefBorder = borderOf(reliefTex, i.tile);
 
     // Depth: follow the view ray down into the relief to where it lands, then
     // look from there to the light.
@@ -441,32 +452,36 @@ float4 decalFS(DecalOut i) : SV_Target
         int steps = int(lerp(40.0, 14.0, saturate(dot(n, v))));
         float stride = 1.0 / float(steps);
         float at = 0.0;
-        for (int s = 0; s < steps && reliefDepth(i, uv + whole * at, inset, gx, gy) > at; ++s)
+        for (int s = 0; s < steps && reliefDepth(i, uv + whole * at, reliefBorder, gx, gy) > at; ++s)
             at += stride;
         // it went under within the last step: halve that down
         float above = max(at - stride, 0.0);
         for (int s = 0; s < 5; ++s) {
             float mid = 0.5 * (above + at);
-            if (reliefDepth(i, uv + whole * mid, inset, gx, gy) > mid) above = mid;
+            if (reliefDepth(i, uv + whole * mid, reliefBorder, gx, gy) > mid) above = mid;
             else at = mid;
         }
         uv += whole * at;
+        // The view left the tile under the surface: the decal ends here, or its
+        // border would be drawn out.
+        if (any(abs(uv - 0.5) > float2(0.5)))
+            discard;
         if ((packed & DECAL_LIT) != 0) {
             float3 l = normalize(cam.lightDir.xyz);
             float2 up = slide(i, l, n) * i.surface.y;
             float block = 0.0;
             for (int s = 1; s <= 10; ++s) {
                 float rise = at * float(s) / 10.0;
-                float gap = (at - rise) - reliefDepth(i, uv + up * rise, inset, gx, gy);
+                float gap = (at - rise) - reliefDepth(i, uv + up * rise, reliefBorder, gx, gy);
                 block = max(block, gap / (0.15 + rise));
             }
             open = 1.0 - saturate(block * 2.5);
         }
     }
 
-    uv = i.tile.xy + clamp(uv, inset, 1.0 - inset) * i.tile.zw;
-    float4 t = baseTex.SampleGrad(uv, gx, gy);
-    float4 surface = (packed & DECAL_SURFACE) != 0 ? surfaceTex.SampleGrad(uv, gx, gy) : float4(1.0, 1.0, 0.0, 1.0);
+    float4 t = baseTex.SampleGrad(inTile(uv, i.tile, borderOf(baseTex, i.tile)), gx, gy);
+    float4 surface = (packed & DECAL_SURFACE) != 0
+        ? surfaceTex.SampleGrad(inTile(uv, i.tile, borderOf(surfaceTex, i.tile)), gx, gy) : float4(1.0, 1.0, 0.0, 1.0);
     float left = eroded(t.a * surface.a, i.params.y, i.params.z);
     t.a *= left;
     float4 c = t * i.color;
@@ -475,7 +490,7 @@ float4 decalFS(DecalOut i) : SV_Target
         if ((packed & (DECAL_RELIEF | DECAL_SURFACE)) != 0 || rough < 1.0) {
             float3 bent = n;
             if (hasRelief) {
-                float3 m = reliefTex.SampleGrad(uv, gx, gy).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+                float3 m = reliefTex.SampleGrad(inTile(uv, i.tile, reliefBorder), gx, gy).rgb * (255.0 / 127.0) - 128.0 / 127.0;
                 float3 right = i.row0.xyz - n * dot(i.row0.xyz, n);
                 float3 top = n * dot(i.row2.xyz, n) - i.row2.xyz;
                 bent = right / max(length(right), 1e-6) * m.x * i.surface.x
@@ -487,7 +502,8 @@ float4 decalFS(DecalOut i) : SV_Target
             c.rgb = shade(c.rgb, n, v, 0.0);
         }
     }
-    float3 glow = (packed & DECAL_GLOW) != 0 ? glowTex.SampleGrad(uv, gx, gy).rgb * i.surface.w : float3(0.0);
+    float3 glow = (packed & DECAL_GLOW) != 0
+        ? glowTex.SampleGrad(inTile(uv, i.tile, borderOf(glowTex, i.tile)), gx, gy).rgb * i.surface.w : float3(0.0);
     c.a *= fade;
     // Over paint the glow adds light of its own, where the picture is clear
     // too. The other modes have one colour, and it joins that.

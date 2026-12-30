@@ -13,6 +13,7 @@
 #include "render/gpu_particles.h"
 #include "render/vk_context.h"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -219,6 +220,8 @@ private:
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
 	GpuTexture* particleTexture(const std::string& name, AssetCache& assets);
 	/// The set holding a decal's relief, surface and glow maps, white for none.
+	using DecalMapNames = std::array<std::string, 3>;	///< relief, surface, glow
+	void keepDecalMaps(const std::vector<DecalDraw>& decals);
 	VkDescriptorSet decalMaps(const DecalDraw& d, AssetCache& assets);
 	GpuModel* model(const std::shared_ptr<const Model>& m);
 	void ensure(vk::Buffer& buf, size_t& capacity, size_t bytes, VkBufferUsageFlags usage);
@@ -263,7 +266,7 @@ private:
 	std::unique_ptr<GpuTexture> m_white;
 	vk::Buffer m_quadVertices, m_quadIndices;	///< a unit square on XZ: the ground under a decal
 	std::map<std::string, std::unique_ptr<GpuTexture>> m_particleTextures;
-	std::map<std::array<std::string, 3>, VkDescriptorSet> m_decalMaps;	///< by the names of the maps
+	std::map<DecalMapNames, VkDescriptorSet> m_decalMaps;
 	std::map<const Model*, std::unique_ptr<GpuModel>> m_models;
 	uint64_t m_assetGeneration = 0;
 	FrameData m_frames[vk::Context::kFramesInFlight];

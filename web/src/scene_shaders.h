@@ -307,16 +307,26 @@ fn shadeSurface(base: vec3f, n: vec3f, v: vec3f, occlusion: f32, rough: f32, met
 	let d = nh * nh * (a * a - 1.0) + 1.0;
 	let k = 0.5 * a;
 	let glint = a * a / (3.14159 * d * d) / (4.0 * mix(nv, 1.0, k) * mix(max(nl, 1e-3), 1.0, k));
-	let fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+	let fh = f0 + (1.0 - f0) * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
 	let fr = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(max(1.0 - nv, 0.0), 5.0);
 	let shine = fh * min(glint, 60.0) * nl * 2.0
 		+ fr * mirrored(reflect(-v, n), rough) * occlusion * mix(1.0, 0.35, rough);
 	return toDisplay(toLinear(diffuse) + shine);
 }
 
-fn reliefDepth(uv: vec2f, inset: vec2f) -> f32 {
+// Half a texel of a picture, over the tile: sampling closer to the tile's border
+// would mix in the next tile. A decal's picture and maps differ in size.
+fn borderOf(picture: texture_2d<f32>) -> vec2f {
+	return 0.5 / (vec2f(textureDimensions(picture)) * decalTile().zw);
+}
+
+fn inTile(uv: vec2f, border: vec2f) -> vec2f {
 	let tile = decalTile();
-	return 1.0 - textureSampleLevel(reliefTex, baseSampler, tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw, 0.0).a;
+	return tile.xy + clamp(uv, border, 1.0 - border) * tile.zw;
+}
+
+fn reliefDepth(uv: vec2f, border: vec2f) -> f32 {
+	return 1.0 - textureSampleLevel(reliefTex, baseSampler, inTile(uv, border), 0.0).a;
 }
 
 fn slide(dir: vec3f, n: vec3f) -> vec2f {
@@ -329,7 +339,6 @@ fn slide(dir: vec3f, n: vec3f) -> vec2f {
 	let row1 = decalRow(1);
 	let row2 = decalRow(2);
 	let params = decalParams();
-	let tile = decalTile();
 	let shape = decalSurface();
 	let world = vec4f(i.world, 1.0);
 	let p = vec3f(dot(row0, world), dot(row1, world), dot(row2, world));
@@ -349,7 +358,7 @@ fn slide(dir: vec3f, n: vec3f) -> vec2f {
 	let facing = dot(n, normalize(row1.xyz));
 	let fade = smoothstep(params.w - 0.1, params.w, facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
 
-	let inset = 0.5 / (vec2f(textureDimensions(baseTex)) * tile.zw);
+	let reliefBorder = borderOf(reliefTex);
 	var uv = p.xz + 0.5;	// the texture's top is -Z
 
 	// Depth: follow the view ray down into the relief to where it lands, then
@@ -361,32 +370,34 @@ fn slide(dir: vec3f, n: vec3f) -> vec2f {
 		let stride = 1.0 / f32(steps);
 		var at = 0.0;
 		for (var s = 0; s < steps; s++) {
-			if (reliefDepth(uv + whole * at, inset) <= at) { break; }
+			if (reliefDepth(uv + whole * at, reliefBorder) <= at) { break; }
 			at += stride;
 		}
 		// it went under within the last step: halve that down
 		var above = max(at - stride, 0.0);
 		for (var s = 0; s < 5; s++) {
 			let mid = 0.5 * (above + at);
-			if (reliefDepth(uv + whole * mid, inset) > mid) { above = mid; } else { at = mid; }
+			if (reliefDepth(uv + whole * mid, reliefBorder) > mid) { above = mid; } else { at = mid; }
 		}
 		uv += whole * at;
+		// The view left the tile under the surface: the decal ends here, or its
+		// border would be drawn out.
+		if (any(abs(uv - 0.5) > vec2f(0.5))) { discard; }
 		if (lit) {
 			let up = slide(normalize(cam.lightDir.xyz), n) * shape.y;
 			var block = 0.0;
 			for (var s = 1; s <= 10; s++) {
 				let rise = at * f32(s) / 10.0;
-				let gap = (at - rise) - reliefDepth(uv + up * rise, inset);
+				let gap = (at - rise) - reliefDepth(uv + up * rise, reliefBorder);
 				block = max(block, gap / (0.15 + rise));
 			}
 			open = 1.0 - clamp(block * 2.5, 0.0, 1.0);
 		}
 	}
 
-	uv = tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw;
-	var t = textureSampleLevel(baseTex, baseSampler, uv, 0.0);
+	var t = textureSampleLevel(baseTex, baseSampler, inTile(uv, borderOf(baseTex)), 0.0);
 	var surface = vec4f(1.0, 1.0, 0.0, 1.0);
-	if (hasSurface) { surface = textureSampleLevel(surfaceTex, baseSampler, uv, 0.0); }
+	if (hasSurface) { surface = textureSampleLevel(surfaceTex, baseSampler, inTile(uv, borderOf(surfaceTex)), 0.0); }
 	let left = eroded(t.a * surface.a, params.y, params.z);
 	t.a *= left;
 	var c = t * decalColor();
@@ -395,7 +406,7 @@ fn slide(dir: vec3f, n: vec3f) -> vec2f {
 		if (hasRelief || hasSurface || rough < 1.0) {
 			var bent = n;
 			if (hasRelief) {
-				let m = textureSampleLevel(reliefTex, baseSampler, uv, 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+				let m = textureSampleLevel(reliefTex, baseSampler, inTile(uv, reliefBorder), 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
 				let right = row0.xyz - n * dot(row0.xyz, n);
 				let top = n * dot(row2.xyz, n) - row2.xyz;
 				bent = normalize(right / max(length(right), 1e-6) * m.x * shape.x
@@ -407,7 +418,7 @@ fn slide(dir: vec3f, n: vec3f) -> vec2f {
 		}
 	}
 	var glow = vec3f(0.0);
-	if (glows) { glow = textureSampleLevel(glowTex, baseSampler, uv, 0.0).rgb * shape.w; }
+	if (glows) { glow = textureSampleLevel(glowTex, baseSampler, inTile(uv, borderOf(glowTex)), 0.0).rgb * shape.w; }
 	c.a *= fade;
 	// Over paint the glow adds light of its own, where the picture is clear
 	// too. The other modes have one colour, and it joins that.
