@@ -15,6 +15,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -308,6 +309,25 @@ void GuiHost::resize(int width, int height)
 	gui::event e{};
 	e.type = gui::event_viewport_resize;
 	m_system->handle_event(e);
+}
+
+bool GuiHost::setPixelScale(float scale)
+{
+	constexpr int kScaleRestFrames = 12;
+	m_scaleHeld = scale == m_wantedScale ? m_scaleHeld + 1 : 0;
+	m_wantedScale = scale;
+	if (scale == m_pixelScale)
+		return true;
+	// At a fractional density the framebuffer is rounded to a whole pixel, so
+	// the ratio moves a little with every resize. Glyphs made for the old
+	// ratio come out unevenly spaced, but making them again on every frame of
+	// a drag stalls it: wait until the window rests.
+	const bool rounding = std::abs(scale - m_pixelScale) * float(m_width) < 2.f;
+	if (rounding && m_scaleHeld < kScaleRestFrames)
+		return false;
+	m_pixelScale = scale;
+	m_system->getWindowManager().setPixelScale(scale);
+	return true;
 }
 
 #ifndef FXFORGE_NO_VULKAN

@@ -36,7 +36,7 @@ endif()
 include(FetchContent)
 
 # gamegui (bagobor/gamegui), for the editor and its browser build
-set(FXFORGE_GAMEGUI_TAG 9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
+set(FXFORGE_GAMEGUI_TAG abacaf4ba2c0c31e0cebbf2a7b3dad70e35ec37e)
 set(FXFORGE_SLANG_EFFECTS_TAG 7824fc299b58b6d1a08aa4d4ea4e0f75be7c46a9)  # main: Windows Slang runtime (PR 1)
 
 # Windows: every program here takes and gives paths in UTF-8, as GLFW, gamegui
@@ -216,6 +216,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(GAMEGUI_BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
 	set(GAMEGUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 	set(GAMEGUI_DEVTOOLS OFF CACHE BOOL "" FORCE)	# the editor has no DevTools server
+	set(GAMEGUI_RENDERER_OPENGL OFF CACHE BOOL "" FORCE)
 	set(GAMEGUI_RENDERER_METAL OFF CACHE BOOL "" FORCE)
 	set(GAMEGUI_RENDERER_SOFTWARE OFF CACHE BOOL "" FORCE)
 	set(GAMEGUI_RENDERER_VULKAN ON CACHE STRING "" FORCE)
