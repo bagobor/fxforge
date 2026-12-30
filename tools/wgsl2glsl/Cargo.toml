@@ -1,0 +1,12 @@
+[package]
+name = "wgsl2glsl"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Writes the WebGL 2 shaders of the browser build from the WGSL that sfxc cooks"
+publish = false
+
+[dependencies]
+naga = { version = "=30.0.2", features = ["wgsl-in", "glsl-out"] }
+
+[workspace]

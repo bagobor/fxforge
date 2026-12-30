@@ -7,7 +7,7 @@
 #           gamegui over them
 
 # ---------------------------------------------------------------------------
-# WebGPU shaders: the desktop's Slang sources, cooked to WGSL
+# Shaders: the desktop's Slang sources, cooked to WGSL, and that to GLSL
 # ---------------------------------------------------------------------------
 # slang-effects' package reader and sfx_wgpu are compiled to wasm here; sfxc,
 # the cooker, runs at build time, so it is compiled for the build machine in a
@@ -74,6 +74,64 @@ function(fxweb_cook name source)
 endfunction()
 fxweb_cook(fx_web fx_web.slang)
 fxweb_cook(fluid_web fluid.slang)
+
+# WebGL 2's: sfxc cooks the same sources with FX_GL, and tools/wgsl2glsl turns
+# that WGSL into the GLSL ES 3.00 of a header. It is Rust, for naga, and cargo
+# builds it for the build machine. WGSL2GLSL_EXE names one that is there already.
+set(WGSL2GLSL_EXE "" CACHE FILEPATH "A wgsl2glsl of the build machine; empty builds one with cargo")
+if(WGSL2GLSL_EXE)
+	set(FXWEB_WGSL2GLSL "${WGSL2GLSL_EXE}")
+else()
+	find_program(CARGO_EXE cargo HINTS "$ENV{HOME}/.cargo/bin")
+	if(NOT CARGO_EXE)
+		message(FATAL_ERROR "The browser build needs cargo (https://rustup.rs) for tools/wgsl2glsl, "
+			"or WGSL2GLSL_EXE to name a built one")
+	endif()
+	set(FXWEB_WGSL2GLSL_SOURCE ${PROJECT_SOURCE_DIR}/tools/wgsl2glsl)
+	set(FXWEB_WGSL2GLSL_DIR ${CMAKE_CURRENT_BINARY_DIR}/wgsl2glsl)
+	# Name the build machine as the target: cargo may be set to another one
+	# (CARGO_BUILD_TARGET, build.target), and that moves the program too.
+	execute_process(COMMAND ${CARGO_EXE} -vV OUTPUT_VARIABLE FXWEB_CARGO_VERSION COMMAND_ERROR_IS_FATAL ANY)
+	if(NOT FXWEB_CARGO_VERSION MATCHES "host: ([^\r\n]+)")
+		message(FATAL_ERROR "${CARGO_EXE} -vV names no host:\n${FXWEB_CARGO_VERSION}")
+	endif()
+	set(FXWEB_CARGO_HOST ${CMAKE_MATCH_1})
+	set(FXWEB_WGSL2GLSL
+		${FXWEB_WGSL2GLSL_DIR}/${FXWEB_CARGO_HOST}/release/wgsl2glsl${CMAKE_HOST_EXECUTABLE_SUFFIX})
+	add_custom_command(OUTPUT ${FXWEB_WGSL2GLSL}
+		COMMAND ${CARGO_EXE} build --release --locked --manifest-path ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.toml
+			--target ${FXWEB_CARGO_HOST} --target-dir ${FXWEB_WGSL2GLSL_DIR}
+		# cargo leaves the file alone when only its date is old
+		COMMAND ${CMAKE_COMMAND} -E touch_nocreate ${FXWEB_WGSL2GLSL}
+		DEPENDS ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.toml ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.lock
+			${FXWEB_WGSL2GLSL_SOURCE}/src/main.rs
+		COMMENT "cargo build wgsl2glsl"
+		VERBATIM)
+endif()
+function(fxweb_cook_gl name source)
+	set(pkg ${FXWEB_SHADER_OUT}/${name}.sfxpkg)
+	set(wgsl ${FXWEB_SHADER_OUT}/${name})
+	set(header ${FXWEB_SHADER_OUT}/${name}_glsl.h)
+	add_custom_command(OUTPUT ${pkg}
+		COMMAND ${FXWEB_SFXC} -O2 -matrix-layout-column-major --target wgsl -DFX_WEB -DFX_GL
+			${FXWEB_SHADER_DIR}/${source} -o ${pkg} --depfile ${pkg}.d
+		DEPENDS ${FXWEB_SFXC_DEPENDS} ${FXWEB_SHADER_DIR}/${source}
+		DEPFILE ${pkg}.d
+		COMMENT "sfxc ${source} -> ${name}.sfxpkg (WGSL for WebGL 2)"
+		VERBATIM)
+	add_custom_command(OUTPUT ${header}
+		# into an empty folder: an entry point that is gone leaves no file
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${wgsl}
+		COMMAND ${FXWEB_SFXC} --extract ${wgsl} ${pkg}
+		COMMAND ${FXWEB_WGSL2GLSL} ${wgsl} ${header}
+		DEPENDS ${pkg} ${FXWEB_WGSL2GLSL}
+		COMMENT "wgsl2glsl ${name}.sfxpkg -> ${name}_glsl.h"
+		VERBATIM)
+	set(FXWEB_SHADER_HEADERS ${FXWEB_SHADER_HEADERS} ${header} PARENT_SCOPE)
+endfunction()
+fxweb_cook_gl(fx_gl fx_web.slang)
+fxweb_cook_gl(fluid_gl fluid.slang)
+
 # one target makes them, so that fxweb and fxedit do not both cook
 add_custom_target(fxweb_shaders DEPENDS ${FXWEB_SHADER_HEADERS})
 
@@ -87,8 +145,8 @@ add_executable(fxweb
 	src/scene_renderer.h src/scene_renderer.cpp
 	src/fluid_renderer.h src/fluid_renderer.cpp
 	src/web_gl.h src/web_gl.cpp
-	src/scene_renderer_gl.h src/scene_renderer_gl.cpp src/scene_shaders_gl.h
-	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp src/fluid_shaders_gl.h)
+	src/scene_renderer_gl.h src/scene_renderer_gl.cpp
+	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp)
 target_include_directories(fxweb PRIVATE src ${PROJECT_SOURCE_DIR}/src ${FXWEB_SHADER_OUT})
 target_link_libraries(fxweb PRIVATE fxcore sfx::wgpu)
 add_dependencies(fxweb fxweb_shaders)
@@ -135,8 +193,8 @@ add_executable(fxedit
 	src/fluid_renderer.h src/fluid_renderer.cpp
 	src/web_gl.h src/web_gl.cpp
 	src/gui_device_gl.h src/gui_device_gl.cpp
-	src/scene_renderer_gl.h src/scene_renderer_gl.cpp src/scene_shaders_gl.h
-	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp src/fluid_shaders_gl.h
+	src/scene_renderer_gl.h src/scene_renderer_gl.cpp
+	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp
 	${FX_EDITOR_DIR}/editor_app.h ${FX_EDITOR_DIR}/editor_app.cpp
 	${FX_EDITOR_DIR}/editor_state.h ${FX_EDITOR_DIR}/editor_state.cpp
 	${FX_EDITOR_DIR}/live_commands.h ${FX_EDITOR_DIR}/live_commands.cpp

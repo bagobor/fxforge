@@ -1,12 +1,15 @@
 #include "scene_renderer_gl.h"
 
 #include "fluid_renderer_gl.h"
-#include "scene_shaders_gl.h"
+#include "fx_gl_glsl.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace fx::web {
@@ -15,26 +18,109 @@ namespace {
 
 using fx::BlendMode;
 
-/// Joint matrices a row of the joints texture (four RGBA32F texels each).
+/// Joint matrices a row of the joints texture (four RGBA32F texels each), as
+/// fx.slang's jointAt() finds them.
 constexpr int kJointsPerRow = 256;
+
+/// Where fx.slang's blocks and textures are bound; GlFluidRenderer takes the
+/// block bindings after these.
+enum : GLuint { kCameraBinding = 0, kPushBinding = 1 };
+enum : GLuint { kBaseUnit = 0, kJointsUnit = 1, kMapsUnit = 2 };
+constexpr GlBinding kBindings[] = {
+	{ "cam", kCameraBinding },
+	{ "pc", kPushBinding },
+	{ "baseTex", kBaseUnit },
+	{ "joints", kJointsUnit },
+	{ "reliefTex", kMapsUnit },
+	{ "surfaceTex", kMapsUnit + 1 },
+	{ "glowTex", kMapsUnit + 2 },
+};
+
+/// Pushes lie this far apart in their buffer: no GPU asks for more.
+constexpr GLintptr kPushStride = 256;
+static_assert(sizeof(PushBlock) <= kPushStride);
+
+/// The attributes a vertex shader has for a model's vertices.
+struct MeshAttribs {
+	GLuint pos, normal;
+	std::optional<GLuint> uv;
+	struct Skin {
+		GLuint joints, weights;
+	};
+	std::optional<Skin> skin;
+};
+// meshVS, bodyVS and solidVS have the same input
+constexpr MeshAttribs kMeshAttribs{ glsl::meshVS.attribute("pos"), glsl::meshVS.attribute("normal"),
+	glsl::meshVS.attribute("uv"),
+	MeshAttribs::Skin{ glsl::meshVS.attribute("joints"), glsl::meshVS.attribute("weights") } };
+constexpr MeshAttribs kDecalMeshAttribs{ glsl::decalVS.attribute("pos"), glsl::decalVS.attribute("normal"), {},
+	MeshAttribs::Skin{ glsl::decalVS.attribute("joints"), glsl::decalVS.attribute("weights") } };
+constexpr MeshAttribs kParticleMeshAttribs{ glsl::particleMeshVS.attribute("pos"),
+	glsl::particleMeshVS.attribute("normal"), glsl::particleMeshVS.attribute("uv"), {} };
+
+// and those that advance per instance, in the order of the struct they read:
+// ParticleInstance, DecalBlock
+constexpr GLuint kSpriteInstance[] = { glsl::particleVS.attribute("posSize"), glsl::particleVS.attribute("color"),
+	glsl::particleVS.attribute("velRot"), glsl::particleVS.attribute("extra") };
+constexpr GLuint kMeshInstance[] = { glsl::particleMeshVS.attribute("posSize"),
+	glsl::particleMeshVS.attribute("color"), glsl::particleMeshVS.attribute("rotation"),
+	glsl::particleMeshVS.attribute("extra") };
+constexpr GLuint kDecalInstance[] = { glsl::decalVS.attribute("row0"), glsl::decalVS.attribute("row1"),
+	glsl::decalVS.attribute("row2"), glsl::decalVS.attribute("color"), glsl::decalVS.attribute("params"),
+	glsl::decalVS.attribute("tile"), glsl::decalVS.attribute("surface") };
+static_assert(sizeof(ParticleInstance) == std::size(kSpriteInstance) * sizeof(glm::vec4));
+static_assert(sizeof(ParticleInstance) == std::size(kMeshInstance) * sizeof(glm::vec4));
+static_assert(sizeof(DecalBlock) == std::size(kDecalInstance) * sizeof(glm::vec4));
+
+constexpr GLuint kLinePos = glsl::lineVS.attribute("pos"), kLineColor = glsl::lineVS.attribute("color");
 
 const void* offset(size_t bytes)
 {
 	return reinterpret_cast<const void*>(bytes);
 }
 
-/// Points the bound vertex array's first attributes at a model's vertices.
-void meshAttribs(GLuint buffer, int32_t baseVertex, bool skin)
+/// Turns the attributes of a model's vertices on in the bound vertex array.
+void enableAttribs(const MeshAttribs& at)
+{
+	glEnableVertexAttribArray(at.pos);
+	glEnableVertexAttribArray(at.normal);
+	if (at.uv) glEnableVertexAttribArray(*at.uv);
+	if (at.skin) {
+		glEnableVertexAttribArray(at.skin->joints);
+		glEnableVertexAttribArray(at.skin->weights);
+	}
+}
+
+/// The same for those of an instance.
+void enableInstanceAttribs(std::span<const GLuint> at)
+{
+	for (GLuint a : at) {
+		glEnableVertexAttribArray(a);
+		glVertexAttribDivisor(a, 1);
+	}
+}
+
+/// Points them at instance `first` of a buffer of structs of vec4.
+void setInstanceAttribs(std::span<const GLuint> at, GLuint buffer, uint32_t first)
+{
+	const size_t stride = at.size() * sizeof(glm::vec4);
+	glBindBuffer(GL_ARRAY_BUFFER, buffer);
+	for (size_t i = 0; i < at.size(); ++i)
+		glVertexAttribPointer(at[i], 4, GL_FLOAT, GL_FALSE, GLsizei(stride), offset(first * stride + i * sizeof(glm::vec4)));
+}
+
+/// Points the bound vertex array at a model's vertices.
+void setAttribs(const MeshAttribs& at, GLuint buffer, int32_t baseVertex)
 {
 	const GLsizei stride = sizeof(fx::ModelVertex);
 	const size_t base = size_t(std::max(baseVertex, 0)) * stride;
 	glBindBuffer(GL_ARRAY_BUFFER, buffer);
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, pos)));
-	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, normal)));
-	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, uv)));
-	if (skin) {
-		glVertexAttribIPointer(3, 4, GL_UNSIGNED_SHORT, stride, offset(base + offsetof(fx::ModelVertex, joints)));
-		glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, weights)));
+	glVertexAttribPointer(at.pos, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, pos)));
+	glVertexAttribPointer(at.normal, 3, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, normal)));
+	if (at.uv) glVertexAttribPointer(*at.uv, 2, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, uv)));
+	if (at.skin) {
+		glVertexAttribIPointer(at.skin->joints, 4, GL_UNSIGNED_SHORT, stride, offset(base + offsetof(fx::ModelVertex, joints)));
+		glVertexAttribPointer(at.skin->weights, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(fx::ModelVertex, weights)));
 	}
 }
 
@@ -111,10 +197,6 @@ struct GlSceneRenderer::Impl {
 			glDeleteBuffers(2, b);
 		}
 	};
-	struct Program {
-		GLuint id = 0;
-		GLint pc = -1, pcInfo = -1, decal = -1;
-	};
 	/// A plan draw with this context's buffers and texture.
 	struct Draw {
 		const SceneDraw* s;
@@ -124,10 +206,12 @@ struct GlSceneRenderer::Impl {
 	};
 
 	Gl* gl = nullptr;
-	Program line, mesh, body, decal, sprites, meshParticles;
-	Program solid;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
-	GLuint vaoLine = 0, vaoMesh = 0, vaoSprites = 0, vaoMeshParticles = 0;
-	GLuint camera = 0, instances = 0, lines = 0, joints = 0;
+	// programs
+	GLuint line = 0, mesh = 0, body = 0, decal = 0, sprites = 0, meshParticles = 0;
+	GLuint solid = 0;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
+	GLuint vaoLine = 0, vaoMesh = 0, vaoDecal = 0, vaoSprites = 0, vaoMeshParticles = 0;
+	GLuint camera = 0, pushes = 0, instances = 0, decals = 0, lines = 0, joints = 0;
+	std::vector<uint8_t> pushData;
 	int jointRows = 0;
 	std::vector<glm::mat4> jointData;
 	std::unique_ptr<Texture> white;
@@ -153,92 +237,66 @@ struct GlSceneRenderer::Impl {
 		// without a context (WebGL 2 missing) there is nothing to delete, and
 		// a GL call would throw from this destructor
 		if (vaoLine) {
-			const GLuint vaos[4] = { vaoLine, vaoMesh, vaoSprites, vaoMeshParticles };
-			glDeleteVertexArrays(4, vaos);
+			const GLuint vaos[] = { vaoLine, vaoMesh, vaoDecal, vaoSprites, vaoMeshParticles };
+			glDeleteVertexArrays(GLsizei(std::size(vaos)), vaos);
 		}
 		if (camera) {
-			const GLuint buffers[3] = { camera, instances, lines };
-			glDeleteBuffers(3, buffers);
+			const GLuint buffers[] = { camera, pushes, instances, decals, lines };
+			glDeleteBuffers(GLsizei(std::size(buffers)), buffers);
 		}
 		if (joints) glDeleteTextures(1, &joints);
-		for (Program* p : { &line, &mesh, &body, &decal, &sprites, &meshParticles, &solid })
-			if (p->id) glDeleteProgram(p->id);
+		for (GLuint p : { line, mesh, body, decal, sprites, meshParticles, solid })
+			if (p) glDeleteProgram(p);
 	}
 
 	bool build(std::string& error);
-	bool program(Program& p, const char* label, const char* vs, const char* fs, std::string& error);
 	std::unique_ptr<Texture> texture(const fx::ModelImage& img, bool srgb);
 	GLuint particleTexture(const std::string& name, fx::AssetCache& assets);
 	Model* model(const std::shared_ptr<const fx::Model>& m);
 	void uploadJoints(const std::vector<glm::mat4>& all);
-	const Program& programFor(const SceneDraw& d) const;
+	GLuint programFor(const SceneDraw& d) const;
 	bool liquidReady();
 	void bindShared() const;
-	void setPush(const Program& p, const SceneDraw& s) const;
+	void setPush(const SceneDraw& s) const;
 	void drawMesh(const Draw& d) const;
 	void measureLiquid();
 };
 
-bool GlSceneRenderer::Impl::program(Program& p, const char* label, const char* vs, const char* fs, std::string& error)
-{
-	const std::string v = std::string(kGlSceneCommon) + kGlSceneVertex + vs;
-	const std::string f = std::string(kGlSceneCommon) + kGlSceneFragment + fs;
-	p.id = glProgram(label, v.c_str(), f.c_str());
-	if (!p.id) {
-		error = std::string("the WebGL ") + label + " shader did not build";
-		return false;
-	}
-	const GLuint block = glGetUniformBlockIndex(p.id, "Camera");
-	if (block != GL_INVALID_INDEX) glUniformBlockBinding(p.id, block, 0);
-	glUseProgram(p.id);
-	glUniform1i(glGetUniformLocation(p.id, "baseTex"), 0);
-	glUniform1i(glGetUniformLocation(p.id, "jointTex"), 1);
-	glUniform1i(glGetUniformLocation(p.id, "reliefTex"), 2);
-	glUniform1i(glGetUniformLocation(p.id, "surfaceTex"), 3);
-	glUniform1i(glGetUniformLocation(p.id, "glowTex"), 4);
-	p.pc = glGetUniformLocation(p.id, "pc");
-	p.decal = glGetUniformLocation(p.id, "decal");
-	p.pcInfo = glGetUniformLocation(p.id, "pcInfo");
-	return true;
-}
-
 bool GlSceneRenderer::Impl::build(std::string& error)
 {
-	if (!program(line, "lines", kGlLineVS, kGlLineFS, error) || !program(mesh, "mesh", kGlMeshVS, kGlMeshFS, error)
-		|| !program(body, "body", kGlMeshVS, kGlBodyFS, error)
-		|| !program(decal, "decal", kGlDecalVS, kGlDecalFS, error)
-		|| !program(sprites, "sprites", kGlParticleVS, kGlParticleFS, error)
-		|| !program(meshParticles, "mesh particles", kGlParticleMeshVS, kGlParticleMeshFS, error))
+	auto program = [&](GLuint& p, const char* label, const GlStage& vs, const GlStage& fs) {
+		p = glProgram(label, vs, fs, kBindings);
+		if (!p) error = std::string("the WebGL ") + label + " shader did not build";
+		return p != 0;
+	};
+	if (!program(line, "lines", glsl::lineVS, glsl::lineFS) || !program(mesh, "mesh", glsl::meshVS, glsl::meshFS)
+		|| !program(body, "body", glsl::bodyVS, glsl::bodyFS) || !program(decal, "decal", glsl::decalVS, glsl::decalFS)
+		|| !program(sprites, "sprites", glsl::particleVS, glsl::particleFS)
+		|| !program(meshParticles, "mesh particles", glsl::particleMeshVS, glsl::particleMeshFS))
 		return false;
-	glUseProgram(0);
 
 	glGenBuffers(1, &camera);
 	glBindBuffer(GL_UNIFORM_BUFFER, camera);
 	glBufferData(GL_UNIFORM_BUFFER, sizeof(CameraUBO), nullptr, GL_DYNAMIC_DRAW);
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
-	glGenBuffers(1, &instances);
-	glGenBuffers(1, &lines);
+	for (GLuint* b : { &pushes, &instances, &decals, &lines }) glGenBuffers(1, b);
 
 	// vertex arrays: which attributes each kind of draw reads, and which
 	// advance per instance; the pointers are set per draw
-	glGenVertexArrays(1, &vaoLine);
-	glGenVertexArrays(1, &vaoMesh);
-	glGenVertexArrays(1, &vaoSprites);
-	glGenVertexArrays(1, &vaoMeshParticles);
+	for (GLuint* v : { &vaoLine, &vaoMesh, &vaoDecal, &vaoSprites, &vaoMeshParticles }) glGenVertexArrays(1, v);
 	glBindVertexArray(vaoLine);
-	for (GLuint a = 0; a < 2; ++a) glEnableVertexAttribArray(a);
+	glEnableVertexAttribArray(kLinePos);
+	glEnableVertexAttribArray(kLineColor);
 	glBindVertexArray(vaoMesh);
-	for (GLuint a = 0; a < 5; ++a) glEnableVertexAttribArray(a);
+	enableAttribs(kMeshAttribs);
+	glBindVertexArray(vaoDecal);
+	enableAttribs(kDecalMeshAttribs);
+	enableInstanceAttribs(kDecalInstance);
 	glBindVertexArray(vaoSprites);
-	for (GLuint a = 0; a < 4; ++a) {
-		glEnableVertexAttribArray(a);
-		glVertexAttribDivisor(a, 1);
-	}
+	enableInstanceAttribs(kSpriteInstance);
 	glBindVertexArray(vaoMeshParticles);
-	for (GLuint a = 0; a < 7; ++a) {
-		glEnableVertexAttribArray(a);
-		glVertexAttribDivisor(a, a >= 3 ? 1 : 0);
-	}
+	enableAttribs(kParticleMeshAttribs);
+	enableInstanceAttribs(kMeshInstance);
 	glBindVertexArray(0);
 
 	glGenTextures(1, &joints);
@@ -304,7 +362,7 @@ GlSceneRenderer::Impl::Model* GlSceneRenderer::Impl::model(const std::shared_ptr
 void GlSceneRenderer::Impl::uploadJoints(const std::vector<glm::mat4>& all)
 {
 	const int rows = std::max(1, int((all.size() + kJointsPerRow - 1) / kJointsPerRow));
-	glActiveTexture(GL_TEXTURE1);
+	glActiveTexture(GL_TEXTURE0 + kJointsUnit);
 	glBindTexture(GL_TEXTURE_2D, joints);
 	if (rows > jointRows) {
 		jointRows = rows;
@@ -322,7 +380,7 @@ void GlSceneRenderer::Impl::uploadJoints(const std::vector<glm::mat4>& all)
 	glActiveTexture(GL_TEXTURE0);
 }
 
-const GlSceneRenderer::Impl::Program& GlSceneRenderer::Impl::programFor(const SceneDraw& d) const
+GLuint GlSceneRenderer::Impl::programFor(const SceneDraw& d) const
 {
 	switch (d.shader) {
 	case SceneDraw::Shader::Body: return body;
@@ -382,6 +440,15 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 
 	r.uploadJoints(list.joints);
 
+	if (!plan.pushes.empty()) {
+		r.pushData.resize(plan.pushes.size() * kPushStride);
+		for (size_t i = 0; i < plan.pushes.size(); ++i)
+			std::memcpy(r.pushData.data() + i * kPushStride, plan.pushes[i].data(), sizeof(PushBlock));
+		glBindBuffer(GL_UNIFORM_BUFFER, r.pushes);
+		glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(r.pushData.size()), r.pushData.data(), GL_STREAM_DRAW);
+		glBindBuffer(GL_UNIFORM_BUFFER, 0);
+	}
+
 	std::map<const fx::Model*, Impl::Model*> resolved;
 	for (const std::shared_ptr<const fx::Model>& m : plan.models) resolved[m.get()] = r.model(m);
 	r.lineDrawIndex = r.surfaceDrawIndex = SIZE_MAX;
@@ -414,6 +481,10 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(plan.instances.size() * sizeof(ParticleInstance)), plan.instances.data(),
 			GL_STREAM_DRAW);
 	}
+	if (!plan.decals.empty()) {
+		glBindBuffer(GL_ARRAY_BUFFER, r.decals);
+		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(plan.decals.size() * sizeof(DecalBlock)), plan.decals.data(), GL_STREAM_DRAW);
+	}
 	r.lineCount = frame.lines ? uint32_t(frame.lines->size()) : 0;
 	if (r.lineCount) {
 		glBindBuffer(GL_ARRAY_BUFFER, r.lines);
@@ -427,35 +498,28 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 bool GlSceneRenderer::Impl::liquidReady()
 {
 	if (!fluid.ready(*gl, size)) return false;
-	std::string error;	// glProgram() has logged it
-	return solid.id || program(solid, "solids", kGlMeshVS, kGlSolidFS, error);
+	if (!solid) solid = glProgram("solids", glsl::solidVS, glsl::solidFS, kBindings);
+	return solid != 0;
 }
 
-/// What all programs read: the camera, and the joints on unit 1.
+/// What all programs read: the camera and the joints.
 void GlSceneRenderer::Impl::bindShared() const
 {
-	glBindBufferBase(GL_UNIFORM_BUFFER, 0, camera);
-	glActiveTexture(GL_TEXTURE1);
+	glBindBufferBase(GL_UNIFORM_BUFFER, kCameraBinding, camera);
+	glActiveTexture(GL_TEXTURE0 + kJointsUnit);
 	glBindTexture(GL_TEXTURE_2D, joints);
 	glActiveTexture(GL_TEXTURE0);
 }
 
-void GlSceneRenderer::Impl::setPush(const Program& p, const SceneDraw& s) const
+void GlSceneRenderer::Impl::setPush(const SceneDraw& s) const
 {
-	const PushBlock& push = plan.pushes[s.push];
-	glUniform4fv(p.pc, 8, &push[0].x);
-	if (s.shader == SceneDraw::Shader::Decal) glUniform4fv(p.decal, kDecalRows, &plan.decals[s.decalBlock].rows[0].x);
-	if (s.shader == SceneDraw::Shader::Mesh || s.shader == SceneDraw::Shader::Body || s.shader == SceneDraw::Shader::Decal) {
-		glm::ivec4 info;
-		std::memcpy(&info, &push[offsetof(MeshPush, info) / sizeof(glm::vec4)], sizeof(info));
-		glUniform4iv(p.pcInfo, 1, &info.x);
-	}
+	glBindBufferRange(GL_UNIFORM_BUFFER, kPushBinding, pushes, GLintptr(s.push) * kPushStride, sizeof(PushBlock));
 }
 
 void GlSceneRenderer::Impl::drawMesh(const Draw& d) const
 {
 	glBindVertexArray(vaoMesh);
-	meshAttribs(d.model->vertices, d.s->baseVertex, true);
+	setAttribs(kMeshAttribs, d.model->vertices, d.s->baseVertex);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
 	glDrawElements(GL_TRIANGLES, GLsizei(d.s->count), GL_UNSIGNED_INT, offset(size_t(d.s->first) * 4));
 }
@@ -464,10 +528,10 @@ void GlSceneRenderer::Impl::measureLiquid()
 {
 	fluid.measure(plan, corner, passSize, instances, [&] {
 		bindShared();
-		glUseProgram(solid.id);
+		glUseProgram(solid);
 		for (const Draw& d : draws) {
 			if (!hidesLiquid(*d.s)) continue;
-			setPush(solid, *d.s);
+			setPush(*d.s);
 			glBindTexture(GL_TEXTURE_2D, d.texture);
 			drawMesh(d);
 		}
@@ -503,10 +567,10 @@ void GlSceneRenderer::draw()
 	r.bindShared();
 
 	GLuint boundProgram = 0, boundTexture = 0;
-	auto use = [&](const Impl::Program& p) {
-		if (boundProgram != p.id) {
-			glUseProgram(p.id);
-			boundProgram = p.id;
+	auto use = [&](GLuint p) {
+		if (boundProgram != p) {
+			glUseProgram(p);
+			boundProgram = p;
 		}
 	};
 	auto bindTexture = [&](GLuint t) {
@@ -515,15 +579,6 @@ void GlSceneRenderer::draw()
 			boundTexture = t;
 		}
 	};
-	auto instanceAttribs = [&](GLuint loc, uint32_t firstInstance) {
-		const GLsizei stride = sizeof(ParticleInstance);
-		const size_t base = size_t(firstInstance) * stride;
-		glBindBuffer(GL_ARRAY_BUFFER, r.instances);
-		glVertexAttribPointer(loc, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(ParticleInstance, posSize)));
-		glVertexAttribPointer(loc + 1, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(ParticleInstance, color)));
-		glVertexAttribPointer(loc + 2, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(ParticleInstance, velRot)));
-		glVertexAttribPointer(loc + 3, 4, GL_FLOAT, GL_FALSE, stride, offset(base + offsetof(ParticleInstance, extra)));
-	};
 	auto drawLines = [&] {
 		if (!r.lineCount) return;
 		use(r.line);
@@ -531,8 +586,8 @@ void GlSceneRenderer::draw()
 		glDepthMask(GL_FALSE);
 		glBindVertexArray(r.vaoLine);
 		glBindBuffer(GL_ARRAY_BUFFER, r.lines);
-		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, pos)));
-		glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, color)));
+		glVertexAttribPointer(kLinePos, 3, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, pos)));
+		glVertexAttribPointer(kLineColor, 4, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, color)));
 		glDrawArrays(GL_LINES, 0, GLsizei(r.lineCount));
 		++m_drawCalls;
 	};
@@ -551,33 +606,36 @@ void GlSceneRenderer::draw()
 		const Impl::Draw& d = r.draws[i];
 		const SceneDraw& s = *d.s;
 		if (!s.instances) continue;
-		const Impl::Program& p = r.programFor(s);
-		use(p);
+		use(r.programFor(s));
 		applyBlend(s.blend);
 		glDepthMask(s.depthWrite ? GL_TRUE : GL_FALSE);
-		r.setPush(p, s);
+		r.setPush(s);
 		bindTexture(d.texture);
 		switch (s.shader) {
 		case SceneDraw::Shader::Sprites:
 			glBindVertexArray(r.vaoSprites);
-			instanceAttribs(0, s.firstInstance);
+			setInstanceAttribs(kSpriteInstance, r.instances, s.firstInstance);
 			glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(s.count), GLsizei(s.instances));
 			break;
 		case SceneDraw::Shader::MeshParticles:
 			glBindVertexArray(r.vaoMeshParticles);
-			meshAttribs(d.model->vertices, s.baseVertex, false);
-			instanceAttribs(3, s.firstInstance);
+			setAttribs(kParticleMeshAttribs, d.model->vertices, s.baseVertex);
+			setInstanceAttribs(kMeshInstance, r.instances, s.firstInstance);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
 			glDrawElementsInstanced(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4),
 				GLsizei(s.instances));
 			break;
 		case SceneDraw::Shader::Decal:
 			for (GLuint i = 0; i < d.maps.size(); ++i) {
-				glActiveTexture(GL_TEXTURE2 + i);
+				glActiveTexture(GL_TEXTURE0 + kMapsUnit + i);
 				glBindTexture(GL_TEXTURE_2D, d.maps[i]);
 			}
 			glActiveTexture(GL_TEXTURE0);
-			r.drawMesh(d);
+			glBindVertexArray(r.vaoDecal);
+			setAttribs(kDecalMeshAttribs, d.model->vertices, s.baseVertex);
+			setInstanceAttribs(kDecalInstance, r.decals, s.decalBlock);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
+			glDrawElementsInstanced(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4), 1);
 			break;
 		case SceneDraw::Shader::Mesh:
 		case SceneDraw::Shader::Body:

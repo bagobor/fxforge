@@ -14,9 +14,11 @@
 //
 // A package of its own, since its set 0 is not fx.slang's.
 //
-// The browser player's WebGPU backend (web/src/fluid_renderer.cpp) draws with
-// it too, cooked to WGSL with -DFX_WEB. The maths is in Vulkan's clip space,
-// y down, either way.
+// The browser player draws with it too, cooked to WGSL with -DFX_WEB for
+// WebGPU (web/src/fluid_renderer.cpp), and with -DFX_GL besides for WebGL 2
+// (fluid_renderer_gl.cpp), as GLSL made from that. The maths is in Vulkan's
+// clip space, y down, except in WebGL's: there rows count from the bottom, in
+// the targets as in the maths, and frame.proj has y the other way round.
 
 import sfx;
 
@@ -104,10 +106,13 @@ Placed place(BallIn i)
 
 static const float4 outside = float4(0.0, 0.0, -1.0, 1.0);
 
-// From Vulkan's clip space to the device's: WebGPU's has y up.
+// From Vulkan's clip space to the device's: WebGPU's has y up, WebGL's depth
+// runs from -w to w.
 float4 toDevice(float4 p)
 {
-#ifdef FX_WEB
+#if defined(FX_GL)
+    p.z = 2.0 * p.z - p.w;
+#elif defined(FX_WEB)
     p.y = -p.y;
 #endif
     return p;
@@ -429,7 +434,11 @@ SurfaceOut surfaceFS(ScreenOut i)
         // Bent by the surface: what is seen moves against its slope, further
         // through deep liquid.
         float bend = radius * min(thick, 5.0) * 0.9 * frame.proj.x * 0.5 / here.x;
+#ifdef FX_GL  // the picture's y goes up, as n's does
+        float2 uv = i.uv - float2(n.x, n.y * frame.size.x * frame.size.w) * bend;
+#else
         float2 uv = i.uv + float2(-n.x, n.y * frame.size.x * frame.size.w) * bend;
+#endif
         // something in front of the liquid is not behind it
         if (depthAt(int2(uv * frame.size.xy)).x <= 0.0) uv = i.uv;
         float3 behind = behindAt(uv) * tint;

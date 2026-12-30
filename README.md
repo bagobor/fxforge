@@ -319,13 +319,13 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 
 On a phone, or in any window narrower than 720 pixels, the editor stacks its panels: the viewport on top, the tracks under it, and Inspector and Curves sharing the bottom behind two tabs. A tap on an animated property's name opens its curve, and a drag up or down scrolls the inspector, since a touch screen has no wheel. Where the labelled toolbar doesn't fit, its buttons show icons only.
 
-Every push to `main` rebuilds it and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To build it yourself you need Emscripten 7 (`emcmake` on the PATH) and Ninja:
+Every push to `main` rebuilds it and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To build it yourself you need Emscripten 7 (`emcmake` on the PATH), Ninja and Rust 1.87 or newer (`cargo`):
 
 ```bash
 ./web/build.sh
 ```
 
-The first run also builds `sfxc`, the shader cooker, for this machine and downloads the Slang SDK it needs. With a native build at hand, use that one instead:
+The first run also builds `sfxc`, the shader cooker, for this machine and downloads the Slang SDK it needs, and `tools/wgsl2glsl`, which makes the WebGL 2 shaders. With a native build at hand, use its `sfxc` instead:
 
 ```bash
 FXWEB_CMAKE_ARGS="-DSFXC_EXE=$PWD/build/_deps/slang_effects-build/sfxc" ./web/build.sh
@@ -337,7 +337,7 @@ The player and the editor are then in `build/web/site`. Serve that folder over `
 python3 -m http.server 8750 --directory build/web/site
 ```
 
-The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it over the same dark ground as the native player. WebGPU uses the native shaders, cooked from Slang to WGSL, plus vsd-render's lighting without its shadows (`fx_web.slang`); WebGL 2 has a GLSL port. The player solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
+The renderer in `web/src` is ported from [Cyber Rangers](https://github.com/bagobor/cyber-rangers), a game built on FX Forge: a planner (`scene_plan.cpp`) decides what to draw, and the WebGPU and WebGL 2 backends draw it over the same dark ground as the native player. Both use the native shaders, cooked from Slang to WGSL, plus vsd-render's lighting without its shadows (`fx_web.slang`); for WebGL 2, `tools/wgsl2glsl` turns that WGSL into GLSL. The player solves dynamic and fluid particles on the CPU. A laptop keeps 60 frames per second with the full tank of the water pour. The build uses WebAssembly SIMD, which Safari has since 16.4. The editor's gamegui devices come from Cyber Rangers as well (`gui_device.cpp`, `gui_device_gl.cpp`); `editor_app.cpp` builds for the browser with `FXFORGE_NO_VULKAN`.
 
 ## Effect files from the command line: fxtool
 
@@ -529,6 +529,7 @@ Limits of the Godot export:
 | `src/player` | `fxplay`, the standalone player |
 | `web` | `fxweb` and `fxedit`, the player and the editor for the browser: their pages, build script and WebGPU / WebGL 2 renderer |
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those that compare and measure (`study_tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
+| `tools` | Python scripts that make the samples and pictures, and `wgsl2glsl` (Rust), which the browser build turns its shaders into GLSL with |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
 | `samples` | Ten effects with their models, textures, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |

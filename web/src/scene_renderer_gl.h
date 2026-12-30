@@ -1,8 +1,8 @@
 #pragma once
 
 // The 3D picture with WebGL 2, for browsers without WebGPU: the plan
-// ScenePlanner makes (scene_plan.h), drawn with the GLSL in
-// scene_shaders_gl.h, a port of the Slang SceneRenderer uses. The two
+// ScenePlanner makes (scene_plan.h), drawn with the Slang SceneRenderer uses,
+// as GLSL (fx_gl_glsl.h, which the build makes with tools/wgsl2glsl). The two
 // should give the same picture. GlFluidRenderer does the liquid surfaces; where
 // it can't, their particles are sprites.
 

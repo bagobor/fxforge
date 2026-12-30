@@ -16,8 +16,9 @@
 //   meshShadowMV         one multiview draw
 //   particleMeshShadowMV
 //
-// The browser player's WebGPU backend draws with these passes too: fx_web.slang
-// includes this file with FX_WEB defined and adds its own.
+// The browser player draws with these passes too: fx_web.slang includes this
+// file with FX_WEB defined and adds its own. FX_GL besides makes the variant
+// WebGL 2 can run, which has no storage buffers.
 //
 // Matrices are column-major (sfxc -matrix-layout-column-major), as glm
 // writes them. The descriptor sets are the renderer's: set 0 per frame, set 1
@@ -44,7 +45,19 @@ struct CameraData
 #endif
 };
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> cam;
+#ifdef FX_GL
+// a matrix is four texels, its columns; GlSceneRenderer lays 256 of them in a row
+[[vk::binding(1, 0)]] Texture2D<float4> joints;
+float4x4 jointAt(int i)
+{
+    int x = i % 256 * 4, y = i / 256;
+    return transpose(float4x4(joints.Load(int3(x, y, 0)), joints.Load(int3(x + 1, y, 0)),
+        joints.Load(int3(x + 2, y, 0)), joints.Load(int3(x + 3, y, 0))));
+}
+#else
 [[vk::binding(1, 0)]] StructuredBuffer<float4x4> joints;
+float4x4 jointAt(int i) { return joints[i]; }
+#endif
 
 // Shadow casters for another renderer's cube shadow maps (the vsd-render
 // backend): each draw writes, for its view (light v / 6, cube face v % 6), the
@@ -83,7 +96,15 @@ typealias Picture = Sampler2D;
 // ParticlePush (renderer3d.cpp); the accessors below read it as either.
 struct Push
 {
+#ifdef FX_GL
+    // MeshPush's integers as such: GLSL ES need not keep the bits of a float
+    // that is not a number, or next to zero
+    float4 v[6];
+    int4 info;
+    float4 last;
+#else
     float4 v[8];
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Push> pc;
 
@@ -91,7 +112,12 @@ struct Push
 float4x4 meshModel() { return transpose(float4x4(pc.v[0], pc.v[1], pc.v[2], pc.v[3])); }
 float4 meshColor() { return pc.v[4]; }      // material base colour times track tint
 float4 meshEmissive() { return pc.v[5]; }   // rgb: material emissive + base * track emissive; w: unlit
-int4 meshInfo() { return asint(pc.v[6]); }  // x: joint offset or -1, y: blend mode, z: joint count, w: shadow view
+// x: joint offset or -1, y: blend mode, z: joint count, w: shadow view
+#ifdef FX_GL
+int4 meshInfo() { return pc.info; }
+#else
+int4 meshInfo() { return asint(pc.v[6]); }
+#endif
 
 // ParticlePush.
 float4 batchTint() { return pc.v[0]; }
@@ -99,7 +125,12 @@ float4 batchParams() { return pc.v[1]; }    // x: stretch, y: blend mode, z: ori
 float4 batchUp() { return pc.v[2]; }        // xyz: the emitter's up axis, w: emissive
 float4 batchAtlas() { return pc.v[3]; }     // x, y: tiles, z: erosion edge width, w: shadow view
 float4 batchBase() { return pc.v[4]; }      // mesh particles: material base colour
-float4 batchNode(int i) { return pc.v[5 + i]; }  // mesh particles: rows of the node's matrix
+// mesh particles: rows of the node's matrix
+#ifdef FX_GL
+float4 batchNode(int i) { return i == 0 ? pc.v[5] : i == 1 ? asfloat(pc.info) : pc.last; }
+#else
+float4 batchNode(int i) { return pc.v[5 + i]; }
+#endif
 
 // ---------------------------------------------------------------- shared
 
@@ -187,10 +218,10 @@ float4x4 skinMatrix(uint4 jointIndices, float4 weights)
         // Clamp the indices: a glTF file may name joints its skin doesn't have.
         int o = info.x;
         int4 j = min(int4(jointIndices), int4(info.z - 1)) + o;
-        skin = weights.x * joints[j.x]
-             + weights.y * joints[j.y]
-             + weights.z * joints[j.z]
-             + weights.w * joints[j.w];
+        skin = weights.x * jointAt(j.x)
+             + weights.y * jointAt(j.y)
+             + weights.z * jointAt(j.z)
+             + weights.w * jointAt(j.w);
     }
     return skin;
 }

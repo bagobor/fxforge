@@ -1,6 +1,7 @@
-// The passes of the browser player's WebGPU backend (web/src/scene_renderer.cpp),
-// cooked to WGSL into fx_web.sfxpkg: fx.slang's, and what the browser draws
-// itself because vsd-render does not run there.
+// The passes of the browser player, cooked to WGSL into fx_web.sfxpkg for its
+// WebGPU backend (web/src/scene_renderer.cpp) and, with FX_GL, on to GLSL for
+// its WebGL 2 one (scene_renderer_gl.cpp): fx.slang's, and what the browser
+// draws itself because vsd-render does not run there.
 //
 //   body    the solid meshes, lit as vsd-render lights them
 //   solid   a mesh's depth alone, for the pass that measures the liquid
