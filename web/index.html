@@ -220,6 +220,7 @@
 			<option value="water_pour">Water pour</option>
 			<option value="flame">Flame</option>
 			<option value="smoke">Smoke</option>
+			<option value="surface_decals">Surface decals</option>
 		</select>
 		<button id="play" title="Play or pause (Space)">Pause</button>
 		<button id="restart" title="From the start (R)">Restart</button>
@@ -234,7 +235,7 @@
 		<div id="track" style="flex: 1" title="Click or drag to scrub"><div id="fill"></div></div>
 		<span id="time">0.00 / 0.00 s</span>
 	</div>
-	<div id="hint">Drag to orbit, right-drag to pan, scroll to zoom.<span id="nodecals" hidden> This effect's decals are not drawn in the browser yet.</span></div>
+	<div id="hint">Drag to orbit, right-drag to pan, scroll to zoom.</div>
 </div>
 
 <div id="status">
@@ -266,7 +267,6 @@
 		$('sound').setAttribute('aria-pressed', state.sound);
 		$('grid').setAttribute('aria-pressed', state.grid);
 		$('stage').hidden = state.stages.length < 2;
-		$('nodecals').hidden = !state.decals;
 		$('effect').value = state.effect;
 		$('edit').href = 'editor.html?effect=' + encodeURIComponent(state.effect);
 		const d = Math.max(state.duration, 1e-3);

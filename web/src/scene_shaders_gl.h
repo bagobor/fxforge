@@ -4,7 +4,7 @@
 // line. Change both together. WebGL 2 has no storage buffers and no push
 // constants, so the joints come from a float texture (four texels a matrix,
 // 256 matrices a row) and the push block is a uniform vec4 array, with the
-// mesh push's integer row in its own ivec4.
+// mesh push's integer row in its own ivec4 and a decal's block in another array.
 //
 // Each program is kGl*Common, then the stage's own code.
 
@@ -25,6 +25,7 @@ layout(std140) uniform Camera {
 	vec4 lightColor;	// body: rgb
 	vec4 ambient;		// body: rgb, w intensity
 	vec4 fog;			// body: linear sky colour, w density
+	vec4 sky;			// rgb: the display colour behind the effect, for what decals mirror
 } cam;
 
 // fx.slang's push block: MeshPush or ParticlePush
@@ -256,6 +257,197 @@ void main() {
 	color = mix(color, cam.fog.rgb, clamp(fogAmount, 0.0, 1.0));
 	color = color / (color + vec3(1.0));
 	fragColor = vec4(srgbEncode(color), 1.0);
+}
+)glsl";
+
+// ---- decals: a mesh, or the ground square, drawn again and showing a texture
+// projected from a box
+
+inline constexpr const char* kGlDecalVS = R"glsl(
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 3) in uvec4 aJoints;
+layout(location = 4) in vec4 aWeights;
+out vec3 vNormal;
+out vec3 vWorld;
+
+// How far a decal's surface is pulled towards the camera, as a share of the
+// distance: enough to win the depth test against the surface it lies on.
+const float kDecalPull = 0.001;
+
+void main() {
+	mat4 m = meshModel() * skinMatrix(aJoints, aWeights);
+	vec4 world = m * vec4(aPos, 1.0);
+	vNormal = mat3(m) * aNormal;
+	vWorld = world.xyz;
+	gl_Position = cam.viewProj * vec4(mix(world.xyz, cam.camPos.xyz, kDecalPull), 1.0);
+}
+)glsl";
+
+inline constexpr const char* kGlDecalFS = R"glsl(
+in vec3 vNormal;
+in vec3 vWorld;
+uniform sampler2D reliefTex;
+uniform sampler2D surfaceTex;
+uniform sampler2D glowTex;
+uniform vec4 decal[7];
+
+const int DECAL_LIT = 8;
+const int DECAL_RELIEF = 16;	// each: there is such a map
+const int DECAL_SURFACE = 32;
+const int DECAL_GLOW = 64;
+
+vec4 decalRow(int i) { return decal[i]; }	// world -> the decal's unit box
+vec4 decalColor() { return decal[3]; }
+vec4 decalParams() { return decal[4]; }	// x: blend mode + DECAL_ flags, y: erosion, z: edge width, w: cos(max slope)
+vec4 decalTile() { return decal[5]; }	// xy: the tile's corner, zw: its size, in texture space
+vec4 decalSurface() { return decal[6]; }	// x: relief, y: depth in metres, z: roughness, w: glow
+
+vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+vec3 toDisplay(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
+
+vec3 mirrored(vec3 r, float rough) {
+	vec3 room = toLinear(cam.sky.rgb);
+	vec3 above = room * 1.5 + vec3(0.34, 0.42, 0.52);
+	vec3 below = room * 0.5 + vec3(0.015, 0.018, 0.022);
+	vec3 c = mix(below, above, smoothstep(-0.25 - rough, 0.85 + rough, r.y));
+	float lamp = smoothstep(0.80 - 0.5 * rough, 0.95, dot(r, normalize(cam.lightDir.xyz)));
+	c += vec3(1.5, 1.45, 1.35) * lamp * (1.0 - rough);
+	vec2 ceiling = r.xz / max(r.y, 0.05);
+	vec2 lampAt = abs(fract(ceiling * vec2(0.62, 0.34) + vec2(0.8, 0.1)) - 0.5);
+	float soft = 0.05 + 0.4 * rough;
+	// 1 - smoothstep: its edges must rise here
+	float lamps = (1.0 - smoothstep(0.10 - soft, 0.10 + soft, lampAt.x)) * (1.0 - smoothstep(0.36 - soft, 0.36 + soft, lampAt.y));
+	return c + vec3(3.0, 3.3, 3.7) * mix(lamps, 0.25, rough) * smoothstep(0.08, 0.4, r.y) * (1.0 - rough);
+}
+
+vec3 shadeSurface(vec3 base, vec3 n, vec3 v, float occlusion, float rough, float metal, float open) {
+	vec3 l = normalize(cam.lightDir.xyz);
+	vec3 h = normalize(l + v);
+	float nl = max(dot(n, l), 0.0) * open;
+	float nv = max(dot(n, v), 1e-3);
+	float sky = 0.5 + 0.5 * n.y;
+	vec3 diffuse = base * (1.0 - metal) * ((0.25 + 0.2 * sky) * occlusion + 0.85 * nl);
+
+	vec3 f0 = mix(vec3(0.04), toLinear(base), metal);
+	float a = max(rough * rough, 0.012);
+	float nh = max(dot(n, h), 0.0);
+	float d = nh * nh * (a * a - 1.0) + 1.0;
+	float k = 0.5 * a;
+	float glint = a * a / (3.14159 * d * d) / (4.0 * mix(nv, 1.0, k) * mix(max(nl, 1e-3), 1.0, k));
+	vec3 fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+	vec3 fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(max(1.0 - nv, 0.0), 5.0);
+	vec3 shine = fh * min(glint, 60.0) * nl * 2.0
+		+ fr * mirrored(reflect(-v, n), rough) * occlusion * mix(1.0, 0.35, rough);
+	return toDisplay(toLinear(diffuse) + shine);
+}
+
+float reliefDepth(vec2 uv, vec2 inset) {
+	vec4 tile = decalTile();
+	return 1.0 - textureLod(reliefTex, tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw, 0.0).a;
+}
+
+vec2 slide(vec3 dir, vec3 n) {
+	vec3 along = (dir - n * dot(dir, n)) / max(abs(dot(dir, n)), 0.2);
+	return vec2(dot(decalRow(0).xyz, along), dot(decalRow(2).xyz, along));
+}
+
+void main() {
+	vec4 row0 = decalRow(0);
+	vec4 row1 = decalRow(1);
+	vec4 row2 = decalRow(2);
+	vec4 params = decalParams();
+	vec4 tile = decalTile();
+	vec4 shape = decalSurface();
+	vec4 world = vec4(vWorld, 1.0);
+	vec3 p = vec3(dot(row0, world), dot(row1, world), dot(row2, world));
+	if (any(greaterThan(abs(p), vec3(0.5)))) { discard; }
+	int bits = int(params.x + 0.5);
+	int mode = bits & 7;
+	bool lit = (bits & DECAL_LIT) != 0;
+	bool hasRelief = (bits & DECAL_RELIEF) != 0;
+	bool hasSurface = (bits & DECAL_SURFACE) != 0;
+	bool glows = (bits & DECAL_GLOW) != 0;
+
+	vec3 n = normalize(vNormal);
+	vec3 v = normalize(cam.camPos.xyz - vWorld);
+	if (dot(n, v) < 0.0) { n = -n; }
+	// Surfaces turned too far from the projector would only get a smear, and
+	// the box's top and bottom end softly.
+	float facing = dot(n, normalize(row1.xyz));
+	float fade = smoothstep(params.w - 0.1, params.w, facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
+
+	vec2 inset = 0.5 / (vec2(textureSize(baseTex, 0)) * tile.zw);
+	vec2 uv = p.xz + 0.5;	// the texture's top is -Z
+
+	// Depth: follow the view ray down into the relief to where it lands, then
+	// look from there to the light.
+	float open = 1.0;
+	if (hasRelief && shape.y > 0.0) {
+		vec2 whole = slide(-v, n) * shape.y;	// over the tile, from top to bottom
+		int steps = int(mix(40.0, 14.0, clamp(dot(n, v), 0.0, 1.0)));
+		float stride = 1.0 / float(steps);
+		float at = 0.0;
+		for (int s = 0; s < steps; ++s) {
+			if (reliefDepth(uv + whole * at, inset) <= at) { break; }
+			at += stride;
+		}
+		// it went under within the last step: halve that down
+		float above = max(at - stride, 0.0);
+		for (int s = 0; s < 5; ++s) {
+			float mid = 0.5 * (above + at);
+			if (reliefDepth(uv + whole * mid, inset) > mid) { above = mid; } else { at = mid; }
+		}
+		uv += whole * at;
+		if (lit) {
+			vec2 up = slide(normalize(cam.lightDir.xyz), n) * shape.y;
+			float block = 0.0;
+			for (int s = 1; s <= 10; ++s) {
+				float rise = at * float(s) / 10.0;
+				float gap = (at - rise) - reliefDepth(uv + up * rise, inset);
+				block = max(block, gap / (0.15 + rise));
+			}
+			open = 1.0 - clamp(block * 2.5, 0.0, 1.0);
+		}
+	}
+
+	uv = tile.xy + clamp(uv, inset, 1.0 - inset) * tile.zw;
+	vec4 t = textureLod(baseTex, uv, 0.0);
+	vec4 surface = vec4(1.0, 1.0, 0.0, 1.0);
+	if (hasSurface) { surface = textureLod(surfaceTex, uv, 0.0); }
+	float left = eroded(t.a * surface.a, params.y, params.z);
+	t.a *= left;
+	vec4 c = t * decalColor();
+	float rough = surface.g * shape.z;
+	if (lit) {
+		if (hasRelief || hasSurface || rough < 1.0) {
+			vec3 bent = n;
+			if (hasRelief) {
+				vec3 m = textureLod(reliefTex, uv, 0.0).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+				vec3 right = row0.xyz - n * dot(row0.xyz, n);
+				vec3 top = n * dot(row2.xyz, n) - row2.xyz;
+				bent = normalize(right / max(length(right), 1e-6) * m.x * shape.x
+					+ top / max(length(top), 1e-6) * m.y * shape.x + n * max(m.z, 0.05));
+			}
+			c = vec4(shadeSurface(c.rgb, bent, v, surface.r, rough, surface.b, open), c.a);
+		} else {
+			c = vec4(shade(c.rgb, n, v, 0.0), c.a);
+		}
+	}
+	vec3 glow = vec3(0.0);
+	if (glows) { glow = textureLod(glowTex, uv, 0.0).rgb * shape.w; }
+	c.a *= fade;
+	// Over paint the glow adds light of its own, where the picture is clear
+	// too. The other modes have one colour, and it joins that.
+	if (glows && mode == BLEND_PREMULTIPLIED) {
+		glow *= decalColor().a * fade * left;
+		if (max(c.a, max(glow.r, max(glow.g, glow.b))) <= 0.002) { discard; }
+		fragColor = vec4(rolloff(rolloff(c.rgb) * c.a + glow), c.a);
+		return;
+	}
+	c = vec4(rolloff(c.rgb + glow), c.a);
+	if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) { discard; }
+	fragColor = blendOutput(c, mode);
 }
 )glsl";
 

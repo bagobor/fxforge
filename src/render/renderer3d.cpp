@@ -27,7 +27,7 @@ namespace {
 
 struct CameraUBO {
 	glm::mat4 viewProj;
-	glm::vec4 camPos, camRight, camUp, lightDir;
+	glm::vec4 camPos, camRight, camUp, lightDir, sky;
 };
 
 struct MeshPush {
@@ -60,9 +60,12 @@ struct ParticleInstance {
 struct DecalInstance {
 	glm::vec4 rows[3];	// world -> the decal's unit box
 	glm::vec4 color;
-	glm::vec4 params;	// x: blend mode, +8 when lit, y: erosion, z: edge width, w: cos(max slope)
+	glm::vec4 params;	// x: blend mode + flags, y: erosion, z: edge width, w: cos(max slope)
 	glm::vec4 tile;		// corner and size, in texture space
+	glm::vec4 surface;	// x: relief, y: depth, z: roughness, w: glow
 };
+// fx.slang's DECAL_ flags
+constexpr int kDecalLit = 8, kDecalRelief = 16, kDecalSurface = 32, kDecalGlow = 64;
 
 static_assert(sizeof(ParticleInstance) == GpuParticles::kInstanceSize, "sim.slang writes these");
 
@@ -127,7 +130,7 @@ const sfx::vk::VertexBinding kDecalBindings[2] = {
 	{ sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
 	{ sizeof(DecalInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
 };
-const sfx::vk::VertexAttribute kDecalAttributes[10] = {
+const sfx::vk::VertexAttribute kDecalAttributes[11] = {
 	{ "POSITION", 0, 0, offsetof(ModelVertex, pos), VK_FORMAT_R32G32B32_SFLOAT },
 	{ "NORMAL", 0, 0, offsetof(ModelVertex, normal), VK_FORMAT_R32G32B32_SFLOAT },
 	{ "BLENDINDICES", 0, 0, offsetof(ModelVertex, joints), VK_FORMAT_R16G16B16A16_UINT },
@@ -138,6 +141,7 @@ const sfx::vk::VertexAttribute kDecalAttributes[10] = {
 	{ "DECAL", 3, 1, offsetof(DecalInstance, color), VK_FORMAT_R32G32B32A32_SFLOAT },
 	{ "DECAL", 4, 1, offsetof(DecalInstance, params), VK_FORMAT_R32G32B32A32_SFLOAT },
 	{ "DECAL", 5, 1, offsetof(DecalInstance, tile), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "DECAL", 6, 1, offsetof(DecalInstance, surface), VK_FORMAT_R32G32B32A32_SFLOAT },
 };
 
 struct VertexLayout {
@@ -205,6 +209,7 @@ sfx::BlendTarget blendTarget(int blend)
 }
 
 constexpr uint32_t kMaxTextureSets = 512;
+constexpr uint32_t kMaxDecalMapSets = 128;	// combinations of surface maps
 
 /// What the descriptor set layouts and push range of a package are made of,
 /// as sfx::vk::Effect merges them over every pass: (set, binding) -> kind,
@@ -281,11 +286,11 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 	VkDescriptorPoolSize sizes[] = {
 		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * vk::Context::kFramesInFlight },
 		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, vk::Context::kFramesInFlight },
-		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextureSets },
+		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextureSets + 3 * kMaxDecalMapSets },
 	};
 	VkDescriptorPoolCreateInfo dpci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 	dpci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-	dpci.maxSets = kMaxTextureSets + vk::Context::kFramesInFlight;
+	dpci.maxSets = kMaxTextureSets + kMaxDecalMapSets + vk::Context::kFramesInFlight;
 	dpci.poolSizeCount = 3;
 	dpci.pPoolSizes = sizes;
 	if (vkCreateDescriptorPool(m_dev.device, &dpci, nullptr, &m_pool) != VK_SUCCESS) {
@@ -310,9 +315,10 @@ bool Renderer3D::init(vk::Context& ctx, std::string& error)
 		m_fx = std::make_unique<sfx::vk::Effect>(m_dev.device, std::move(*package));
 		m_frameLayout = m_fx->setLayout(0);
 		m_texLayout = m_fx->setLayout(1);
+		m_decalMapLayout = m_fx->setLayout(2);
 		const sfx::PassRec* mesh = m_fx->pass("mesh");
 		const sfx::vk::PassLayout* layout = mesh ? m_fx->layout(*mesh) : nullptr;
-		if (!m_frameLayout || !m_texLayout || !layout) {
+		if (!m_frameLayout || !m_texLayout || !m_decalMapLayout || !layout) {
 			error = "shader package layouts: " + m_fx->error();
 			return false;
 		}
@@ -665,6 +671,35 @@ Renderer3D::GpuTexture* Renderer3D::particleTexture(const std::string& name, Ass
 	return t ? t : m_white.get();
 }
 
+VkDescriptorSet Renderer3D::decalMaps(const DecalDraw& d, AssetCache& assets)
+{
+	const std::array<std::string, 3> key{ d.reliefMap, d.surfaceMap, d.glowMap };
+	if (const auto it = m_decalMaps.find(key); it != m_decalMaps.end())
+		return it->second;
+	VkDescriptorSet set = VK_NULL_HANDLE;
+	VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+	ai.descriptorPool = m_pool;
+	ai.descriptorSetCount = 1;
+	ai.pSetLayouts = &m_decalMapLayout;
+	if (vkAllocateDescriptorSets(m_dev.device, &ai, &set) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	VkDescriptorImageInfo images[3];
+	VkWriteDescriptorSet w[3]{};
+	for (uint32_t i = 0; i < 3; ++i) {
+		const GpuTexture* t = key[i].empty() ? m_white.get() : particleTexture(key[i], assets);
+		images[i] = { m_sampler, t->tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		w[i].dstSet = set;
+		w[i].dstBinding = i;
+		w[i].descriptorCount = 1;
+		w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		w[i].pImageInfo = &images[i];
+	}
+	vkUpdateDescriptorSets(m_dev.device, 3, w, 0, nullptr);
+	m_decalMaps[key] = set;
+	return set;
+}
+
 Renderer3D::GpuModel* Renderer3D::model(const std::shared_ptr<const Model>& m)
 {
 	auto it = m_models.find(m.get());
@@ -715,6 +750,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	if (assets.generation() != m_assetGeneration) {
 		if (m_assetGeneration != 0) {
 			m_ctx->waitIdle();
+			for (auto& [key, set] : m_decalMaps) vkFreeDescriptorSets(m_dev.device, m_pool, 1, &set);
+			m_decalMaps.clear();
 			for (auto& [name, t] : m_particleTextures)
 				if (t) {
 					vkFreeDescriptorSets(m_dev.device, m_pool, 1, &t->set);
@@ -752,6 +789,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	ubo.camRight = glm::vec4(view[0][0], view[1][0], view[2][0], 0.f);
 	ubo.camUp = glm::vec4(view[0][1], view[1][1], view[2][1], 0.f);
 	ubo.lightDir = glm::vec4(glm::normalize(frame.lightDir), 0.f);
+	ubo.sky = glm::vec4(frame.background, 0.f);
 	std::memcpy(f.camera.mapped, &ubo, sizeof(ubo));
 
 	// joints
@@ -1088,8 +1126,14 @@ void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
 			c.ground = glm::translate(glm::mat4(1.f), glm::vec3((x0 + x1) * 0.5f, 0.f, (z0 + z1) * 0.5f))
 				* glm::scale(glm::mat4(1.f), glm::vec3(x1 - x0, 1.f, z1 - z0));
 		c.onMeshes = d.meshes;
-		c.blend = d.blend;
+		// An empty list of maps binds white ones: the shader does not read them.
 		c.texture = particleTexture(d.texture, *frame.assets)->set;
+		c.maps = decalMaps(d, *frame.assets);
+		if (!c.maps)
+			continue;	// out of descriptor sets
+		const bool glows = !d.glowMap.empty() && d.glow > 0.f;
+		// Paint with a glow covers by its alpha and adds the glow in full.
+		c.blend = glows && d.blend == BlendMode::Alpha ? BlendMode::Premultiplied : d.blend;
 		c.instance = uint32_t(m_decalCmds.size());
 
 		const glm::mat4 rows = glm::transpose(glm::inverse(d.world));
@@ -1100,8 +1144,10 @@ void Renderer3D::prepareDecals(const Renderer3DFrame& frame, FrameData& f)
 		i.rows[1] = rows[1];
 		i.rows[2] = rows[2];
 		i.color = d.color;
-		i.params = glm::vec4(float(int(d.blend) + (d.lit ? 8 : 0)), d.erosion, d.softEdge,
-			std::cos(glm::radians(d.maxSlope)));
+		const int flags = (d.lit ? kDecalLit : 0) | (d.reliefMap.empty() ? 0 : kDecalRelief)
+			| (d.surfaceMap.empty() ? 0 : kDecalSurface) | (glows ? kDecalGlow : 0);
+		i.params = glm::vec4(float(int(c.blend) + flags), d.erosion, d.softEdge, std::cos(glm::radians(d.maxSlope)));
+		i.surface = glm::vec4(d.relief, d.depth, d.roughness, d.glow);
 		i.tile = glm::vec4(float(tile % tilesX) / float(tilesX), float(tile / tilesX) / float(tilesY),
 			1.f / float(tilesX), 1.f / float(tilesY));
 		m_decalCmds.push_back(c);
@@ -1199,6 +1245,7 @@ void Renderer3D::recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const g
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalPipe[int(d.blend)]);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 0, 1, &f.set, 0, nullptr);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 1, 1, &d.texture, 0, nullptr);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 2, 1, &d.maps, 0, nullptr);
 		vkCmdBindVertexBuffers(cmd, 1, 1, &f.decals.buffer, &zero);
 		auto draw = [&](VkBuffer vertices, VkBuffer indices, const glm::mat4& world, int jointOffset, int jointCount,
 						uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset) {
@@ -1430,7 +1477,7 @@ void Renderer3D::shutdown()
 	if (m_pool) vkDestroyDescriptorPool(m_dev.device, m_pool, nullptr);
 	m_fx.reset();
 	m_package.reset();	// the set layouts, after the sets
-	m_frameLayout = m_texLayout = VK_NULL_HANDLE;
+	m_frameLayout = m_texLayout = m_decalMapLayout = VK_NULL_HANDLE;
 	m_sampler = VK_NULL_HANDLE;
 	m_pool = VK_NULL_HANDLE;
 	m_dev = vk::Device{};

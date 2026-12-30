@@ -167,6 +167,9 @@ json trackDetail(const Track& t)
 	} else if (const auto* dc = t.as<DecalTrackData>()) {
 		d["texture"] = dc->texture;
 		d["size"] = { tidy(dc->size.x), tidy(dc->size.y), tidy(dc->size.z) };
+		if (!dc->reliefMap.empty()) d["reliefMap"] = dc->reliefMap;
+		if (!dc->surfaceMap.empty()) d["surfaceMap"] = dc->surfaceMap;
+		if (!dc->glowMap.empty()) d["glowMap"] = dc->glowMap;
 	}
 	return d;
 }
@@ -575,6 +578,12 @@ json validate(const Effect& effect, const std::string& effectPath)
 			add("error", "the mesh track has no model", &t);
 		if (const auto* s = t.as<SoundTrackData>(); s && s->file.empty())
 			add("error", "the sound track has no file", &t);
+		if (const auto* d = t.as<DecalTrackData>()) {
+			if (!d->lit && (!d->reliefMap.empty() || !d->surfaceMap.empty()))
+				add("warning", "the relief and surface maps shade a lit decal, and lit is off", &t);
+			if (d->depth > 0.f && d->reliefMap.empty())
+				add("warning", "the depth needs a relief map: its alpha holds the heights", &t);
+		}
 		if (const auto* b = t.as<BakedParticleTrackData>()) {
 			if (b->cacheFile.empty()) add("error", "the baked track has no cache: bake it", &t);
 			else if (!fileExists(assets.resolve(b->cacheFile))) add("error", "cache file not found: " + b->cacheFile + " (bake it again)", &t);

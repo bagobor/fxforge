@@ -67,6 +67,33 @@ if(out GREATER 40)
 	message(FATAL_ERROR "the decal is painted over the glass: ${out} pixels differ")
 endif()
 
+# Each surface map of a decal, and its depth, changes the picture, in both
+# renderers. Without them the decal is the plain one.
+set(maps "${SOURCE_DIR}/samples/textures")
+set(plain "\"lit\": true")
+set(relief "${plain}, \"reliefMap\": \"${maps}/molten_relief.png\"")
+set(deep "${relief}, \"depth\": 0.4")
+set(surface "${plain}, \"surfaceMap\": \"${maps}/molten_surface.png\", \"roughness\": 0.3")
+set(glow "${plain}, \"glowMap\": \"${maps}/molten_glow.png\"")
+foreach(renderer vsd classic)
+	foreach(look plain relief deep surface glow)
+		file(WRITE "${WORK_DIR}/maps_${look}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 2, \"tracks\": [
+			{\"id\": 1, \"name\": \"mark\", \"type\": \"decal\", \"start\": 0, \"end\": 1, \"blend\": \"alpha\",
+			 \"data\": {\"texture\": \"${maps}/molten.png\", \"size\": [4, 1, 4], ${${look}}}}]}")
+		run("${FXPLAY}" "${WORK_DIR}/maps_${look}.fxeffect" --headless --renderer ${renderer} --width 320 --height 180
+			--camera "0 0 0 5 35 35" --time 0.5 --screenshot "${WORK_DIR}/maps_${look}.png")
+	endforeach()
+	foreach(pair "plain relief" "relief deep" "plain surface" "plain glow")
+		separate_arguments(pair)
+		list(GET pair 0 before)
+		list(GET pair 1 after)
+		run("${IMAGE_DIFF}" "${WORK_DIR}/maps_${before}.png" "${WORK_DIR}/maps_${after}.png")
+		if(out LESS 500)
+			message(FATAL_ERROR "${renderer}: a decal looks the same with ${after}: ${out} pixels differ")
+		endif()
+	endforeach()
+endforeach()
+
 # Rebuilding the depth after the glass must not paint solid things over the
 # decals again: a cutout under the ground, with no grid to hide it.
 foreach(glass true false)

@@ -800,10 +800,12 @@ func _build_decal(state: Dictionary) -> void:
 	var t: Dictionary = state.t
 	state.samples = effect.floats[state.slot] if state.slot < effect.floats.size() else PackedFloat32Array()
 	state.count = int(t.samples.count) if t.has("samples") else 0
-	var textures: Array[Texture2D] = []
-	for file: String in t.get("textures", []):
-		textures.append(effect.resource_for(file) as Texture2D)
-	state.textures = textures
+	# the picture of each tile shown, and its surface maps if it has any
+	for list: String in ["textures", "normals", "orms", "emissions"]:
+		var textures: Array[Texture2D] = []
+		for file: String in t.get(list, []):
+			textures.append(effect.resource_for(file) as Texture2D)
+		state[list] = textures
 
 
 func _decal_voice(state: Dictionary, index: int) -> Dictionary:
@@ -846,13 +848,24 @@ func _apply_decal(state: Dictionary, fading: bool, u: float, head: float) -> voi
 		decal.size = Vector3(n[a + 7], n[a + 8], n[a + 9]).lerp(Vector3(n[b + 7], n[b + 8], n[b + 9]), s)
 		decal.transform = Transform3D(Basis(turn), origin)
 		decal.visible = colour.a > 0.001
-		var texture: Texture2D = state.textures[clampi(int(n[a + 14]), 0, state.textures.size() - 1)]
+		var tile := clampi(int(n[a + 14]), 0, state.textures.size() - 1)
+		var texture: Texture2D = state.textures[tile]
 		decal.texture_albedo = texture
+		decal.texture_normal = state.normals[tile] if tile < state.normals.size() else null
+		decal.texture_orm = state.orms[tile] if tile < state.orms.size() else null
 		decal.modulate = colour
 		if t.get("glow", false):
 			# emission takes no alpha from the modulate: dim its energy instead
 			decal.texture_emission = texture
 			decal.emission_energy = colour.a
+		elif tile < state.emissions.size():
+			var levels: Array = t.get("emission", [])
+			var level := 1.0
+			if not levels.is_empty():
+				level = lerpf(float(levels[mini(int(at), levels.size() - 1)]),
+						float(levels[mini(int(at) + 1, levels.size() - 1)]), s)
+			decal.texture_emission = state.emissions[tile]
+			decal.emission_energy = level * colour.a
 
 
 # ---- sound --------------------------------------------------------------------

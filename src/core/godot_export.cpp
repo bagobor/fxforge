@@ -977,6 +977,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			std::vector<float> samples;
 			std::vector<int> shown;	// the pictures used, in first-use order: tile * 2, + 1 mirrored
 			bool erodes = false;
+			json emission = json::array();	// the glow map's strength a frame
 			glm::vec3 lo(1e30f), hi(-1e30f);
 			for (int f = 0; f < frames; ++f) {
 				const float local = std::min(float(f) * dt, length);
@@ -996,6 +997,7 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 				auto it = std::find(shown.begin(), shown.end(), picture);
 				if (it == shown.end()) it = shown.insert(shown.end(), picture);
 				erodes = erodes || d->erosion.eval(local) > 0.f;
+				emission.push_back(std::max(finiteOr0(d->glow.eval(local)), 0.f));
 				for (float v : { position.x, position.y, position.z, turn.x, turn.y, turn.z, turn.w, size.x, size.y, size.z,
 						 color.r, color.g, color.b, color.a, float(it - shown.begin()) })
 					samples.push_back(finiteOr0(v));
@@ -1006,38 +1008,98 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			if (erodes)
 				out.warnings.push_back(t.name + ": Godot's decals have no erosion: it is left out");
 
-			// Godot's decals take a whole picture, so each tile gets its own. A
-			// glow's is multiplied by its alpha, which Godot's emission ignores.
-			const int w = image->width / tilesX, h = image->height / tilesY;
-			const std::string source = isBuiltinParticleTexture(d->texture) ? "builtin:" + d->texture
-																	  : "texture:" + assets.resolve(d->texture);
-			json textures = json::array();
-			for (int picture : shown) {
-				const int tile = picture / 2;
-				const bool mirrored = (picture & 1) != 0;
-				std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
-				for (int y = 0; y < h; ++y)
-					std::memcpy(&rgba[size_t(y) * size_t(w) * 4],
-						&image->rgba[(size_t((tile / tilesX) * h + y) * size_t(image->width) + size_t((tile % tilesX) * w)) * 4],
-						size_t(w) * 4);
-				if (mirrored)
+			// Godot's decals take a whole picture, so each tile gets its own.
+			// `edit` changes the pixels, and `kind` says how: it is in the name.
+			auto pictures = [&](const std::string& name, const ModelImage& from, const std::string& kind, auto edit) {
+				const int w = from.width / tilesX, h = from.height / tilesY;
+				const std::string source = isBuiltinParticleTexture(name) ? "builtin:" + name : "texture:" + assets.resolve(name);
+				json names = json::array();
+				for (int picture : shown) {
+					const int tile = picture / 2;
+					const bool mirrored = (picture & 1) != 0;
+					std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
 					for (int y = 0; y < h; ++y)
-						for (int x = 0; x < w / 2; ++x)
-							std::swap_ranges(&rgba[(size_t(y) * size_t(w) + size_t(x)) * 4], &rgba[(size_t(y) * size_t(w) + size_t(x)) * 4] + 4,
-								&rgba[(size_t(y) * size_t(w) + size_t(w - 1 - x)) * 4]);
-				if (glow)
+						std::memcpy(&rgba[size_t(y) * size_t(w) * 4],
+							&from.rgba[(size_t((tile / tilesX) * h + y) * size_t(from.width) + size_t((tile % tilesX) * w)) * 4],
+							size_t(w) * 4);
+					if (mirrored)
+						for (int y = 0; y < h; ++y)
+							for (int x = 0; x < w / 2; ++x)
+								std::swap_ranges(&rgba[(size_t(y) * size_t(w) + size_t(x)) * 4], &rgba[(size_t(y) * size_t(w) + size_t(x)) * 4] + 4,
+									&rgba[(size_t(y) * size_t(w) + size_t(w - 1 - x)) * 4]);
 					for (size_t px = 0; px < rgba.size(); px += 4)
+						edit(&rgba[px], mirrored);
+					const std::string part = (tiles > 1 ? "_" + std::to_string(tile) + "of" + std::to_string(tilesX) + "x"
+													  + std::to_string(tilesY) : std::string())
+						+ (mirrored ? "_mirrored" : "") + kind;
+					const std::string file = "textures/" + slug(fs::path(name).stem().string()) + part + ".png";
+					names.push_back(files.add(file, source + part, {}, encodePng(rgba, uint32_t(w), uint32_t(h))));
+				}
+				return names;
+			};
+			// A glow's picture is multiplied by its alpha, which Godot's emission ignores.
+			j["textures"] = pictures(d->texture, *image, glow ? "_glow" : "_decal", [&](uint8_t* px, bool) {
+				if (!glow) return;
+				for (int ch = 0; ch < 3; ++ch)
+					px[ch] = uint8_t((int(px[ch]) * int(px[3]) + 127) / 255);
+			});
+
+			// The surface maps, the same way. A decal that is all light has no
+			// surface in Godot to give them to.
+			auto map = [&](const std::string& name) -> std::shared_ptr<const ModelImage> {
+				if (name.empty()) return nullptr;
+				if (glow) {
+					out.warnings.push_back(t.name + ": Godot's decals take no maps with " + toString(t.blend) + " blend: " + name
+						+ " is left out");
+					return nullptr;
+				}
+				const auto picture = assets.texture(name, &why);
+				if (!picture)
+					out.warnings.push_back(t.name + ": no texture " + name + (why.empty() ? "" : " (" + why + ")"));
+				else if (picture->width < tilesX || picture->height < tilesY)
+					out.warnings.push_back(t.name + ": " + name + " has fewer pixels than the atlas has tiles");
+				else
+					return picture;
+				return nullptr;
+			};
+			// the settings Godot has no field for go into the pixels, so into the name
+			auto setting = [](const char* kind, float v) {
+				return std::string(kind) + (v == 1.f ? "" : "_" + std::to_string(std::lround(v * 100.f)));
+			};
+			if (d->lit) {
+				const float relief = finiteOr0(d->relief), roughness = finiteOr0(d->roughness);
+				if (const auto normals = map(d->reliefMap)) {
+					j["normals"] = pictures(d->reliefMap, *normals, setting("_normal", relief), [&](uint8_t* px, bool mirrored) {
+						glm::vec3 n = (glm::vec3(px[0], px[1], px[2]) - 128.f) / 127.f;
+						n = glm::normalize(glm::vec3(n.x * relief * (mirrored ? -1.f : 1.f), n.y * relief, std::max(n.z, 0.05f)));
 						for (int ch = 0; ch < 3; ++ch)
-							rgba[px + size_t(ch)] = uint8_t((int(rgba[px + size_t(ch)]) * int(rgba[px + 3]) + 127) / 255);
-				const std::string part = (tiles > 1 ? "_" + std::to_string(tile) + "of" + std::to_string(tilesX) + "x"
-												  + std::to_string(tilesY) : std::string())
-					+ (mirrored ? "_mirrored" : "") + (glow ? "_glow" : "_decal");
-				const std::string file = "textures/" + slug(fs::path(d->texture).stem().string()) + part + ".png";
-				textures.push_back(files.add(file, source + part, {}, encodePng(rgba, uint32_t(w), uint32_t(h))));
+							px[ch] = uint8_t(std::lround(128.f + 127.f * n[ch]));
+						px[3] = 255;	// the height: Godot has no use for it
+					});
+					if (d->depth > 0.f)
+						out.warnings.push_back(t.name + ": Godot's decals have no depth: the relief is shaded, but flat");
+				}
+				const auto surface = map(d->surfaceMap);
+				if (surface || (roughness < 1.f && !glow)) {
+					ModelImage even;	// no map: one roughness all over
+					even.width = 4 * tilesX;
+					even.height = 4 * tilesY;
+					even.rgba.resize(size_t(even.width) * size_t(even.height) * 4);
+					for (size_t px = 0; px < even.rgba.size(); px += 4)
+						even.rgba[px] = even.rgba[px + 1] = even.rgba[px + 3] = 255;
+					j["orms"] = pictures(surface ? d->surfaceMap : "even", surface ? *surface : even, setting("_orm", roughness),
+						[&](uint8_t* px, bool) {
+							px[1] = uint8_t(std::lround(std::clamp(float(px[1]) * roughness, 0.f, 255.f)));
+							px[3] = 255;	// what erosion takes last: Godot has no erosion
+						});
+				}
+			}
+			if (const auto light = map(d->glowMap)) {
+				j["emissions"] = pictures(d->glowMap, *light, "_emission", [](uint8_t* px, bool) { px[3] = 255; });
+				j["emission"] = emission;
 			}
 			grow(lo, hi);
 			j["type"] = "decal";
-			j["textures"] = textures;
 			j["glow"] = glow;
 			// Godot fades from normal_fade to 1 over (cos(tilt) + 1) / 2, so a wall
 			// is at 0.5: anything lower would smear a limited decal onto it. At 0

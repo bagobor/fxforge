@@ -18,7 +18,7 @@
 //
 // Matrices are column-major (sfxc -matrix-layout-column-major), as glm
 // writes them. The descriptor sets are the renderer's: set 0 per frame, set 1
-// a texture per draw.
+// a texture per draw, set 2 a decal's surface maps.
 
 import sfx;
 
@@ -31,6 +31,7 @@ struct CameraData
     float4 camRight;    // xyz
     float4 camUp;       // xyz
     float4 lightDir;    // xyz: towards the light
+    float4 sky;         // rgb: the display colour behind the effect, for what decals mirror
 };
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> cam;
 [[vk::binding(1, 0)]] StructuredBuffer<float4x4> joints;
@@ -47,6 +48,11 @@ struct ShadowData
 [[vk::binding(2, 0)]] ConstantBuffer<ShadowData> shadow;
 
 [[vk::binding(0, 1)]] Sampler2D baseTex;
+
+// A decal's surface maps, on the same tiles as its picture.
+[[vk::binding(0, 2)]] Sampler2D reliefTex;   // rgb: normal, +Y to the picture's top; a: height, 1 at the surface
+[[vk::binding(1, 2)]] Sampler2D surfaceTex;  // r: occlusion, g: roughness, b: metal; a: what erosion takes last
+[[vk::binding(2, 2)]] Sampler2D glowTex;     // rgb: light added on top
 
 // One push block for every pass (a package has one): 128 bytes, the push
 // constant space every Vulkan device has. Meshes push MeshPush, particles
@@ -292,9 +298,14 @@ struct DecalIn
     float4 row1 : DECAL1;
     float4 row2 : DECAL2;
     float4 color : DECAL3;
-    float4 params : DECAL4;  // x: blend mode, +8 when lit, y: erosion, z: edge width, w: cos(max slope)
+    float4 params : DECAL4;  // x: blend mode + DECAL_ flags, y: erosion, z: edge width, w: cos(max slope)
     float4 tile : DECAL5;    // xy: the tile's corner, zw: its size, in texture space
+    float4 surface : DECAL6; // x: relief, y: depth in metres, z: roughness, w: glow
 };
+static const int DECAL_LIT = 8;
+static const int DECAL_RELIEF = 16;   // each: there is such a map
+static const int DECAL_SURFACE = 32;
+static const int DECAL_GLOW = 64;
 struct DecalOut
 {
     float4 pos : SV_Position;
@@ -306,6 +317,7 @@ struct DecalOut
     nointerpolation float4 color : COLOR;
     nointerpolation float4 params : PARAMS;
     nointerpolation float4 tile : TILE;
+    nointerpolation float4 surface : SURFACE;
 };
 
 [shader("vertex")]
@@ -323,8 +335,72 @@ DecalOut decalVS(DecalIn i)
     o.color = i.color;
     o.params = i.params;
     o.tile = i.tile;
+    o.surface = i.surface;
     o.pos = mul(cam.viewProj, float4(lerp(world.xyz, cam.camPos.xyz, kDecalPull), 1.0));
     return o;
+}
+
+float3 toLinear(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
+float3 toDisplay(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
+
+// What a wet or polished decal mirrors, in linear light: the room of
+// fluid.slang's mirrored() with rows of lamps on its ceiling, which show how
+// smooth a flat surface is. A rough surface sees it out of focus.
+float3 mirrored(float3 r, float rough)
+{
+    float3 room = toLinear(cam.sky.rgb);
+    float3 above = room * 1.5 + float3(0.34, 0.42, 0.52);
+    float3 below = room * 0.5 + float3(0.015, 0.018, 0.022);
+    float3 c = lerp(below, above, smoothstep(-0.25 - rough, 0.85 + rough, r.y));
+    float lamp = smoothstep(0.80 - 0.5 * rough, 0.95, dot(r, normalize(cam.lightDir.xyz)));
+    c += float3(1.5, 1.45, 1.35) * lamp * (1.0 - rough);
+    float2 ceiling = r.xz / max(r.y, 0.05);
+    float2 from = abs(frac(ceiling * float2(0.62, 0.34) + float2(0.8, 0.1)) - 0.5);
+    float soft = 0.05 + 0.4 * rough;
+    float lamps = smoothstep(0.10 + soft, 0.10 - soft, from.x) * smoothstep(0.36 + soft, 0.36 - soft, from.y);
+    return c + float3(3.0, 3.3, 3.7) * lerp(lamps, 0.25, rough) * smoothstep(0.08, 0.4, r.y) * (1.0 - rough);
+}
+
+// shade() for a surface with occlusion, roughness and metal. The diffuse part
+// is shade()'s, so a flat rough decal matches one without maps; the highlight
+// and the reflection add to it as light. `open` is how much of the key light
+// gets there.
+float3 shadeSurface(float3 base, float3 n, float3 v, float occlusion, float rough, float metal, float open)
+{
+    float3 l = normalize(cam.lightDir.xyz);
+    float3 h = normalize(l + v);
+    float nl = max(dot(n, l), 0.0) * open;
+    float nv = max(dot(n, v), 1e-3);
+    float sky = 0.5 + 0.5 * n.y;
+    float3 diffuse = base * (1.0 - metal) * ((0.25 + 0.2 * sky) * occlusion + 0.85 * nl);
+
+    float3 f0 = lerp(float3(0.04), toLinear(base), metal);
+    // the key light, as GGX; a mirror's glint stays a few pixels wide
+    float a = max(rough * rough, 0.012);
+    float nh = max(dot(n, h), 0.0);
+    float d = nh * nh * (a * a - 1.0) + 1.0;
+    float k = 0.5 * a;
+    float glint = a * a / (3.14159 * d * d) / (4.0 * lerp(nv, 1.0, k) * lerp(max(nl, 1e-3), 1.0, k));
+    float3 fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    // the room; a rough surface scatters most of it
+    float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    float3 shine = fh * min(glint, 60.0) * nl * 2.0
+        + fr * mirrored(reflect(-v, n), rough) * occlusion * lerp(1.0, 0.35, rough);
+    return toDisplay(toLinear(diffuse) + shine);
+}
+
+// Depth under the surface, 0 .. 1, at `uv` of a decal's tile.
+float reliefDepth(DecalOut i, float2 uv, float2 inset, float2 gx, float2 gy)
+{
+    return 1.0 - reliefTex.SampleGrad(i.tile.xy + clamp(uv, inset, 1.0 - inset) * i.tile.zw, gx, gy).a;
+}
+
+// How a step along `dir` moves over the tile while it goes one metre down (or
+// up) through surface `n`.
+float2 slide(DecalOut i, float3 dir, float3 n)
+{
+    float3 along = (dir - n * dot(dir, n)) / max(abs(dot(dir, n)), 0.2);
+    return float2(dot(i.row0.xyz, along), dot(i.row2.xyz, along));
 }
 
 [shader("fragment")]
@@ -336,10 +412,12 @@ float4 decalFS(DecalOut i) : SV_Target
 {
     float4 world = float4(i.world, 1.0);
     float3 p = float3(dot(i.row0, world), dot(i.row1, world), dot(i.row2, world));
+    float2 gx = ddx(p.xz) * i.tile.zw, gy = ddy(p.xz) * i.tile.zw;
     if (any(abs(p) > float3(0.5)))
         discard;
     int packed = int(i.params.x + 0.5);
     int mode = packed & 7;
+    bool hasRelief = (packed & DECAL_RELIEF) != 0;
 
     float3 n = normalize(i.normal);
     float3 v = normalize(cam.camPos.xyz - i.world);
@@ -353,14 +431,72 @@ float4 decalFS(DecalOut i) : SV_Target
     float w, h;
     baseTex.GetDimensions(w, h);
     float2 inset = 0.5 / (float2(w, h) * i.tile.zw);
-    float2 uv = clamp(p.xz + 0.5, inset, 1.0 - inset);  // the texture's top is -Z
-    float4 t = baseTex.Sample(i.tile.xy + uv * i.tile.zw);
-    t.a *= eroded(t.a, i.params.y, i.params.z);
+    float2 uv = p.xz + 0.5;  // the texture's top is -Z
+
+    // Depth: follow the view ray down into the relief to where it lands, then
+    // look from there to the light.
+    float open = 1.0;
+    if (hasRelief && i.surface.y > 0.0) {
+        float2 whole = slide(i, -v, n) * i.surface.y;  // over the tile, from top to bottom
+        int steps = int(lerp(40.0, 14.0, saturate(dot(n, v))));
+        float stride = 1.0 / float(steps);
+        float at = 0.0;
+        for (int s = 0; s < steps && reliefDepth(i, uv + whole * at, inset, gx, gy) > at; ++s)
+            at += stride;
+        // it went under within the last step: halve that down
+        float above = max(at - stride, 0.0);
+        for (int s = 0; s < 5; ++s) {
+            float mid = 0.5 * (above + at);
+            if (reliefDepth(i, uv + whole * mid, inset, gx, gy) > mid) above = mid;
+            else at = mid;
+        }
+        uv += whole * at;
+        if ((packed & DECAL_LIT) != 0) {
+            float3 l = normalize(cam.lightDir.xyz);
+            float2 up = slide(i, l, n) * i.surface.y;
+            float block = 0.0;
+            for (int s = 1; s <= 10; ++s) {
+                float rise = at * float(s) / 10.0;
+                float gap = (at - rise) - reliefDepth(i, uv + up * rise, inset, gx, gy);
+                block = max(block, gap / (0.15 + rise));
+            }
+            open = 1.0 - saturate(block * 2.5);
+        }
+    }
+
+    uv = i.tile.xy + clamp(uv, inset, 1.0 - inset) * i.tile.zw;
+    float4 t = baseTex.SampleGrad(uv, gx, gy);
+    float4 surface = (packed & DECAL_SURFACE) != 0 ? surfaceTex.SampleGrad(uv, gx, gy) : float4(1.0, 1.0, 0.0, 1.0);
+    float left = eroded(t.a * surface.a, i.params.y, i.params.z);
+    t.a *= left;
     float4 c = t * i.color;
-    if (packed >= 8)
-        c.rgb = shade(c.rgb, n, v, 0.0);
-    c.rgb = rolloff(c.rgb);
+    float rough = surface.g * i.surface.z;
+    if ((packed & DECAL_LIT) != 0) {
+        if ((packed & (DECAL_RELIEF | DECAL_SURFACE)) != 0 || rough < 1.0) {
+            float3 bent = n;
+            if (hasRelief) {
+                float3 m = reliefTex.SampleGrad(uv, gx, gy).rgb * (255.0 / 127.0) - 128.0 / 127.0;
+                float3 right = i.row0.xyz - n * dot(i.row0.xyz, n);
+                float3 top = n * dot(i.row2.xyz, n) - i.row2.xyz;
+                bent = right / max(length(right), 1e-6) * m.x * i.surface.x
+                    + top / max(length(top), 1e-6) * m.y * i.surface.x + n * max(m.z, 0.05);
+                bent = normalize(bent);
+            }
+            c.rgb = shadeSurface(c.rgb, bent, v, surface.r, rough, surface.b, open);
+        } else {
+            c.rgb = shade(c.rgb, n, v, 0.0);
+        }
+    }
+    float3 glow = (packed & DECAL_GLOW) != 0 ? glowTex.SampleGrad(uv, gx, gy).rgb * i.surface.w : float3(0.0);
     c.a *= fade;
+    // Over paint the glow adds light of its own, where the picture is clear
+    // too. The other modes have one colour, and it joins that.
+    if ((packed & DECAL_GLOW) != 0 && mode == BLEND_PREMULTIPLIED) {
+        glow *= i.color.a * fade * left;
+        if (max(c.a, max(glow.r, max(glow.g, glow.b))) <= 0.002) discard;
+        return float4(rolloff(rolloff(c.rgb) * c.a + glow), c.a);
+    }
+    c.rgb = rolloff(c.rgb + glow);
     if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
     return blendOutput(c, mode);
 }

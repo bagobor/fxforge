@@ -49,7 +49,7 @@ bool endsWith(const std::string& s, const char* tail)
 /// A particle's mesh or an emitter's shape mesh, of a live or a baked track.
 bool isParticleModel(const Property& p) { return endsWith(p.id, ".mesh") || endsWith(p.id, ".shapeMesh"); }
 /// File properties that may be left empty, offered as "-".
-bool optionalFile(const Property& p) { return endsWith(p.id, ".mesh"); }
+bool optionalFile(const Property& p) { return endsWith(p.id, ".mesh") || endsWith(p.id, "Map"); }
 
 std::vector<std::string> fileExtensions(const Property& p)
 {

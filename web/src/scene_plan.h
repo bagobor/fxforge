@@ -4,11 +4,12 @@
 // both backends (WebGPU in scene_renderer.cpp, WebGL 2 in
 // scene_renderer_gl.cpp): the camera block, one push block a draw, the
 // particle instances, the draws in order with the shader, blend and depth
-// write each needs, and the fluid tracks that make one liquid surface.
+// write each needs, the decals, and the fluid tracks that make one liquid surface.
 //
 // The order follows the native vsd backend: the solid meshes vsd takes
 // ("body", lit by vsd's lighting), the lines, the other opaque meshes, the
-// see-through ones back to front, then the particle batches.
+// decals on all of those and on the ground, the see-through meshes back to
+// front, then the particle batches.
 
 #include <core/player.h>
 #include <render/camera.h>
@@ -28,6 +29,10 @@ struct SceneFrame {
 	fx::AssetCache* assets = nullptr;
 	const fx::OrbitCamera* camera = nullptr;
 	const std::vector<fx::LineVertex>* lines = nullptr;	///< may be null
+	/// The model among the list's meshes that is the stage's ground
+	/// (stage.h), null for none. Decals reach the ground at y = 0 with or
+	/// without it, as far as it goes, so it does not count as a mesh to them.
+	const fx::Model* ground = nullptr;
 	glm::vec3 background{ 0.f };	///< display colour behind the scene
 	uint32_t width = 0, height = 0;	///< the pass's pixels
 	/// Where in the pass the scene goes, in pixels from its top left: x, y,
@@ -49,6 +54,7 @@ struct CameraUBO {
 	glm::mat4 viewProj;	///< clip space y-up, depth 0..1
 	glm::vec4 camPos, camRight, camUp, lightDir;
 	glm::vec4 lightPos, lightColor, ambient, fog;
+	glm::vec4 sky;	///< rgb: the display colour behind the effect, for what decals mirror
 };
 
 struct MeshPush {
@@ -75,14 +81,27 @@ struct ParticleInstance {
 	glm::vec4 posSize, color, velRot, extra;
 };
 
+/// A decal's own numbers, beside the MeshPush of the mesh it is drawn on:
+/// fx.slang's per-instance DecalIn.
+struct DecalBlock {
+	glm::vec4 rows[3];	///< world -> the decal's unit box
+	glm::vec4 color;
+	glm::vec4 params;	///< x: blend mode + flags, y: erosion, z: edge width, w: cos(max slope)
+	glm::vec4 tile;		///< corner and size, in texture space
+	glm::vec4 surface;	///< x: relief, y: depth, z: roughness, w: glow
+};
+constexpr int kDecalRows = sizeof(DecalBlock) / sizeof(glm::vec4);
+
 struct SceneDraw {
-	enum class Shader : uint8_t { Mesh, Body, Sprites, MeshParticles };
+	enum class Shader : uint8_t { Mesh, Body, Decal, Sprites, MeshParticles };
 	Shader shader = Shader::Mesh;
 	int blend = -1;			///< -1 opaque, else an fx::BlendMode
 	bool depthWrite = false;
 	const fx::Model* model = nullptr;	///< the geometry; null for sprites
 	int image = -1;			///< the model's base colour image; -1 white
-	const std::string* texture = nullptr;	///< sprites: the particle texture's name
+	const std::string* texture = nullptr;	///< sprites and decals: the texture's name
+	const fx::DecalDraw* decal = nullptr;	///< decals: for the names of its surface maps
+	uint32_t decalBlock = 0;	///< decals: index into ScenePlan::decals
 	uint32_t push = 0;		///< index into ScenePlan::pushes
 	uint32_t first = 0, count = 0;	///< index range (meshes), vertices (sprites)
 	int32_t baseVertex = 0;
@@ -106,6 +125,7 @@ struct ScenePlan {
 	CameraUBO camera{};
 	std::vector<SceneDraw> draws;
 	std::vector<PushBlock> pushes;
+	std::vector<DecalBlock> decals;
 	std::vector<ParticleInstance> instances;
 	/// Every model a draw uses, so a backend can make its buffers first.
 	std::vector<std::shared_ptr<const fx::Model>> models;
@@ -144,6 +164,11 @@ public:
 private:
 	bool opaqueImage(const std::shared_ptr<const fx::Model>& m, int image);
 	bool drawnByVsd(const fx::MeshDraw& md, const fx::MeshNodeDraw& nd);
+	/// Adds the frame's decals: each draws its receivers once more, `solids`
+	/// (indices into out.draws) and the ground square.
+	void planDecals(const SceneFrame& frame, const std::vector<size_t>& solids, ScenePlan& out);
+
+	std::shared_ptr<const fx::Model> m_square;	///< 1 m on XZ: the ground under a decal
 
 	std::map<std::pair<const fx::Model*, int>, std::pair<std::weak_ptr<const fx::Model>, bool>> m_opaqueImages;
 };

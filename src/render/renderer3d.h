@@ -172,7 +172,7 @@ private:
 		bool receivesDecals;	///< solid, so a decal can lie on it
 	};
 	struct DecalCmd {
-		VkDescriptorSet texture;
+		VkDescriptorSet texture, maps;
 		BlendMode blend;
 		glm::mat4 ground;	///< places the ground square under the decal
 		bool onGround, onMeshes;
@@ -218,6 +218,8 @@ private:
 	void recordParticles(VkCommandBuffer cmd, size_t first, size_t last);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
 	GpuTexture* particleTexture(const std::string& name, AssetCache& assets);
+	/// The set holding a decal's relief, surface and glow maps, white for none.
+	VkDescriptorSet decalMaps(const DecalDraw& d, AssetCache& assets);
 	GpuModel* model(const std::shared_ptr<const Model>& m);
 	void ensure(vk::Buffer& buf, size_t& capacity, size_t bytes, VkBufferUsageFlags usage);
 	void writeFrameSet(FrameData& f);
@@ -235,7 +237,7 @@ private:
 	/// The package m_fxMain and m_fxShadow are made from: m_fx's, or the last
 	/// one reloadShaders() took.
 	std::unique_ptr<sfx::Package> m_package;
-	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE;	///< m_fx's
+	VkDescriptorSetLayout m_frameLayout = VK_NULL_HANDLE, m_texLayout = VK_NULL_HANDLE, m_decalMapLayout = VK_NULL_HANDLE;	///< m_fx's
 	/// m_fxMain's, one per technique; every one has both sets and the push range.
 	VkPipelineLayout m_meshLayout = VK_NULL_HANDLE, m_particleLayout = VK_NULL_HANDLE, m_lineLayout = VK_NULL_HANDLE;
 	VkPipelineLayout m_decalLayout = VK_NULL_HANDLE;
@@ -261,6 +263,7 @@ private:
 	std::unique_ptr<GpuTexture> m_white;
 	vk::Buffer m_quadVertices, m_quadIndices;	///< a unit square on XZ: the ground under a decal
 	std::map<std::string, std::unique_ptr<GpuTexture>> m_particleTextures;
+	std::map<std::array<std::string, 3>, VkDescriptorSet> m_decalMaps;	///< by the names of the maps
 	std::map<const Model*, std::unique_ptr<GpuModel>> m_models;
 	uint64_t m_assetGeneration = 0;
 	FrameData m_frames[vk::Context::kFramesInFlight];

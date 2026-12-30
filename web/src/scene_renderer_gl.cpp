@@ -4,6 +4,7 @@
 #include "scene_shaders_gl.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -112,17 +113,18 @@ struct GlSceneRenderer::Impl {
 	};
 	struct Program {
 		GLuint id = 0;
-		GLint pc = -1, pcInfo = -1;
+		GLint pc = -1, pcInfo = -1, decal = -1;
 	};
 	/// A plan draw with this context's buffers and texture.
 	struct Draw {
 		const SceneDraw* s;
 		const Model* model;	///< null for sprites
 		GLuint texture;
+		std::array<GLuint, 3> maps;	///< decals: relief, surface and glow
 	};
 
 	Gl* gl = nullptr;
-	Program line, mesh, body, sprites, meshParticles;
+	Program line, mesh, body, decal, sprites, meshParticles;
 	Program solid;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
 	GLuint vaoLine = 0, vaoMesh = 0, vaoSprites = 0, vaoMeshParticles = 0;
 	GLuint camera = 0, instances = 0, lines = 0, joints = 0;
@@ -159,7 +161,7 @@ struct GlSceneRenderer::Impl {
 			glDeleteBuffers(3, buffers);
 		}
 		if (joints) glDeleteTextures(1, &joints);
-		for (Program* p : { &line, &mesh, &body, &sprites, &meshParticles, &solid })
+		for (Program* p : { &line, &mesh, &body, &decal, &sprites, &meshParticles, &solid })
 			if (p->id) glDeleteProgram(p->id);
 	}
 
@@ -191,7 +193,11 @@ bool GlSceneRenderer::Impl::program(Program& p, const char* label, const char* v
 	glUseProgram(p.id);
 	glUniform1i(glGetUniformLocation(p.id, "baseTex"), 0);
 	glUniform1i(glGetUniformLocation(p.id, "jointTex"), 1);
+	glUniform1i(glGetUniformLocation(p.id, "reliefTex"), 2);
+	glUniform1i(glGetUniformLocation(p.id, "surfaceTex"), 3);
+	glUniform1i(glGetUniformLocation(p.id, "glowTex"), 4);
 	p.pc = glGetUniformLocation(p.id, "pc");
+	p.decal = glGetUniformLocation(p.id, "decal");
 	p.pcInfo = glGetUniformLocation(p.id, "pcInfo");
 	return true;
 }
@@ -200,6 +206,7 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 {
 	if (!program(line, "lines", kGlLineVS, kGlLineFS, error) || !program(mesh, "mesh", kGlMeshVS, kGlMeshFS, error)
 		|| !program(body, "body", kGlMeshVS, kGlBodyFS, error)
+		|| !program(decal, "decal", kGlDecalVS, kGlDecalFS, error)
 		|| !program(sprites, "sprites", kGlParticleVS, kGlParticleFS, error)
 		|| !program(meshParticles, "mesh particles", kGlParticleMeshVS, kGlParticleMeshFS, error))
 		return false;
@@ -320,6 +327,7 @@ const GlSceneRenderer::Impl::Program& GlSceneRenderer::Impl::programFor(const Sc
 	switch (d.shader) {
 	case SceneDraw::Shader::Body: return body;
 	case SceneDraw::Shader::Mesh: return mesh;
+	case SceneDraw::Shader::Decal: return decal;
 	case SceneDraw::Shader::Sprites: return sprites;
 	case SceneDraw::Shader::MeshParticles: return meshParticles;
 	}
@@ -381,12 +389,18 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		const SceneDraw& s = plan.draws[i];
 		if (i == plan.lineDrawIndex) r.lineDrawIndex = r.draws.size();
 		if (i == plan.surfaceDrawIndex) r.surfaceDrawIndex = r.draws.size();
-		Impl::Draw d{ &s, nullptr, r.white->tex };
+		Impl::Draw d{ &s, nullptr, r.white->tex, {} };
 		if (s.shader == SceneDraw::Shader::Sprites) {
 			d.texture = r.particleTexture(*s.texture, assets);
 		} else {
 			d.model = resolved[s.model];
 			if (!d.model) continue;
+			if (s.decal) {
+				d.texture = r.particleTexture(*s.texture, assets);
+				// the shader does not read the white one that stands for a missing map
+				auto map = [&](const std::string& name) { return name.empty() ? r.white->tex : r.particleTexture(name, assets); };
+				d.maps = { map(s.decal->reliefMap), map(s.decal->surfaceMap), map(s.decal->glowMap) };
+			}
 			if (s.image >= 0 && s.image < int(d.model->images.size()) && d.model->images[size_t(s.image)])
 				d.texture = d.model->images[size_t(s.image)]->tex;
 		}
@@ -430,7 +444,8 @@ void GlSceneRenderer::Impl::setPush(const Program& p, const SceneDraw& s) const
 {
 	const PushBlock& push = plan.pushes[s.push];
 	glUniform4fv(p.pc, 8, &push[0].x);
-	if (s.shader == SceneDraw::Shader::Mesh || s.shader == SceneDraw::Shader::Body) {
+	if (s.shader == SceneDraw::Shader::Decal) glUniform4fv(p.decal, kDecalRows, &plan.decals[s.decalBlock].rows[0].x);
+	if (s.shader == SceneDraw::Shader::Mesh || s.shader == SceneDraw::Shader::Body || s.shader == SceneDraw::Shader::Decal) {
 		glm::ivec4 info;
 		std::memcpy(&info, &push[offsetof(MeshPush, info) / sizeof(glm::vec4)], sizeof(info));
 		glUniform4iv(p.pcInfo, 1, &info.x);
@@ -555,6 +570,14 @@ void GlSceneRenderer::draw()
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
 			glDrawElementsInstanced(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4),
 				GLsizei(s.instances));
+			break;
+		case SceneDraw::Shader::Decal:
+			for (GLuint i = 0; i < d.maps.size(); ++i) {
+				glActiveTexture(GL_TEXTURE2 + i);
+				glBindTexture(GL_TEXTURE_2D, d.maps[i]);
+			}
+			glActiveTexture(GL_TEXTURE0);
+			r.drawMesh(d);
 			break;
 		case SceneDraw::Shader::Mesh:
 		case SceneDraw::Shader::Body:

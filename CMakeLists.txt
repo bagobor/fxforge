@@ -195,7 +195,7 @@ if(FXFORGE_BUILD_TESTS)
 			samples/effects/fireball.fxeffect samples/effects/gravity_well.fxeffect
 			samples/effects/tentacle_summon.fxeffect samples/effects/rockfall.fxeffect
 			samples/effects/water_pour.fxeffect samples/effects/flame.fxeffect
-			samples/effects/smoke.fxeffect
+			samples/effects/smoke.fxeffect samples/effects/surface_decals.fxeffect
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	add_test(NAME fxtool_mcp
 		COMMAND ${CMAKE_COMMAND} -DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

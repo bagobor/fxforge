@@ -87,9 +87,10 @@ func _named(baked: Resource) -> Array[String]:
 		for key: String in ["texture", "mesh", "scene", "file"]:
 			if track.has(key) and not names.has(track[key]):
 				names.append(track[key])
-		for file: String in track.get("textures", []):
-			if not names.has(file):
-				names.append(file)
+		for list: String in ["textures", "normals", "orms", "emissions"]:
+			for file: String in track.get(list, []):
+				if not names.has(file):
+					names.append(file)
 	return names
 
 

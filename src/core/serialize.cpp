@@ -169,7 +169,9 @@ namespace {
 		return {
 			{ "texture", d.texture }, { "size", value(d.size) }, { "tilesX", d.tilesX }, { "tilesY", d.tilesY },
 			{ "frame", curve(d.frame) }, { "erosion", curve(d.erosion) }, { "softEdge", d.softEdge }, { "lit", d.lit },
-			{ "meshes", d.meshes }, { "maxSlope", d.maxSlope },
+			{ "meshes", d.meshes }, { "maxSlope", d.maxSlope }, { "reliefMap", d.reliefMap }, { "relief", d.relief },
+			{ "depth", d.depth }, { "surfaceMap", d.surfaceMap }, { "roughness", d.roughness }, { "glowMap", d.glowMap },
+			{ "glow", curve(d.glow) },
 		};
 	}
 
@@ -185,11 +187,22 @@ namespace {
 		get(j, "lit", d.lit);
 		get(j, "meshes", d.meshes);
 		get(j, "maxSlope", d.maxSlope);
+		get(j, "reliefMap", d.reliefMap);
+		get(j, "relief", d.relief);
+		get(j, "depth", d.depth);
+		get(j, "surfaceMap", d.surfaceMap);
+		get(j, "roughness", d.roughness);
+		get(j, "glowMap", d.glowMap);
+		get(j, "glow", d.glow);
 		for (int i = 0; i < 3; ++i) limit(d.size[i], 0.001f, 1000.f);
 		d.tilesX = std::clamp(d.tilesX, 1, 64);
 		d.tilesY = std::clamp(d.tilesY, 1, 64);
 		limit(d.softEdge, 0.f, 1.f);
 		limit(d.maxSlope, 0.f, 90.f);
+		limit(d.relief, 0.f, 10.f);
+		limit(d.depth, 0.f, 10.f);
+		limit(d.roughness, 0.f, 1.f);
+		limit(d.glow, 0.f, 100.f);
 	}
 
 	void readData(const json& j, ParticleTrackData& d)

@@ -3,6 +3,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <numeric>
 
@@ -44,6 +45,23 @@ uint32_t addPush(ScenePlan& plan, const T& block)
 	std::memcpy(p.data(), &block, sizeof(T));
 	plan.pushes.push_back(p);
 	return uint32_t(plan.pushes.size() - 1);
+}
+
+// fx.slang's DECAL_ flags
+constexpr int kDecalLit = 8, kDecalRelief = 16, kDecalSurface = 32, kDecalGlow = 64;
+
+std::shared_ptr<const fx::Model> unitSquare()
+{
+	auto m = std::make_shared<fx::Model>();
+	m->path = "<decal ground>";
+	for (const glm::vec2 c : { glm::vec2(-0.5f, -0.5f), glm::vec2(0.5f, -0.5f), glm::vec2(0.5f, 0.5f), glm::vec2(-0.5f, 0.5f) }) {
+		fx::ModelVertex v;
+		v.pos = glm::vec3(c.x, 0.f, c.y);
+		v.normal = glm::vec3(0.f, 1.f, 0.f);
+		m->vertices.push_back(v);
+	}
+	m->indices = { 0, 1, 2, 0, 2, 3 };
+	return m;
 }
 
 struct MeshCmd {
@@ -109,12 +127,79 @@ FluidUBO ScenePlan::fluidUniforms(glm::uvec2 size, glm::uvec2 corner, glm::uvec2
 	return u;
 }
 
+// Renderer3D::prepareDecals and the decal part of its record().
+void ScenePlanner::planDecals(const SceneFrame& frame, const std::vector<size_t>& solids, ScenePlan& out)
+{
+	const float half = frame.ground ? frame.ground->boundsMax.x : 1e6f;
+	const bool aboveGround = out.camera.camPos.y > 0.f;
+	for (const fx::DecalDraw& d : frame.list->decals) {
+		const float det = glm::determinant(glm::mat3(d.world));
+		if (d.color.a <= 0.002f || !std::isfinite(det) || std::abs(det) < 1e-12f) continue;
+
+		const bool glows = !d.glowMap.empty() && d.glow > 0.f;
+		// paint with a glow covers by its alpha and adds the glow in full
+		const BlendMode blend = glows && d.blend == BlendMode::Alpha ? BlendMode::Premultiplied : d.blend;
+		const int flags = (d.lit ? kDecalLit : 0) | (d.reliefMap.empty() ? 0 : kDecalRelief)
+			| (d.surfaceMap.empty() ? 0 : kDecalSurface) | (glows ? kDecalGlow : 0);
+		const glm::mat4 rows = glm::transpose(glm::inverse(d.world));
+		const int tilesX = std::max(d.tilesX, 1), tilesY = std::max(d.tilesY, 1);
+		const int tile = int(d.frame + 0.5f) % (tilesX * tilesY);
+		DecalBlock b;
+		b.rows[0] = rows[0];
+		b.rows[1] = rows[1];
+		b.rows[2] = rows[2];
+		b.color = d.color;
+		b.params = glm::vec4(float(int(blend) + flags), d.erosion, d.softEdge, std::cos(glm::radians(d.maxSlope)));
+		b.tile = glm::vec4(float(tile % tilesX) / float(tilesX), float(tile / tilesX) / float(tilesY), 1.f / float(tilesX),
+			1.f / float(tilesY));
+		b.surface = glm::vec4(d.relief, d.depth, d.roughness, d.glow);
+		out.decals.push_back(b);
+
+		SceneDraw draw{};
+		draw.shader = SceneDraw::Shader::Decal;
+		draw.blend = int(blend);
+		draw.texture = &d.texture;
+		draw.decal = &d;
+		draw.decalBlock = uint32_t(out.decals.size() - 1);
+
+		// the box's extent in the world, cut to the ground's
+		const glm::vec3 centre(d.world[3]);
+		const glm::vec3 reach = 0.5f * (glm::abs(glm::vec3(d.world[0])) + glm::abs(glm::vec3(d.world[1])) + glm::abs(glm::vec3(d.world[2])));
+		const glm::vec3 mn = centre - reach, mx = centre + reach;
+		const float x0 = std::max(mn.x, -half), x1 = std::min(mx.x, half);
+		const float z0 = std::max(mn.z, -half), z1 = std::min(mx.z, half);
+		if (aboveGround && mn.y <= 0.f && mx.y >= 0.f && x0 < x1 && z0 < z1) {
+			if (!m_square) m_square = unitSquare();
+			if (std::find(out.models.begin(), out.models.end(), m_square) == out.models.end()) out.models.push_back(m_square);
+			const glm::mat4 ground = glm::translate(glm::mat4(1.f), glm::vec3((x0 + x1) * 0.5f, 0.f, (z0 + z1) * 0.5f))
+				* glm::scale(glm::mat4(1.f), glm::vec3(x1 - x0, 1.f, z1 - z0));
+			SceneDraw g = draw;
+			g.model = m_square.get();
+			g.push = addPush(out, MeshPush{ ground, glm::vec4(1.f), glm::vec4(0.f), glm::ivec4(-1, 0, 0, 0) });
+			g.count = uint32_t(m_square->indices.size());
+			out.draws.push_back(g);
+		}
+		if (!d.meshes) continue;
+		for (const size_t i : solids) {
+			const SceneDraw& on = out.draws[i];
+			SceneDraw g = draw;
+			g.model = on.model;
+			g.push = on.push;	// its place and joints; the decal's shader reads no more of it
+			g.first = on.first;
+			g.count = on.count;
+			g.baseVertex = on.baseVertex;
+			out.draws.push_back(g);
+		}
+	}
+}
+
 void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 {
 	const fx::RenderList& list = *frame.list;
 	const fx::OrbitCamera& cam = *frame.camera;
 	out.draws.clear();
 	out.pushes.clear();
+	out.decals.clear();
 	out.instances.clear();
 	out.models.clear();
 	out.surface.clear();
@@ -145,6 +230,7 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 	ubo.lightColor = glm::vec4(kLightColor, 0.f);
 	ubo.ambient = glm::vec4(kAmbientColor, kAmbientIntensity);
 	ubo.fog = glm::vec4(untonemapped(frame.background), kFogDensity);
+	ubo.sky = glm::vec4(frame.background, 0.f);
 
 	// meshes
 	std::vector<MeshCmd> meshes;
@@ -187,7 +273,15 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 		return false;
 	});
 	out.lineDrawIndex = 0;
+	std::vector<size_t> solids;	// what decals lie on
+	bool decalsPlanned = false;
 	for (const MeshCmd& c : meshes) {
+		if (!c.opaque && !decalsPlanned) {
+			planDecals(frame, solids, out);
+			decalsPlanned = true;
+		}
+		// a cutout's holes would catch a decal in mid-air
+		if (c.opaque && c.blend != BlendMode::Cutout && c.model != frame.ground) solids.push_back(out.draws.size());
 		SceneDraw d{};
 		if (c.body) {
 			d.shader = SceneDraw::Shader::Body;
@@ -212,6 +306,7 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 		out.draws.push_back(d);
 		if (c.body) out.lineDrawIndex = out.draws.size();
 	}
+	if (!decalsPlanned) planDecals(frame, solids, out);
 
 	// particles
 	std::vector<ParticleInstance>& inst = out.instances;
