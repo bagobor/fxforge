@@ -37,6 +37,7 @@ include(FetchContent)
 
 # gamegui (bagobor/gamegui), for the editor and its browser build
 set(FXFORGE_GAMEGUI_TAG 9944ebb0fab1fa5acdce54dfcb26824cf1b92670)
+set(FXFORGE_SLANG_EFFECTS_TAG 7824fc299b58b6d1a08aa4d4ea4e0f75be7c46a9)  # main: Windows Slang runtime (PR 1)
 
 # Windows: every program here takes and gives paths in UTF-8, as GLFW, gamegui
 # and the file dialogs do. The manifest makes UTF-8 the process's code page;
@@ -259,7 +260,7 @@ if(FXFORGE_BUILD_EDITOR)
 	set(SFX_BUILD_RELOAD ${FXFORGE_HOT_RELOAD})
 	FetchContent_Declare(slang_effects
 		GIT_REPOSITORY https://github.com/bagobor/slang-effects.git
-		GIT_TAG        7824fc299b58b6d1a08aa4d4ea4e0f75be7c46a9)  # main: Windows Slang runtime (PR 1)
+		GIT_TAG        ${FXFORGE_SLANG_EFFECTS_TAG})
 	FetchContent_MakeAvailable(slang_effects)
 
 	# Shaders: Slang -> packages -> C headers in the build tree. fx_single is

@@ -12,7 +12,7 @@
 //   beginFrame, prepareScene, (gui update), drawScene, (gui render), endFrame
 //
 // Both give the same picture: ScenePlanner decides what the scene draws, and
-// each backend's shaders port the same WGSL.
+// WebGL 2's shaders port the Slang that WebGPU's are cooked from.
 
 #include "scene_plan.h"
 

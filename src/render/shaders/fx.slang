@@ -16,6 +16,9 @@
 //   meshShadowMV         one multiview draw
 //   particleMeshShadowMV
 //
+// The browser player's WebGPU backend draws with these passes too: fx_web.slang
+// includes this file with FX_WEB defined and adds its own.
+//
 // Matrices are column-major (sfxc -matrix-layout-column-major), as glm
 // writes them. The descriptor sets are the renderer's: set 0 per frame, set 1
 // a texture per draw, set 2 a decal's surface maps.
@@ -32,6 +35,13 @@ struct CameraData
     float4 camUp;       // xyz
     float4 lightDir;    // xyz: towards the light
     float4 sky;         // rgb: the display colour behind the effect, for what decals mirror
+#ifdef FX_WEB
+    // what fx_web.slang's body pass lights with, as vsd-render's globals
+    float4 lightPos;    // xyz, w: intensity
+    float4 lightColor;  // rgb, linear
+    float4 ambient;     // rgb: from above, w: intensity
+    float4 fog;         // rgb, w: density
+#endif
 };
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> cam;
 [[vk::binding(1, 0)]] StructuredBuffer<float4x4> joints;
@@ -47,12 +57,26 @@ struct ShadowData
 };
 [[vk::binding(2, 0)]] ConstantBuffer<ShadowData> shadow;
 
-[[vk::binding(0, 1)]] Sampler2D baseTex;
+// A picture is a texture with its sampler. WebGPU has no such pair: there it
+// is the texture alone, and all of them share one sampler.
+#ifdef FX_WEB
+[[vk::binding(1, 1)]] SamplerState pictureSampler;
+typealias Picture = Texture2D<float4>;
+extension Texture2D<float4>
+{
+    float4 Sample(float2 uv) { return this.Sample(pictureSampler, uv); }
+    float4 SampleGrad(float2 uv, float2 gx, float2 gy) { return this.SampleGrad(pictureSampler, uv, gx, gy); }
+}
+#else
+typealias Picture = Sampler2D;
+#endif
+
+[[vk::binding(0, 1)]] Picture baseTex;
 
 // A decal's surface maps, on the same tiles as its picture.
-[[vk::binding(0, 2)]] Sampler2D reliefTex;   // rgb: normal, +Y to the picture's top; a: height, 1 at the surface
-[[vk::binding(1, 2)]] Sampler2D surfaceTex;  // r: occlusion, g: roughness, b: metal; a: what erosion takes last
-[[vk::binding(2, 2)]] Sampler2D glowTex;     // rgb: light added on top
+[[vk::binding(0, 2)]] Picture reliefTex;   // rgb: normal, +Y to the picture's top; a: height, 1 at the surface
+[[vk::binding(1, 2)]] Picture surfaceTex;  // r: occlusion, g: roughness, b: metal; a: what erosion takes last
+[[vk::binding(2, 2)]] Picture glowTex;     // rgb: light added on top
 
 // One push block for every pass (a package has one): 128 bytes, the push
 // constant space every Vulkan device has. Meshes push MeshPush, particles
@@ -241,9 +265,8 @@ struct MeshOut
     float3 world : WORLD;
 };
 
-[shader("vertex")]
-[Pass("mesh")]
-MeshOut meshVS(MeshIn i)
+// apart from meshVS: an entry point that calls another hangs the compiler
+MeshOut skinnedMesh(MeshIn i)
 {
     float4x4 m = mul(meshModel(), skinMatrix(i.joints, i.weights));
     float4 world = mul(m, float4(i.pos, 1.0));
@@ -254,6 +277,10 @@ MeshOut meshVS(MeshIn i)
     o.pos = mul(cam.viewProj, world);
     return o;
 }
+
+[shader("vertex")]
+[Pass("mesh")]
+MeshOut meshVS(MeshIn i) { return skinnedMesh(i); }
 
 [shader("fragment")]
 [Pass("mesh")]
@@ -306,6 +333,8 @@ static const int DECAL_LIT = 8;
 static const int DECAL_RELIEF = 16;   // each: there is such a map
 static const int DECAL_SURFACE = 32;
 static const int DECAL_GLOW = 64;
+// WGSL allows no nointerpolation in a struct that plain functions take: hand
+// them the fields they need.
 struct DecalOut
 {
     float4 pos : SV_Position;
@@ -393,7 +422,7 @@ float3 shadeSurface(float3 base, float3 n, float3 v, float occlusion, float roug
 
 // Half a texel of a picture, over the tile: sampling closer to the tile's border
 // would mix in the next tile. A decal's picture and maps differ in size.
-float2 borderOf(Sampler2D picture, float4 tile)
+float2 borderOf(Picture picture, float4 tile)
 {
     float w, h;
     picture.GetDimensions(w, h);
@@ -403,17 +432,17 @@ float2 borderOf(Sampler2D picture, float4 tile)
 float2 inTile(float2 uv, float4 tile, float2 border) { return tile.xy + clamp(uv, border, 1.0 - border) * tile.zw; }
 
 // Depth under the surface, 0 .. 1, at `uv` of a decal's tile.
-float reliefDepth(DecalOut i, float2 uv, float2 border, float2 gx, float2 gy)
+float reliefDepth(float4 tile, float2 uv, float2 border, float2 gx, float2 gy)
 {
-    return 1.0 - reliefTex.SampleGrad(inTile(uv, i.tile, border), gx, gy).a;
+    return 1.0 - reliefTex.SampleGrad(inTile(uv, tile, border), gx, gy).a;
 }
 
 // How a step along `dir` moves over the tile while it goes one metre down (or
 // up) through surface `n`.
-float2 slide(DecalOut i, float3 dir, float3 n)
+float2 slide(float4 row0, float4 row2, float3 dir, float3 n)
 {
     float3 along = (dir - n * dot(dir, n)) / max(abs(dot(dir, n)), 0.2);
-    return float2(dot(i.row0.xyz, along), dot(i.row2.xyz, along));
+    return float2(dot(row0.xyz, along), dot(row2.xyz, along));
 }
 
 [shader("fragment")]
@@ -448,17 +477,17 @@ float4 decalFS(DecalOut i) : SV_Target
     // look from there to the light.
     float open = 1.0;
     if (hasRelief && i.surface.y > 0.0) {
-        float2 whole = slide(i, -v, n) * i.surface.y;  // over the tile, from top to bottom
+        float2 whole = slide(i.row0, i.row2, -v, n) * i.surface.y;  // over the tile, from top to bottom
         int steps = int(lerp(40.0, 14.0, saturate(dot(n, v))));
         float stride = 1.0 / float(steps);
         float at = 0.0;
-        for (int s = 0; s < steps && reliefDepth(i, uv + whole * at, reliefBorder, gx, gy) > at; ++s)
+        for (int s = 0; s < steps && reliefDepth(i.tile, uv + whole * at, reliefBorder, gx, gy) > at; ++s)
             at += stride;
         // it went under within the last step: halve that down
         float above = max(at - stride, 0.0);
         for (int s = 0; s < 5; ++s) {
             float mid = 0.5 * (above + at);
-            if (reliefDepth(i, uv + whole * mid, reliefBorder, gx, gy) > mid) above = mid;
+            if (reliefDepth(i.tile, uv + whole * mid, reliefBorder, gx, gy) > mid) above = mid;
             else at = mid;
         }
         uv += whole * at;
@@ -468,11 +497,11 @@ float4 decalFS(DecalOut i) : SV_Target
             discard;
         if ((packed & DECAL_LIT) != 0) {
             float3 l = normalize(cam.lightDir.xyz);
-            float2 up = slide(i, l, n) * i.surface.y;
+            float2 up = slide(i.row0, i.row2, l, n) * i.surface.y;
             float block = 0.0;
             for (int s = 1; s <= 10; ++s) {
                 float rise = at * float(s) / 10.0;
-                float gap = (at - rise) - reliefDepth(i, uv + up * rise, reliefBorder, gx, gy);
+                float gap = (at - rise) - reliefDepth(i.tile, uv + up * rise, reliefBorder, gx, gy);
                 block = max(block, gap / (0.15 + rise));
             }
             open = 1.0 - saturate(block * 2.5);
@@ -729,6 +758,7 @@ float4 particleMeshFS(ParticleMeshOut i) : SV_Target
 }
 
 // ---------------------------------------------------------------- shadow casters
+#ifndef FX_WEB  // the browser has no shadows
 
 // The light-space distance vsd-render's own casters write: from the view's
 // light, over its far plane, into R (the pipeline masks the rest). The texels
@@ -843,3 +873,4 @@ float4 shadowFS(ShadowOut i) : SV_Target
     float4 light = shadow.lightPos[i.view / 6];
     return float4(clamp(length(i.world - light.xyz) / light.w, 0.0, 1.0), 0.0, 0.0, 0.0);
 }
+#endif

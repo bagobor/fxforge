@@ -1,11 +1,14 @@
 #include "scene_renderer.h"
 
 #include "fluid_renderer.h"
-#include "scene_shaders.h"
+#include "fx_web_sfxpkg.h"
+
+#include <sfx/wgpu.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 
 namespace fx::web {
 
@@ -16,8 +19,7 @@ using fx::BlendMode;
 /// A draw's push block lives in its own slot of one uniform buffer, bound
 /// with a dynamic offset: WebGPU has no push constants.
 constexpr uint32_t kPushStride = 256;
-constexpr uint32_t kPushSize = sizeof(PushBlock) + sizeof(DecalBlock);	///< the shader's Push
-static_assert(kPushSize <= kPushStride);
+static_assert(sizeof(PushBlock) <= kPushStride);
 
 bool writesDepth(BlendMode blend)
 {
@@ -25,40 +27,118 @@ bool writesDepth(BlendMode blend)
 }
 
 /// Colour blending for -1 (opaque) or a BlendMode, as Renderer3D's blendTarget().
-wgpu::BlendState blendState(int blend, bool& enabled)
+sfx::BlendTarget blendTarget(int blend)
 {
-	using F = wgpu::BlendFactor;
-	wgpu::BlendState b{};
-	b.color = { wgpu::BlendOperation::Add, F::One, F::Zero };
-	b.alpha = { wgpu::BlendOperation::Add, F::One, F::OneMinusSrcAlpha };
-	enabled = blend >= 0 && BlendMode(blend) != BlendMode::Cutout;
-	if (!enabled) return b;
+	using F = sfx::BlendFactor;
+	sfx::BlendTarget t;
+	if (blend < 0 || BlendMode(blend) == BlendMode::Cutout) return t;
+	t.enable = 1;
+	t.srcAlpha = F::One;
+	t.dstAlpha = F::OneMinusSrcAlpha;
 	switch (BlendMode(blend)) {
 	case BlendMode::Alpha:
-		b.color = { wgpu::BlendOperation::Add, F::SrcAlpha, F::OneMinusSrcAlpha };
+		t.srcColor = F::SrcAlpha;
+		t.dstColor = F::OneMinusSrcAlpha;
 		break;
 	case BlendMode::Additive:
-		b.color = { wgpu::BlendOperation::Add, F::SrcAlpha, F::One };
-		b.alpha.dstFactor = F::One;
+		t.srcColor = F::SrcAlpha;
+		t.dstColor = F::One;
+		t.dstAlpha = F::One;
 		break;
 	case BlendMode::Premultiplied:
-		b.color = { wgpu::BlendOperation::Add, F::One, F::OneMinusSrcAlpha };
+		t.srcColor = F::One;
+		t.dstColor = F::OneMinusSrcAlpha;
 		break;
 	case BlendMode::Multiply:
-		b.color = { wgpu::BlendOperation::Add, F::Dst, F::Zero };
-		b.alpha = { wgpu::BlendOperation::Add, F::Zero, F::One };
+		t.srcColor = F::DstColor;
+		t.dstColor = F::Zero;
+		t.srcAlpha = F::Zero;
+		t.dstAlpha = F::One;
 		break;
 	case BlendMode::Screen:
-		b.color = { wgpu::BlendOperation::Add, F::One, F::OneMinusSrc };
+		t.srcColor = F::One;
+		t.dstColor = F::OneMinusSrcColor;
 		break;
 	case BlendMode::Subtract:
-		b.color = { wgpu::BlendOperation::ReverseSubtract, F::SrcAlpha, F::One };
-		b.alpha = { wgpu::BlendOperation::Add, F::Zero, F::One };
+		t.colorOp = sfx::BlendOp::ReverseSubtract;
+		t.srcColor = F::SrcAlpha;
+		t.dstColor = F::One;
+		t.srcAlpha = F::Zero;
+		t.dstAlpha = F::One;
 		break;
 	case BlendMode::Cutout: break;
 	}
-	return b;
+	return t;
 }
+
+// Vertex layouts, matched to the shaders' inputs by semantic, as Renderer3D's:
+// the second buffer is the particles' or the decals', an instance each.
+using Format = wgpu::VertexFormat;
+constexpr wgpu::VertexStepMode kPerInstance = wgpu::VertexStepMode::Instance;
+
+const sfx::wgpu::VertexBuffer kLineBuffers[] = { { sizeof(fx::LineVertex) } };
+const sfx::wgpu::VertexAttribute kLineAttributes[] = {
+	{ "POSITION", 0, 0, offsetof(fx::LineVertex, pos), Format::Float32x3 },
+	{ "COLOR", 0, 0, offsetof(fx::LineVertex, color), Format::Float32x4 },
+};
+const sfx::wgpu::VertexBuffer kSpriteBuffers[] = { { sizeof(ParticleInstance), kPerInstance } };
+const sfx::wgpu::VertexAttribute kSpriteAttributes[] = {
+	{ "PARTICLE", 0, 0, offsetof(ParticleInstance, posSize), Format::Float32x4 },
+	{ "PARTICLE", 1, 0, offsetof(ParticleInstance, color), Format::Float32x4 },
+	{ "PARTICLE", 2, 0, offsetof(ParticleInstance, velRot), Format::Float32x4 },
+	{ "PARTICLE", 3, 0, offsetof(ParticleInstance, extra), Format::Float32x4 },
+};
+/// A model's, and the particles'. A pass takes the ones it reads.
+const sfx::wgpu::VertexBuffer kMeshBuffers[] = { { sizeof(fx::ModelVertex) }, { sizeof(ParticleInstance), kPerInstance } };
+const sfx::wgpu::VertexAttribute kMeshAttributes[] = {
+	{ "POSITION", 0, 0, offsetof(fx::ModelVertex, pos), Format::Float32x3 },
+	{ "NORMAL", 0, 0, offsetof(fx::ModelVertex, normal), Format::Float32x3 },
+	{ "TEXCOORD", 0, 0, offsetof(fx::ModelVertex, uv), Format::Float32x2 },
+	{ "BLENDINDICES", 0, 0, offsetof(fx::ModelVertex, joints), Format::Uint16x4 },
+	{ "BLENDWEIGHT", 0, 0, offsetof(fx::ModelVertex, weights), Format::Float32x4 },
+	{ "PARTICLE", 0, 1, offsetof(ParticleInstance, posSize), Format::Float32x4 },
+	{ "PARTICLE", 1, 1, offsetof(ParticleInstance, color), Format::Float32x4 },
+	{ "PARTICLE", 2, 1, offsetof(ParticleInstance, velRot), Format::Float32x4 },
+	{ "PARTICLE", 3, 1, offsetof(ParticleInstance, extra), Format::Float32x4 },
+};
+const sfx::wgpu::VertexBuffer kDecalBuffers[] = { { sizeof(fx::ModelVertex) }, { sizeof(DecalBlock), kPerInstance } };
+const sfx::wgpu::VertexAttribute kDecalAttributes[] = {
+	{ "POSITION", 0, 0, offsetof(fx::ModelVertex, pos), Format::Float32x3 },
+	{ "NORMAL", 0, 0, offsetof(fx::ModelVertex, normal), Format::Float32x3 },
+	{ "BLENDINDICES", 0, 0, offsetof(fx::ModelVertex, joints), Format::Uint16x4 },
+	{ "BLENDWEIGHT", 0, 0, offsetof(fx::ModelVertex, weights), Format::Float32x4 },
+	{ "DECAL", 0, 1, offsetof(DecalBlock, rows) + 0 * sizeof(glm::vec4), Format::Float32x4 },
+	{ "DECAL", 1, 1, offsetof(DecalBlock, rows) + 1 * sizeof(glm::vec4), Format::Float32x4 },
+	{ "DECAL", 2, 1, offsetof(DecalBlock, rows) + 2 * sizeof(glm::vec4), Format::Float32x4 },
+	{ "DECAL", 3, 1, offsetof(DecalBlock, color), Format::Float32x4 },
+	{ "DECAL", 4, 1, offsetof(DecalBlock, params), Format::Float32x4 },
+	{ "DECAL", 5, 1, offsetof(DecalBlock, tile), Format::Float32x4 },
+	{ "DECAL", 6, 1, offsetof(DecalBlock, surface), Format::Float32x4 },
+};
+
+/// The passes of fx_web.slang: the shaders a SceneDraw asks for, in
+/// SceneDraw::Shader's order, and what the renderer draws besides.
+enum PassId : uint8_t { Mesh, Body, Decal, Sprites, MeshParticles, Solid, Line, Fill, kPassCount };
+static_assert(int(SceneDraw::Shader::MeshParticles) == MeshParticles);
+
+struct PassInfo {
+	const char* technique;
+	std::span<const sfx::wgpu::VertexBuffer> buffers;
+	std::span<const sfx::wgpu::VertexAttribute> attributes;
+	bool textured;	///< each draw sets the texture's group
+};
+const PassInfo kPasses[kPassCount] = {
+	{ "mesh", kMeshBuffers, kMeshAttributes, true },
+	{ "body", kMeshBuffers, kMeshAttributes, true },
+	{ "decal", kDecalBuffers, kDecalAttributes, true },
+	{ "particle", kSpriteBuffers, kSpriteAttributes, true },
+	{ "particleMesh", kMeshBuffers, kMeshAttributes, true },
+	{ "solid", kMeshBuffers, kMeshAttributes, true },
+	{ "line", kLineBuffers, kLineAttributes, false },
+	{ "fill", {}, {}, false },
+};
+/// The groups a draw sets itself. The others hold the same for all of a pass.
+constexpr uint32_t kTextureGroup = 1, kDecalMapGroup = 2;
 
 } // namespace
 
@@ -72,11 +152,15 @@ struct SceneRenderer::Impl {
 		wgpu::Buffer vertices, indices;
 		std::vector<std::unique_ptr<Texture>> images;
 	};
-	enum class Kind : uint8_t { Mesh, Decal, Sprites, MeshParticles };
+	struct Pass {
+		const sfx::PassRec* rec = nullptr;
+		std::vector<wgpu::BindGroup> groups;	///< null where each draw sets its own
+		uint32_t pushGroup = sfx::kNone;
+	};
 	/// One draw, worked out in prepare().
 	struct Draw {
 		wgpu::RenderPipeline pipeline;
-		Kind kind;
+		PassId pass;
 		Model* model;	///< null for sprites
 		const wgpu::BindGroup* texture;
 		const wgpu::BindGroup* maps;	///< decals: the surface maps
@@ -87,19 +171,17 @@ struct SceneRenderer::Impl {
 		bool hidesLiquid;
 	};
 	Gpu* gpu = nullptr;
-	wgpu::ShaderModule module;
-	wgpu::BindGroupLayout frameLayout, texLayout, decalMapLayout;
-	wgpu::PipelineLayout layout, decalLayout;
-	wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid;
+	std::optional<sfx::wgpu::Effect> effect;
+	std::array<Pass, kPassCount> passes;
+	wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid, fill;
 	wgpu::RenderPipeline solid;	///< a mesh's depth, in FluidRenderer's measuring pass
 	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, decalPipe, particlePipe, particleMeshPipe;
 	wgpu::Sampler sampler;
 	std::unique_ptr<Texture> white;
 
-	wgpu::Buffer camera, joints, pushes, instances, lines;
-	size_t jointsCapacity = 0, pushesCapacity = 0, instancesCapacity = 0, linesCapacity = 0;
-	wgpu::BindGroup frameGroup;
-	bool frameGroupStale = true;
+	wgpu::Buffer camera, joints, pushes, instances, decals, lines;
+	size_t jointsCapacity = 0, pushesCapacity = 0, instancesCapacity = 0, decalsCapacity = 0, linesCapacity = 0;
+	bool groupsStale = true;	///< the passes' groups name a buffer that was replaced
 
 	std::map<std::string, std::unique_ptr<Texture>> particleTextures;	///< and decals'
 	std::map<std::array<std::string, 3>, wgpu::BindGroup> decalMaps;	///< by the names of the maps
@@ -109,9 +191,7 @@ struct SceneRenderer::Impl {
 	FluidRenderer fluid;
 
 	// the editor's viewport: a rect of the pass, filled with the background
-	wgpu::RenderPipeline fill;
-	wgpu::Buffer fillColor;
-	wgpu::BindGroup fillGroup;
+	uint32_t fillPush = 0;	///< the slot with its colour
 	bool inRect = false;
 	glm::uvec2 corner{ 0 }, size{ 0 };	///< the scene's part of the pass
 	glm::uvec2 passSize{ 0 };
@@ -124,9 +204,11 @@ struct SceneRenderer::Impl {
 	size_t lineDrawIndex = 0;	///< lines go in after the body meshes
 	size_t surfaceDrawIndex = 0;	///< the liquid goes in before draws[surfaceDrawIndex]
 
-	void build();
-	wgpu::RenderPipeline pipeline(const char* label, Kind kind, const char* vs, const char* fs, int blend, bool depthWrite,
-		bool lineList = false, bool measuring = false);
+	bool build(std::string& error);
+	wgpu::RenderPipeline pipeline(PassId pass, int blend, bool depthWrite);
+	void makeGroups();
+	void usePass(const wgpu::RenderPassEncoder& pass, PassId id) const;
+	void usePush(const wgpu::RenderPassEncoder& pass, PassId id, uint32_t offset) const;
 	wgpu::Buffer buffer(size_t bytes, wgpu::BufferUsage usage, const char* label);
 	void ensure(wgpu::Buffer& buf, size_t& capacity, size_t bytes, wgpu::BufferUsage usage, const char* label);
 	std::unique_ptr<Texture> texture(const fx::ModelImage& img, bool srgb);
@@ -153,134 +235,46 @@ void SceneRenderer::Impl::ensure(wgpu::Buffer& buf, size_t& capacity, size_t byt
 	buf = buffer(capacity, usage, label);
 }
 
-wgpu::RenderPipeline SceneRenderer::Impl::pipeline(const char* label, Kind kind, const char* vs, const char* fs, int blend,
-	bool depthWrite, bool lineList, bool measuring)
+wgpu::RenderPipeline SceneRenderer::Impl::pipeline(PassId id, int blend, bool depthWrite)
 {
-	// vertex layouts, as Renderer3D's
-	const std::array<wgpu::VertexAttribute, 2> lineAttrs{ {
-		{ nullptr, wgpu::VertexFormat::Float32x3, offsetof(fx::LineVertex, pos), 0 },
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(fx::LineVertex, color), 1 },
-	} };
-	const std::array<wgpu::VertexAttribute, 5> meshAttrs{ {
-		{ nullptr, wgpu::VertexFormat::Float32x3, offsetof(fx::ModelVertex, pos), 0 },
-		{ nullptr, wgpu::VertexFormat::Float32x3, offsetof(fx::ModelVertex, normal), 1 },
-		{ nullptr, wgpu::VertexFormat::Float32x2, offsetof(fx::ModelVertex, uv), 2 },
-		{ nullptr, wgpu::VertexFormat::Uint16x4, offsetof(fx::ModelVertex, joints), 3 },
-		{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(fx::ModelVertex, weights), 4 },
-	} };
-	auto instanceAttrs = [](uint32_t loc) {
-		return std::array<wgpu::VertexAttribute, 4>{ {
-			{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, posSize), loc },
-			{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, color), loc + 1 },
-			{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, velRot), loc + 2 },
-			{ nullptr, wgpu::VertexFormat::Float32x4, offsetof(ParticleInstance, extra), loc + 3 },
-		} };
-	};
-	const auto spriteAttrs = instanceAttrs(0);
-	const auto meshInstanceAttrs = instanceAttrs(3);
-
-	std::array<wgpu::VertexBufferLayout, 2> buffers{};
-	uint32_t bufferCount = 1;
-	if (lineList) {
-		buffers[0] = { nullptr, wgpu::VertexStepMode::Vertex, sizeof(fx::LineVertex), lineAttrs.size(), lineAttrs.data() };
-	} else if (kind == Kind::Sprites) {
-		buffers[0] = { nullptr, wgpu::VertexStepMode::Instance, sizeof(ParticleInstance), spriteAttrs.size(), spriteAttrs.data() };
-	} else if (kind == Kind::MeshParticles) {
-		// the particle shader reads position, normal and uv only
-		buffers[0] = { nullptr, wgpu::VertexStepMode::Vertex, sizeof(fx::ModelVertex), 3, meshAttrs.data() };
-		buffers[1] = { nullptr, wgpu::VertexStepMode::Instance, sizeof(ParticleInstance), meshInstanceAttrs.size(),
-			meshInstanceAttrs.data() };
-		bufferCount = 2;
-	} else {
-		buffers[0] = { nullptr, wgpu::VertexStepMode::Vertex, sizeof(fx::ModelVertex), meshAttrs.size(), meshAttrs.data() };
-	}
-
-	bool blending = false;
-	const wgpu::BlendState bs = blendState(blend, blending);
-	std::array<wgpu::ColorTargetState, FluidRenderer::kSumTargets> targets{};
-	targets[0].format = gpu->format();
-	targets[0].blend = blending ? &bs : nullptr;
-	if (measuring)
-		for (wgpu::ColorTargetState& t : targets) {
-			t.format = FluidRenderer::kSumFormat;
-			t.writeMask = wgpu::ColorWriteMask::None;
-		}
-	wgpu::FragmentState fragment{};
-	fragment.module = module;
-	fragment.entryPoint = fs;
-	fragment.targetCount = measuring ? targets.size() : 1;
-	fragment.targets = targets.data();
-	wgpu::DepthStencilState ds{};
-	ds.format = Gpu::kDepthFormat;
-	ds.depthWriteEnabled = depthWrite ? wgpu::OptionalBool::True : wgpu::OptionalBool::False;
-	ds.depthCompare = wgpu::CompareFunction::LessEqual;
-
-	wgpu::RenderPipelineDescriptor d{};
-	d.label = label;
-	d.layout = kind == Kind::Decal ? decalLayout : layout;
-	d.vertex.module = module;
-	d.vertex.entryPoint = vs;
-	d.vertex.bufferCount = bufferCount;
-	d.vertex.buffers = buffers.data();
-	d.primitive.topology = lineList ? wgpu::PrimitiveTopology::LineList : wgpu::PrimitiveTopology::TriangleList;
-	d.primitive.cullMode = wgpu::CullMode::None;
-	d.depthStencil = &ds;
-	d.multisample.count = measuring ? 1 : Gpu::kSamples;
-	d.fragment = &fragment;
-	return gpu->device().CreateRenderPipeline(&d);
+	const PassInfo& info = kPasses[id];
+	sfx::StateOverride state;
+	state.targets[0] = blendTarget(blend);
+	state.depthWrite = depthWrite;
+	sfx::wgpu::PipelineDesc d;
+	const wgpu::TextureFormat canvas[] = { gpu->format() };
+	const wgpu::TextureFormat sums[] = { FluidRenderer::kSumFormat, FluidRenderer::kSumFormat };
+	static_assert(std::size(sums) == FluidRenderer::kSumTargets);
+	const bool measuring = id == Solid;
+	if (measuring) d.colorFormats = sums;
+	else d.colorFormats = canvas;
+	d.depthFormat = Gpu::kDepthFormat;
+	d.samples = measuring ? 1 : Gpu::kSamples;
+	d.vertexBuffers = info.buffers;
+	d.vertexAttributes = info.attributes;
+	d.override = &state;
+	return effect->renderPipeline(*passes[id].rec, d);
 }
 
-void SceneRenderer::Impl::build()
+bool SceneRenderer::Impl::build(std::string& error)
 {
 	const wgpu::Device& dev = gpu->device();
-	module = shaderModule(dev, "scene", kSceneWgsl);
-	std::array<wgpu::BindGroupLayoutEntry, 3> fe{};
-	fe[0].binding = 0;
-	fe[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
-	fe[0].buffer.type = wgpu::BufferBindingType::Uniform;
-	fe[0].buffer.minBindingSize = sizeof(CameraUBO);
-	fe[1].binding = 1;
-	fe[1].visibility = wgpu::ShaderStage::Vertex;
-	fe[1].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
-	fe[2].binding = 2;
-	fe[2].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
-	fe[2].buffer.type = wgpu::BufferBindingType::Uniform;
-	fe[2].buffer.hasDynamicOffset = true;
-	fe[2].buffer.minBindingSize = kPushSize;
-	wgpu::BindGroupLayoutDescriptor fd{};
-	fd.entryCount = fe.size();
-	fd.entries = fe.data();
-	frameLayout = dev.CreateBindGroupLayout(&fd);
-
-	std::array<wgpu::BindGroupLayoutEntry, 2> te{};
-	te[0].binding = 0;
-	te[0].visibility = wgpu::ShaderStage::Fragment;
-	te[0].texture.sampleType = wgpu::TextureSampleType::Float;
-	te[0].texture.viewDimension = wgpu::TextureViewDimension::e2D;
-	te[1].binding = 1;
-	te[1].visibility = wgpu::ShaderStage::Fragment;
-	te[1].sampler.type = wgpu::SamplerBindingType::Filtering;
-	wgpu::BindGroupLayoutDescriptor td{};
-	td.entryCount = te.size();
-	td.entries = te.data();
-	texLayout = dev.CreateBindGroupLayout(&td);
-
-	std::array<wgpu::BindGroupLayoutEntry, 3> me{};
-	for (uint32_t i = 0; i < me.size(); ++i) {
-		me[i] = te[0];
-		me[i].binding = i;
+	std::string why;
+	std::optional<sfx::Package> package =
+		sfx::Package::fromMemory(std::as_bytes(std::span(fx_web_sfxpkg, fx_web_sfxpkg_size)), &why);
+	if (!package) {
+		error = "scene shaders: " + why;
+		return false;
 	}
-	td.entryCount = me.size();
-	td.entries = me.data();
-	decalMapLayout = dev.CreateBindGroupLayout(&td);
-
-	const wgpu::BindGroupLayout layouts[3] = { frameLayout, texLayout, decalMapLayout };
-	wgpu::PipelineLayoutDescriptor pld{};
-	pld.bindGroupLayoutCount = 2;
-	pld.bindGroupLayouts = layouts;
-	layout = dev.CreatePipelineLayout(&pld);
-	pld.bindGroupLayoutCount = 3;
-	decalLayout = dev.CreatePipelineLayout(&pld);
+	effect.emplace(dev, std::move(*package));
+	for (size_t i = 0; i < kPassCount; ++i) {
+		passes[i].rec = effect->pass(kPasses[i].technique);
+		if (!passes[i].rec) {
+			error = std::string("scene shaders: no pass ") + kPasses[i].technique;
+			return false;
+		}
+		if (const sfx::wgpu::PassLayout* l = effect->layout(*passes[i].rec)) passes[i].pushGroup = l->pushGroup;
+	}
 
 	wgpu::SamplerDescriptor sd{};
 	sd.magFilter = wgpu::FilterMode::Linear;
@@ -294,64 +288,58 @@ void SceneRenderer::Impl::build()
 	px.rgba = { 255, 255, 255, 255 };
 	white = texture(px, false);
 
-	// The fill: one triangle over the viewport in one colour, behind
-	// everything (depth 1, no depth write).
-	static const char* kFillWgsl = R"(
-@group(0) @binding(0) var<uniform> color : vec4f;
-@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
-	let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-	return vec4f(p * 2.0 - 1.0, 1.0, 1.0);
-}
-@fragment fn fs() -> @location(0) vec4f { return color; }
-)";
-	const wgpu::ShaderModule fillModule = shaderModule(dev, "fill", kFillWgsl);
-	wgpu::ColorTargetState fillTarget{};
-	fillTarget.format = gpu->format();
-	wgpu::FragmentState fillFragment{};
-	fillFragment.module = fillModule;
-	fillFragment.entryPoint = "fs";
-	fillFragment.targetCount = 1;
-	fillFragment.targets = &fillTarget;
-	wgpu::DepthStencilState fillDepth{};
-	fillDepth.format = Gpu::kDepthFormat;
-	fillDepth.depthWriteEnabled = wgpu::OptionalBool::False;
-	fillDepth.depthCompare = wgpu::CompareFunction::Always;
-	wgpu::RenderPipelineDescriptor fd2{};
-	fd2.label = "fill";
-	fd2.vertex.module = fillModule;
-	fd2.vertex.entryPoint = "vs";
-	fd2.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
-	fd2.depthStencil = &fillDepth;
-	fd2.multisample.count = Gpu::kSamples;
-	fd2.fragment = &fillFragment;
-	fill = dev.CreateRenderPipeline(&fd2);
-	fillColor = buffer(16, wgpu::BufferUsage::Uniform, "fill colour");
-	wgpu::BindGroupEntry fe2{};
-	fe2.binding = 0;
-	fe2.buffer = fillColor;
-	fe2.size = 16;
-	wgpu::BindGroupDescriptor fgd{};
-	fgd.layout = fill.GetBindGroupLayout(0);
-	fgd.entryCount = 1;
-	fgd.entries = &fe2;
-	fillGroup = dev.CreateBindGroup(&fgd);
-
-	line = pipeline("lines", Kind::Mesh, "lineVS", "lineFS", int(BlendMode::Alpha), false, true);
-	meshOpaque = pipeline("mesh opaque", Kind::Mesh, "meshVS", "meshFS", -1, true);
-	solid = pipeline("solids before the liquid", Kind::Mesh, "meshVS", "solidFS", -1, true, false, true);
-	body = pipeline("body", Kind::Mesh, "meshVS", "bodyFS", -1, true);
+	line = pipeline(Line, int(BlendMode::Alpha), false);
+	meshOpaque = pipeline(Mesh, -1, true);
+	body = pipeline(Body, -1, true);
+	solid = pipeline(Solid, -1, true);
+	fill = pipeline(Fill, -1, false);
 	for (int b = 0; b < fx::kBlendModeCount; ++b) {
 		const bool dw = writesDepth(BlendMode(b));
-		meshPipe[size_t(b)] = pipeline("mesh", Kind::Mesh, "meshVS", "meshFS", b, dw);
+		meshPipe[size_t(b)] = pipeline(Mesh, b, dw);
 		// decals lie on what is there: they never write depth, cutout ones included
-		decalPipe[size_t(b)] = pipeline("decal", Kind::Decal, "decalVS", "decalFS", b, false);
-		particlePipe[size_t(b)] = pipeline("sprites", Kind::Sprites, "particleVS", "particleFS", b, dw);
-		particleMeshPipe[size_t(b)] = pipeline("mesh particles", Kind::MeshParticles, "particleMeshVS", "particleMeshFS", b, dw);
+		decalPipe[size_t(b)] = pipeline(Decal, b, false);
+		particlePipe[size_t(b)] = pipeline(Sprites, b, dw);
+		particleMeshPipe[size_t(b)] = pipeline(MeshParticles, b, dw);
 	}
-	particleMeshSolid = pipeline("solid mesh particles", Kind::MeshParticles, "particleMeshVS", "particleMeshFS",
-		int(BlendMode::Alpha), true);
+	particleMeshSolid = pipeline(MeshParticles, int(BlendMode::Alpha), true);
 
 	camera = buffer(sizeof(CameraUBO), wgpu::BufferUsage::Uniform, "camera");
+	if (effect->error().empty()) return true;
+	error = "scene shaders: " + effect->error();
+	return false;
+}
+
+/// The groups that hold the same for all of a pass's draws.
+void SceneRenderer::Impl::makeGroups()
+{
+	const sfx::wgpu::Resource resources[] = {
+		{ .name = "cam", .buffer = camera },
+		{ .name = "joints", .buffer = joints },
+		{ .name = "pc", .buffer = pushes },
+	};
+	for (size_t i = 0; i < kPassCount; ++i) {
+		const uint32_t count = uint32_t(effect->layout(*passes[i].rec)->groups.size());
+		passes[i].groups.assign(count, nullptr);
+		for (uint32_t g = 0; g < count; ++g) {
+			const bool perDraw = (g == kTextureGroup && kPasses[i].textured) || (g == kDecalMapGroup && i == Decal);
+			if (!perDraw) passes[i].groups[g] = effect->bindGroup(*passes[i].rec, g, resources);
+		}
+	}
+	groupsStale = false;
+}
+
+/// Sets a pass's own groups. Its push slot comes with usePush().
+void SceneRenderer::Impl::usePass(const wgpu::RenderPassEncoder& pass, PassId id) const
+{
+	const Pass& p = passes[id];
+	for (uint32_t g = 0; g < p.groups.size(); ++g)
+		if (p.groups[g] && g != p.pushGroup) pass.SetBindGroup(g, p.groups[g]);
+}
+
+void SceneRenderer::Impl::usePush(const wgpu::RenderPassEncoder& pass, PassId id, uint32_t offset) const
+{
+	const Pass& p = passes[id];
+	if (p.pushGroup != sfx::kNone) pass.SetBindGroup(p.pushGroup, p.groups[p.pushGroup], 1, &offset);
 }
 
 std::unique_ptr<SceneRenderer::Impl::Texture> SceneRenderer::Impl::texture(const fx::ModelImage& img, bool srgb)
@@ -372,16 +360,12 @@ std::unique_ptr<SceneRenderer::Impl::Texture> SceneRenderer::Impl::texture(const
 	const wgpu::Extent3D extent{ w, h, 1 };
 	gpu->queue().WriteTexture(&dst, img.rgba.data(), size_t(w) * h * 4, &layoutInfo, &extent);
 
-	std::array<wgpu::BindGroupEntry, 2> e{};
-	e[0].binding = 0;
-	e[0].textureView = t->tex.CreateView();
-	e[1].binding = 1;
-	e[1].sampler = sampler;
-	wgpu::BindGroupDescriptor bgd{};
-	bgd.layout = texLayout;
-	bgd.entryCount = e.size();
-	bgd.entries = e.data();
-	t->group = gpu->device().CreateBindGroup(&bgd);
+	// made for one pass, and good for them all: their layouts of it are the same
+	const sfx::wgpu::Resource resources[] = {
+		{ .name = "baseTex", .view = t->tex.CreateView() },
+		{ .name = "pictureSampler", .sampler = sampler },
+	};
+	t->group = effect->bindGroup(*passes[Mesh].rec, kTextureGroup, resources);
 	return t;
 }
 
@@ -401,16 +385,15 @@ const wgpu::BindGroup& SceneRenderer::Impl::mapsOf(const fx::DecalDraw& d, fx::A
 	const auto it = decalMaps.find(key);
 	if (it != decalMaps.end()) return it->second;
 	// the shader does not read the white one that stands for a missing map
-	std::array<wgpu::BindGroupEntry, 3> e{};
-	for (uint32_t i = 0; i < e.size(); ++i) {
-		e[i].binding = i;
-		e[i].textureView = (key[i].empty() ? white.get() : particleTexture(key[i], assets))->tex.CreateView();
-	}
-	wgpu::BindGroupDescriptor bgd{};
-	bgd.layout = decalMapLayout;
-	bgd.entryCount = e.size();
-	bgd.entries = e.data();
-	return decalMaps.emplace(key, gpu->device().CreateBindGroup(&bgd)).first->second;
+	auto view = [&](const std::string& name) {
+		return (name.empty() ? white.get() : particleTexture(name, assets))->tex.CreateView();
+	};
+	const sfx::wgpu::Resource resources[] = {
+		{ .name = "reliefTex", .view = view(key[0]) },
+		{ .name = "surfaceTex", .view = view(key[1]) },
+		{ .name = "glowTex", .view = view(key[2]) },
+	};
+	return decalMaps.emplace(key, effect->bindGroup(*passes[Decal].rec, kDecalMapGroup, resources)).first->second;
 }
 
 SceneRenderer::Impl::Model* SceneRenderer::Impl::model(const std::shared_ptr<const fx::Model>& m)
@@ -454,8 +437,7 @@ bool SceneRenderer::init(Gpu& gpu, std::string& error)
 		return false;
 	}
 	m_impl->gpu = &gpu;
-	m_impl->build();
-	return true;
+	return m_impl->build(error);
 }
 
 void SceneRenderer::prepare(const SceneFrame& frame)
@@ -472,10 +454,6 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	r.corner = r.inRect ? glm::min(glm::uvec2(glm::max(glm::ivec2(frame.rect), 0)), r.passSize) : glm::uvec2(0);
 	r.size = r.passSize - r.corner;
 	if (r.inRect) r.size = glm::min(r.size, glm::uvec2(frame.rect.z, frame.rect.w));
-	if (frame.hasRect()) {
-		const glm::vec4 c(frame.background, 1.f);
-		queue.WriteBuffer(r.fillColor, 0, &c, sizeof(c));
-	}
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
@@ -492,16 +470,19 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	const size_t jointBytes = std::max<size_t>(list.joints.size(), 1) * sizeof(glm::mat4);
 	if (!r.joints || r.jointsCapacity < jointBytes) {
 		r.ensure(r.joints, r.jointsCapacity, jointBytes, wgpu::BufferUsage::Storage, "joints");
-		r.frameGroupStale = true;
+		r.groupsStale = true;
 	}
 	if (!list.joints.empty()) queue.WriteBuffer(r.joints, 0, list.joints.data(), list.joints.size() * sizeof(glm::mat4));
 
 	// the plan's draws with this device's pipelines, buffers and textures
 	std::map<const fx::Model*, Impl::Model*> resolved;
 	for (const std::shared_ptr<const fx::Model>& m : plan.models) resolved[m.get()] = r.model(m);
-	r.pushData.resize(std::max<size_t>(plan.pushes.size(), 1) * kPushStride, 0);
+	r.pushData.resize((plan.pushes.size() + 1) * kPushStride, 0);
 	for (size_t i = 0; i < plan.pushes.size(); ++i)
 		std::memcpy(r.pushData.data() + i * kPushStride, plan.pushes[i].data(), sizeof(PushBlock));
+	r.fillPush = uint32_t(plan.pushes.size()) * kPushStride;
+	const glm::vec4 fillColor(frame.background, 1.f);
+	std::memcpy(r.pushData.data() + r.fillPush, &fillColor, sizeof(fillColor));
 	r.lineDrawIndex = r.surfaceDrawIndex = SIZE_MAX;
 	for (size_t i = 0; i < plan.draws.size(); ++i) {
 		const SceneDraw& s = plan.draws[i];
@@ -509,6 +490,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		if (i == plan.surfaceDrawIndex) r.surfaceDrawIndex = r.draws.size();
 		Impl::Draw d{};
 		d.pipeline = r.pipelineFor(s);
+		d.pass = PassId(s.shader);
 		d.push = s.push * kPushStride;
 		d.maps = nullptr;
 		d.first = s.first;
@@ -518,22 +500,15 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		d.instances = s.instances;
 		d.hidesLiquid = hidesLiquid(s);
 		if (s.shader == SceneDraw::Shader::Sprites) {
-			d.kind = Impl::Kind::Sprites;
 			d.model = nullptr;
 			d.texture = &r.particleTexture(*s.texture, assets)->group;
 		} else {
-			d.kind = s.shader == SceneDraw::Shader::MeshParticles ? Impl::Kind::MeshParticles : Impl::Kind::Mesh;
 			d.model = resolved[s.model];
 			if (!d.model) continue;
 			if (s.shader == SceneDraw::Shader::Decal) {
-				d.kind = Impl::Kind::Decal;
 				d.texture = &r.particleTexture(*s.texture, assets)->group;
 				d.maps = &r.mapsOf(*s.decal, assets);
-				// its slot: the mesh's push block, and the decal's own after it
-				d.push = uint32_t(r.pushData.size());
-				r.pushData.resize(r.pushData.size() + kPushStride, 0);
-				std::memcpy(r.pushData.data() + d.push, plan.pushes[s.push].data(), sizeof(PushBlock));
-				std::memcpy(r.pushData.data() + d.push + sizeof(PushBlock), &plan.decals[s.decalBlock], sizeof(DecalBlock));
+				d.firstInstance = s.decalBlock;
 				r.draws.push_back(d);
 				continue;
 			}
@@ -551,6 +526,12 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	r.ensure(r.instances, r.instancesCapacity, instBytes, wgpu::BufferUsage::Vertex, "particles");
 	if (!inst.empty()) queue.WriteBuffer(r.instances, 0, inst.data(), inst.size() * sizeof(ParticleInstance));
 
+	if (!plan.decals.empty()) {
+		const size_t bytes = plan.decals.size() * sizeof(DecalBlock);
+		r.ensure(r.decals, r.decalsCapacity, bytes, wgpu::BufferUsage::Vertex, "decals");
+		queue.WriteBuffer(r.decals, 0, plan.decals.data(), bytes);
+	}
+
 	// lines
 	r.lineCount = frame.lines ? uint32_t(frame.lines->size()) : 0;
 	if (r.lineCount) {
@@ -560,30 +541,13 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		queue.WriteBuffer(r.lines, 0, frame.lines->data(), bytes);
 	}
 
-	// push slots, and the frame's bind group over them
+	// push slots, and the passes' bind groups over them
 	if (!r.pushes || r.pushesCapacity < r.pushData.size()) {
 		r.ensure(r.pushes, r.pushesCapacity, r.pushData.size(), wgpu::BufferUsage::Uniform, "push slots");
-		r.frameGroupStale = true;
+		r.groupsStale = true;
 	}
 	queue.WriteBuffer(r.pushes, 0, r.pushData.data(), r.pushData.size());
-	if (r.frameGroupStale) {
-		std::array<wgpu::BindGroupEntry, 3> e{};
-		e[0].binding = 0;
-		e[0].buffer = r.camera;
-		e[0].size = sizeof(CameraUBO);
-		e[1].binding = 1;
-		e[1].buffer = r.joints;
-		e[1].size = r.jointsCapacity & ~size_t(63);
-		e[2].binding = 2;
-		e[2].buffer = r.pushes;
-		e[2].size = kPushSize;
-		wgpu::BindGroupDescriptor bgd{};
-		bgd.layout = r.frameLayout;
-		bgd.entryCount = e.size();
-		bgd.entries = e.data();
-		r.frameGroup = r.gpu->device().CreateBindGroup(&bgd);
-		r.frameGroupStale = false;
-	}
+	if (r.groupsStale) r.makeGroups();
 	if (!plan.surface.empty() && r.size.x && r.size.y) r.measureLiquid();
 }
 
@@ -592,10 +556,11 @@ void SceneRenderer::Impl::measureLiquid()
 	gpu->keepBackdrop();
 	fluid.measure(*gpu, plan, corner, size, instances, [&](const wgpu::RenderPassEncoder& pass) {
 		pass.SetPipeline(solid);
+		usePass(pass, Solid);
 		for (const Draw& d : draws) {
 			if (!d.hidesLiquid) continue;
-			pass.SetBindGroup(0, frameGroup, 1, &d.push);
-			pass.SetBindGroup(1, *d.texture);
+			usePush(pass, Solid, d.push);
+			pass.SetBindGroup(kTextureGroup, *d.texture);
 			pass.SetVertexBuffer(0, d.model->vertices);
 			pass.SetIndexBuffer(d.model->indices, wgpu::IndexFormat::Uint32);
 			pass.DrawIndexed(d.count, d.instances, d.first, d.baseVertex, d.firstInstance);
@@ -606,7 +571,7 @@ void SceneRenderer::Impl::measureLiquid()
 void SceneRenderer::record()
 {
 	Impl& r = *m_impl;
-	if (!r.frameGroup || !r.size.x || !r.size.y) return;
+	if (r.groupsStale || !r.size.x || !r.size.y) return;
 	// the frame's pass: another one behind the same reference after takeBackdrop()
 	const wgpu::RenderPassEncoder& pass = r.gpu->pass();
 	// a viewport rect: draw only there, over the background, then give the
@@ -618,7 +583,8 @@ void SceneRenderer::record()
 	if (r.inRect) {
 		enterRect();
 		pass.SetPipeline(r.fill);
-		pass.SetBindGroup(0, r.fillGroup);
+		r.usePass(pass, Fill);
+		r.usePush(pass, Fill, r.fillPush);
 		pass.Draw(3);
 	}
 	struct Restore {
@@ -632,24 +598,24 @@ void SceneRenderer::record()
 			pass.SetScissorRect(0, 0, size.x, size.y);
 		}
 	} restore{ pass, r.passSize, r.inRect };
-	const wgpu::RenderPipeline* bound = nullptr;
-	const Impl::Model* boundModel = nullptr;
-	const wgpu::BindGroup* boundTex = nullptr;
-	bool instancesBound = false;
-	uint32_t boundPush = UINT32_MAX;
+	// what is bound, so that a draw sets only what differs
+	struct Bound {
+		WGPURenderPipeline pipeline = nullptr;
+		PassId pass = kPassCount;
+		const Impl::Model* model = nullptr;
+		const wgpu::BindGroup* texture = nullptr;
+		const wgpu::Buffer* perInstance = nullptr;	///< the second vertex buffer
+		uint32_t push = UINT32_MAX;
+	} bound;
 
 	auto drawLines = [&] {
 		if (!r.lineCount) return;
 		pass.SetPipeline(r.line);
-		pass.SetBindGroup(0, r.frameGroup, 1, &(boundPush = 0));
-		pass.SetBindGroup(1, r.white->group);
+		r.usePass(pass, Line);
 		pass.SetVertexBuffer(0, r.lines, 0, r.lineCount * sizeof(fx::LineVertex));
 		pass.Draw(r.lineCount);
 		++m_drawCalls;
-		bound = &r.line;
-		boundModel = nullptr;
-		boundTex = &r.white->group;
-		instancesBound = false;
+		bound = {};
 	};
 	auto drawSurface = [&] {
 		if (r.plan.surface.empty()) return;
@@ -657,11 +623,7 @@ void SceneRenderer::record()
 		if (r.inRect) enterRect();
 		r.fluid.draw(pass);
 		++m_drawCalls;
-		bound = nullptr;
-		boundModel = nullptr;
-		boundTex = nullptr;
-		instancesBound = false;
-		boundPush = UINT32_MAX;
+		bound = {};
 	};
 
 	for (size_t i = 0; i < r.draws.size(); ++i) {
@@ -669,35 +631,40 @@ void SceneRenderer::record()
 		if (i == r.surfaceDrawIndex) drawSurface();
 		const Impl::Draw& d = r.draws[i];
 		if (!d.instances) continue;
-		if (bound != &d.pipeline) {
+		if (bound.pipeline != d.pipeline.Get()) {
 			pass.SetPipeline(d.pipeline);
-			bound = &d.pipeline;
+			bound.pipeline = d.pipeline.Get();
 		}
-		if (boundPush != d.push) {
-			pass.SetBindGroup(0, r.frameGroup, 1, &d.push);
-			boundPush = d.push;
+		if (bound.pass != d.pass) {
+			r.usePass(pass, d.pass);
+			bound.pass = d.pass;
+			bound.push = UINT32_MAX;	// each pass has a group of its own over the slots
 		}
-		if (boundTex != d.texture) {
-			pass.SetBindGroup(1, *d.texture);
-			boundTex = d.texture;
+		if (bound.push != d.push) {
+			r.usePush(pass, d.pass, d.push);
+			bound.push = d.push;
 		}
-		if (d.maps) pass.SetBindGroup(2, *d.maps);
-		if (d.kind == Impl::Kind::Sprites) {
+		if (bound.texture != d.texture) {
+			pass.SetBindGroup(kTextureGroup, *d.texture);
+			bound.texture = d.texture;
+		}
+		if (d.maps) pass.SetBindGroup(kDecalMapGroup, *d.maps);
+		if (d.pass == Sprites) {
 			pass.SetVertexBuffer(0, r.instances);
-			boundModel = nullptr;
-			instancesBound = false;
+			bound.model = nullptr;
 			pass.Draw(6, d.instances, 0, d.firstInstance);
 			++m_drawCalls;
 			continue;
 		}
-		if (boundModel != d.model) {
+		if (bound.model != d.model) {
 			pass.SetVertexBuffer(0, d.model->vertices);
 			pass.SetIndexBuffer(d.model->indices, wgpu::IndexFormat::Uint32);
-			boundModel = d.model;
+			bound.model = d.model;
 		}
-		if (d.kind == Impl::Kind::MeshParticles && !instancesBound) {
-			pass.SetVertexBuffer(1, r.instances);
-			instancesBound = true;
+		const wgpu::Buffer* perInstance = d.pass == MeshParticles ? &r.instances : d.pass == Decal ? &r.decals : nullptr;
+		if (perInstance && bound.perInstance != perInstance) {
+			pass.SetVertexBuffer(1, *perInstance);
+			bound.perInstance = perInstance;
 		}
 		pass.DrawIndexed(d.count, d.instances, d.first, d.baseVertex, d.firstInstance);
 		++m_drawCalls;

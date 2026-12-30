@@ -1,8 +1,8 @@
 #pragma once
 
 // The liquid surface with WebGPU: what fxforge's FluidSurface does with
-// Vulkan, with the same numbers (render/fluid_screen.h) and a port of its
-// shaders (fluid_shaders.h). GlFluidRenderer is its WebGL 2 twin.
+// Vulkan, with the same numbers (render/fluid_screen.h) and its
+// shaders (fluid.slang, cooked to WGSL). GlFluidRenderer is its WebGL 2 twin.
 //
 // measure() draws the balls into targets of its own and smooths them, before
 // the frame's pass; draw() shades the liquid in that pass.

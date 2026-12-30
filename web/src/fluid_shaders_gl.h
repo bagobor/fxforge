@@ -1,7 +1,7 @@
 #pragma once
 
-// GLSL ES 3.00 for GlFluidRenderer: the WGSL in fluid_shaders.h, function for
-// function. Change both together, with fxforge's src/render/shaders/fluid.slang.
+// GLSL ES 3.00 for GlFluidRenderer: src/render/shaders/fluid.slang, function
+// for function. Change both together.
 //
 // GL counts rows from the bottom, and so does everything here: the uniforms
 // come with a projection that has y up, and nothing is turned over. Clip space

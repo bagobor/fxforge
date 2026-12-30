@@ -190,8 +190,8 @@ The surface goes where the first such batch is in the draw order, and all of the
 splits its effects pass there to copy the picture; the classic one draws into the window's pass, has no
 copy, and only tints. When a target cannot be made, the tracks are drawn as sprites.
 
-The browser has its own copies of `fluid.slang`: WGSL in `web/src/fluid_shaders.h` and GLSL in
-`web/src/fluid_shaders_gl.h`. Change the three together. The passes' numbers (tiles, blur widths, frame
+The browser's WebGPU player draws with `fluid.slang` too, cooked to WGSL. WebGL 2 has a port of it in
+`web/src/fluid_shaders_gl.h`; change the two together. The passes' numbers (tiles, blur widths, frame
 data) come from `src/render/fluid_screen.h`, which all of them share. The WebGPU player ends its render pass
 to copy the picture and opens a second one; the WebGL 2 player blits it. WebGL 2 needs
 `EXT_color_buffer_float` for the targets. Godot has no port and draws sprites.
@@ -289,6 +289,15 @@ makes the pipelines from it; the blend mode, depth write and topology of each pi
 (`fx_single`) is used on devices without multiview. The package has one push block, so meshes
 (`MeshPush`) and particles (`ParticlePush`) share its 128 bytes and the shaders read either
 layout from it.
+
+The browser's WebGPU backend uses the same sources. `web/CMakeLists.txt` cooks `fx_web.slang` and
+`fluid.slang` to WGSL with `FX_WEB` defined, and `sfx::wgpu::Effect` makes the pipelines and bind
+groups from the packages. `fx_web.slang` includes `fx.slang` and adds what vsd-render draws
+natively: lit bodies, the depth of the solids, the background. `FX_WEB` changes three things. A
+texture and its sampler are two bindings, since WGSL has no combined ones; the push block is a
+uniform slot with a dynamic offset; the shadow casters are left out. The cooker is a program of the
+build machine: `web/build.sh` compiles it unless `SFXC_EXE` names one. WebGL 2 cannot use WGSL, so
+its GLSL (`web/src/*_shaders_gl.h`) is a port by hand.
 
 With `FXFORGE_HOT_RELOAD` the editor also cooks `fx.slang` in process through slang-effects'
 `sfx::Reloader` (the first cook on a worker thread in interactive runs). It polls the reloader
