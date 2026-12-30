@@ -805,6 +805,16 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 		m_gui.resize(w, h);
 		layout();
 	}
+	// and its density: another display, or the browser's zoom
+	int fbw = 0, fbh = 0;
+	glfwGetFramebufferSize(m_window, &fbw, &fbh);
+#ifndef FXFORGE_NO_VULKAN
+	if (m_ctx.offscreen()) fbw = int(m_ctx.extent().width);	// --scale, whatever the display
+#endif
+	if (fbw > 0 && m_width > 0) {
+		m_pixelScale = float(fbw) / float(m_width);
+		if (!m_gui.setPixelScale(m_pixelScale)) m_redraw = true;	// an idle editor would stop short of it
+	}
 
 	m_player.advance(dt);
 	m_doc.refresh();
@@ -833,11 +843,8 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 
 #ifdef FXFORGE_NO_VULKAN
 	(void)capture;
-	int fbw = 0, fbh = 0;
-	glfwGetFramebufferSize(m_window, &fbw, &fbh);
 	if (!m_web->beginFrame(uint32_t(std::max(fbw, 0)), uint32_t(std::max(fbh, 0)), glm::vec3(theme::bg)))
 		return false;
-	m_pixelScale = m_width > 0 ? float(m_web->width()) / float(m_width) : 1.f;
 	{
 		const Box vp = m_gui.area("Viewport");
 		m_viewport.update(dt);

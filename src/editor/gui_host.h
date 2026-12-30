@@ -61,6 +61,11 @@ public:
 
 	bool loadLayout(const std::string& file);
 	void resize(int width, int height);
+	/// The window has `scale` pixels per unit now (another display, the
+	/// browser's zoom): draws the glyphs again at that density. Call once a
+	/// frame, before beginFrame. False while it waits for the window to rest
+	/// first: it needs more frames then.
+	bool setPixelScale(float scale);
 
 	// per frame, inside the context's render pass
 #ifndef FXFORGE_NO_VULKAN
@@ -133,7 +138,9 @@ private:
 	std::unique_ptr<ShapeImages> m_shapes;
 	gui::Font* m_font = nullptr;
 	gui::Font* m_small = nullptr;
-	float m_pixelScale = 1.f;
+	float m_pixelScale = 1.f;	///< what the glyphs are drawn for
+	float m_wantedScale = 0.f;	///< the window's, as of the last frame
+	int m_scaleHeld = 0;	///< frames m_wantedScale has stayed the same
 	int m_width = 0, m_height = 0;
 	float m_mouseX = 0.f, m_mouseY = 0.f;
 

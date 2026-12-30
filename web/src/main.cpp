@@ -48,6 +48,7 @@ public:
 private:
 	void measureEffect();
 	void frameEffect();
+	void fitPage();
 	void restart();
 
 	static WebPlayer* of(GLFWwindow* w) { return static_cast<WebPlayer*>(glfwGetWindowUserPointer(w)); }
@@ -64,6 +65,7 @@ private:
 	fx::EffectPlayer m_player;
 	fx::RenderList m_list;
 	fx::OrbitCamera m_camera;
+	float m_narrow = 1.f;	///< how much farther back the camera stands for a narrow page
 	std::vector<fx::LineVertex> m_grid;
 	std::shared_ptr<const fx::Model> m_ground;
 	bool m_showGrid = true;
@@ -187,10 +189,21 @@ void WebPlayer::frameEffect()
 {
 	m_camera.frame(m_boundsMin, m_boundsMax);
 	m_camera.distance *= 0.75f;
-	// a tall, narrow page (a phone held upright) sees less across
+	m_narrow = 1.f;
+	fitPage();
+}
+
+void WebPlayer::fitPage()
+{
+	// A tall, narrow page (a phone held upright, a window dragged narrow) sees
+	// less across, so the camera stands farther back. Only the change is
+	// applied: the user's own zoom stays.
 	int w = 0, h = 0;
 	glfwGetWindowSize(m_window, &w, &h);
-	if (w > 0 && h > w) m_camera.distance *= std::min(float(h) / float(w), 2.f);
+	if (w <= 0 || h <= 0) return;
+	const float narrow = std::clamp(float(h) / float(w), 1.f, 2.f);
+	m_camera.distance *= narrow / m_narrow;
+	m_narrow = narrow;
 }
 
 void WebPlayer::frame()
@@ -221,6 +234,7 @@ void WebPlayer::frame()
 	int winW = 0, winH = 0;
 	glfwGetWindowSize(m_window, &winW, &winH);
 	if (pageW > 0 && pageH > 0 && (pageW != winW || pageH != winH)) glfwSetWindowSize(m_window, pageW, pageH);
+	fitPage();
 
 	int fbw = 0, fbh = 0;
 	glfwGetFramebufferSize(m_window, &fbw, &fbh);
