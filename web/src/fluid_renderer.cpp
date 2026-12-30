@@ -120,7 +120,7 @@ bool FluidRenderer::Impl::build(Gpu& g)
 	soften = pass("soften", sums, false);
 	surface = pass("surface", { &canvas, 1 }, true, Gpu::kSamples);
 	for (const Pass* p : { &tiles, &thickness, &depth, &smooth, &soften, &surface })
-		if (!p->pipeline) return fail(effect->error());
+		if (!p->pipeline) return fail(p->rec ? effect->error() : "a pass is missing");
 
 	wgpu::SamplerDescriptor sd{};	// clamps to the edge unless told otherwise
 	sd.magFilter = wgpu::FilterMode::Linear;
@@ -138,14 +138,14 @@ bool FluidRenderer::Impl::build(Gpu& g)
 wgpu::BindGroup FluidRenderer::Impl::readGroup(const Pass& p, int i)
 {
 	const sfx::wgpu::Resource resources[] = {
-		{ .name = "frame", .buffer = frame },
-		{ .name = "depthMap", .view = map[i].view },
-		{ .name = "colorSum", .view = color[i].view },
-		{ .name = "lookSum", .view = look[i].view },
-		{ .name = "nearest", .view = solid.view },
-		{ .name = "tileMap", .view = tileMap.view },
-		{ .name = "backdrop", .view = backdropView },
-		{ .name = "backdropSampler", .sampler = sampler },
+		resource("frame", frame),
+		resource("depthMap", map[i].view),
+		resource("colorSum", color[i].view),
+		resource("lookSum", look[i].view),
+		resource("nearest", solid.view),
+		resource("tileMap", tileMap.view),
+		resource("backdrop", backdropView),
+		resource("backdropSampler", sampler),
 	};
 	return effect->bindGroup(*p.rec, kReadGroup, resources);
 }
@@ -200,7 +200,7 @@ void FluidRenderer::Impl::uploadPushes()
 		bd.size = pushCapacity;
 		bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
 		pushes = gpu->device().CreateBuffer(&bd);
-		const sfx::wgpu::Resource resources[] = { { .name = "pc", .buffer = pushes } };
+		const sfx::wgpu::Resource resources[] = { resource("pc", pushes) };
 		for (Pass* p : { &tiles, &thickness, &depth, &smooth, &soften })
 			p->push = effect->bindGroup(*p->rec, kPushGroup, resources);
 	}

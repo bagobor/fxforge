@@ -12,6 +12,7 @@
 // An adapter and a device only come asynchronously, so main() calls
 // requestWebGpu() first and starts the player from its callback.
 
+#include <sfx/wgpu.h>
 #include <webgpu/webgpu_cpp.h>
 
 #include <glm/glm.hpp>
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace fx::web {
 
@@ -87,5 +89,28 @@ void requestWebGpu(std::function<void(const std::string& error)> done);
 
 /// A shader module from WGSL source; logs compile errors to the console.
 wgpu::ShaderModule shaderModule(const wgpu::Device& device, const char* label, const char* wgsl);
+
+/// What a shader's `name` is bound to, for sfx::wgpu::Effect::bindGroup().
+inline sfx::wgpu::Resource resource(std::string_view name, const wgpu::Buffer& buffer)
+{
+	sfx::wgpu::Resource r;
+	r.name = name;
+	r.buffer = buffer;
+	return r;
+}
+inline sfx::wgpu::Resource resource(std::string_view name, const wgpu::TextureView& view)
+{
+	sfx::wgpu::Resource r;
+	r.name = name;
+	r.view = view;
+	return r;
+}
+inline sfx::wgpu::Resource resource(std::string_view name, const wgpu::Sampler& sampler)
+{
+	sfx::wgpu::Resource r;
+	r.name = name;
+	r.sampler = sampler;
+	return r;
+}
 
 } // namespace fx::web

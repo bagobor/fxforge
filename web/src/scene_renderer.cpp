@@ -313,9 +313,9 @@ bool SceneRenderer::Impl::build(std::string& error)
 void SceneRenderer::Impl::makeGroups()
 {
 	const sfx::wgpu::Resource resources[] = {
-		{ .name = "cam", .buffer = camera },
-		{ .name = "joints", .buffer = joints },
-		{ .name = "pc", .buffer = pushes },
+		resource("cam", camera),
+		resource("joints", joints),
+		resource("pc", pushes),
 	};
 	for (size_t i = 0; i < kPassCount; ++i) {
 		const uint32_t count = uint32_t(effect->layout(*passes[i].rec)->groups.size());
@@ -362,8 +362,8 @@ std::unique_ptr<SceneRenderer::Impl::Texture> SceneRenderer::Impl::texture(const
 
 	// made for one pass, and good for them all: their layouts of it are the same
 	const sfx::wgpu::Resource resources[] = {
-		{ .name = "baseTex", .view = t->tex.CreateView() },
-		{ .name = "pictureSampler", .sampler = sampler },
+		resource("baseTex", t->tex.CreateView()),
+		resource("pictureSampler", sampler),
 	};
 	t->group = effect->bindGroup(*passes[Mesh].rec, kTextureGroup, resources);
 	return t;
@@ -389,9 +389,9 @@ const wgpu::BindGroup& SceneRenderer::Impl::mapsOf(const fx::DecalDraw& d, fx::A
 		return (name.empty() ? white.get() : particleTexture(name, assets))->tex.CreateView();
 	};
 	const sfx::wgpu::Resource resources[] = {
-		{ .name = "reliefTex", .view = view(key[0]) },
-		{ .name = "surfaceTex", .view = view(key[1]) },
-		{ .name = "glowTex", .view = view(key[2]) },
+		resource("reliefTex", view(key[0])),
+		resource("surfaceTex", view(key[1])),
+		resource("glowTex", view(key[2])),
 	};
 	return decalMaps.emplace(key, effect->bindGroup(*passes[Decal].rec, kDecalMapGroup, resources)).first->second;
 }
