@@ -89,12 +89,20 @@ else()
 	endif()
 	set(FXWEB_WGSL2GLSL_SOURCE ${PROJECT_SOURCE_DIR}/tools/wgsl2glsl)
 	set(FXWEB_WGSL2GLSL_DIR ${CMAKE_CURRENT_BINARY_DIR}/wgsl2glsl)
-	set(FXWEB_WGSL2GLSL ${FXWEB_WGSL2GLSL_DIR}/release/wgsl2glsl${CMAKE_HOST_EXECUTABLE_SUFFIX})
+	# Name the build machine as the target: cargo may be set to another one
+	# (CARGO_BUILD_TARGET, build.target), and that moves the program too.
+	execute_process(COMMAND ${CARGO_EXE} -vV OUTPUT_VARIABLE FXWEB_CARGO_VERSION COMMAND_ERROR_IS_FATAL ANY)
+	if(NOT FXWEB_CARGO_VERSION MATCHES "host: ([^\r\n]+)")
+		message(FATAL_ERROR "${CARGO_EXE} -vV names no host:\n${FXWEB_CARGO_VERSION}")
+	endif()
+	set(FXWEB_CARGO_HOST ${CMAKE_MATCH_1})
+	set(FXWEB_WGSL2GLSL
+		${FXWEB_WGSL2GLSL_DIR}/${FXWEB_CARGO_HOST}/release/wgsl2glsl${CMAKE_HOST_EXECUTABLE_SUFFIX})
 	add_custom_command(OUTPUT ${FXWEB_WGSL2GLSL}
 		COMMAND ${CARGO_EXE} build --release --locked --manifest-path ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.toml
-			--target-dir ${FXWEB_WGSL2GLSL_DIR}
+			--target ${FXWEB_CARGO_HOST} --target-dir ${FXWEB_WGSL2GLSL_DIR}
 		# cargo leaves the file alone when only its date is old
-		COMMAND ${CMAKE_COMMAND} -E touch ${FXWEB_WGSL2GLSL}
+		COMMAND ${CMAKE_COMMAND} -E touch_nocreate ${FXWEB_WGSL2GLSL}
 		DEPENDS ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.toml ${FXWEB_WGSL2GLSL_SOURCE}/Cargo.lock
 			${FXWEB_WGSL2GLSL_SOURCE}/src/main.rs
 		COMMENT "cargo build wgsl2glsl"
