@@ -91,7 +91,6 @@ struct DecalBlock {
 	glm::vec4 tile;		///< corner and size, in texture space
 	glm::vec4 surface;	///< x: relief, y: depth, z: roughness, w: glow
 };
-constexpr int kDecalRows = sizeof(DecalBlock) / sizeof(glm::vec4);
 
 struct SceneDraw {
 	enum class Shader : uint8_t { Mesh, Body, Decal, Sprites, MeshParticles };

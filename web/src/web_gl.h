@@ -13,7 +13,9 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace fx::web {
 
@@ -53,5 +55,40 @@ Gl& gl();
 /// A program from GLSL ES 3.00 sources; logs compile and link errors to the
 /// console and returns 0 on failure.
 GLuint glProgram(const char* label, const char* vs, const char* fs);
+
+/// A shader stage cooked from Slang: tools/wgsl2glsl writes these, into
+/// fx_gl_glsl.h and fluid_gl_glsl.h, with the names the GLSL has for what the
+/// Slang source declares.
+struct GlName {
+	const char* slang;
+	const char* glsl;
+};
+struct GlAttribute {
+	std::string_view name;
+	GLuint location;
+};
+struct GlStage {
+	std::span<const GlName> blocks, textures;
+	std::span<const GlAttribute> attributes;
+	const char* code;
+
+	/// Where a vertex shader reads the input `name`. Does not compile when it
+	/// has none.
+	consteval GLuint attribute(std::string_view name) const
+	{
+		for (const GlAttribute& a : attributes)
+			if (a.name == name) return a.location;
+		throw "the shader has no such attribute";
+	}
+};
+/// A uniform block's binding or a texture's unit, by its name in Slang.
+struct GlBinding {
+	std::string_view slang;
+	GLuint at;
+};
+
+/// A program of two cooked stages, with its blocks and textures at `bindings`;
+/// logs what fails, a name that is not in `bindings` too, and returns 0.
+GLuint glProgram(const char* label, const GlStage& vs, const GlStage& fs, std::span<const GlBinding> bindings);
 
 } // namespace fx::web

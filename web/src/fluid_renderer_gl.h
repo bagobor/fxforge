@@ -1,7 +1,7 @@
 #pragma once
 
 // The liquid surface with WebGL 2: FluidRenderer's passes, with GL's rows from
-// the bottom. It needs targets of floats, which WebGL 2 has as an extension:
+// the bottom (fluid.slang with FX_GL). It needs targets of floats, which WebGL 2 has as an extension:
 // ready() says whether they are there.
 
 #include "scene_plan.h"

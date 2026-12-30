@@ -1,11 +1,13 @@
 #include "fluid_renderer_gl.h"
 
-#include "fluid_shaders_gl.h"
+#include "fluid_gl_glsl.h"
 
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 #include <iostream>
-#include <string>
+#include <iterator>
+#include <vector>
 
 namespace fx::web {
 
@@ -13,35 +15,45 @@ namespace {
 
 namespace fluid = fx::fluid;
 
-/// The scene has uniform block 0 and texture units 0 and 1.
-constexpr GLuint kFrameBinding = 1;
-constexpr GLint kFirstUnit = 2;
-/// The samplers, in the order of their units.
-constexpr const char* kSamplers[] = { "depthMap", "colorSum", "lookSum", "nearest", "tileMap", "backdrop" };
-enum Unit { DepthMap, ColorSum, LookSum, Nearest, TileMap, Backdrop, kUnits };
+// Where fluid.slang's blocks and textures are bound: the scene has uniform
+// blocks 0 and 1, and texture units 0 and 1 that it does not bind again.
+enum : GLuint { kFrameBinding = 2, kPushBinding = 3 };
+enum Unit : GLuint { DepthMap = 2, ColorSum, LookSum, Nearest, TileMap, Backdrop };
+constexpr GlBinding kBindings[] = {
+	{ "frame", kFrameBinding },
+	{ "pc", kPushBinding },
+	{ "depthMap", DepthMap },
+	{ "colorSum", ColorSum },
+	{ "lookSum", LookSum },
+	{ "nearest", Nearest },
+	{ "tileMap", TileMap },
+	{ "backdrop", Backdrop },
+};
+
+/// Pushes lie this far apart in their buffer: no GPU asks for more.
+constexpr GLintptr kPushStride = 256;
+static_assert(sizeof(fluid::Push) <= kPushStride);
+
+/// The attributes of a ball, in the order of ParticleInstance; ballVS and
+/// tileVS have the same input.
+constexpr GLuint kBallAttribs[] = { glsl::ballVS.attribute("posSize"), glsl::ballVS.attribute("color"),
+	glsl::ballVS.attribute("velRot"), glsl::ballVS.attribute("extra") };
+static_assert(sizeof(ParticleInstance) == std::size(kBallAttribs) * sizeof(glm::vec4));
 
 void bindTexture(Unit unit, GLuint tex)
 {
-	glActiveTexture(GLenum(GL_TEXTURE0 + kFirstUnit + unit));
+	glActiveTexture(GL_TEXTURE0 + unit);
 	glBindTexture(GL_TEXTURE_2D, tex);
 }
 
 } // namespace
 
 struct GlFluidRenderer::Impl {
-	struct Program {
-		GLuint id = 0;
-		GLint tint = -1, ball = -1;
-		void push(const fluid::Push& p) const
-		{
-			glUniform4fv(tint, 1, &p.tint.x);
-			glUniform4fv(ball, 1, &p.ball.x);
-		}
-	};
 	enum class State : uint8_t { New, Ready, Failed } state = State::New;
 	Gl* gl = nullptr;
-	Program tiles, thickness, depth, smooth, soften, surface;
-	GLuint frame = 0, vaoBalls = 0, vaoRows = 0;
+	GLuint tiles = 0, thickness = 0, depth = 0, smooth = 0, soften = 0, surface = 0;	// programs
+	GLuint frame = 0, pushes = 0, vaoBalls = 0, vaoRows = 0;
+	std::vector<uint8_t> pushData;
 
 	// every target is a texture; the pairs are blurred from one into the other
 	glm::uvec2 size{ 0 };
@@ -55,40 +67,24 @@ struct GlFluidRenderer::Impl {
 	~Impl()
 	{
 		if (!gl) return;	// nothing made, and maybe no context
-		for (const Program* p : { &tiles, &thickness, &depth, &smooth, &soften, &surface })
-			if (p->id) glDeleteProgram(p->id);
+		for (GLuint p : { tiles, thickness, depth, smooth, soften, surface })
+			if (p) glDeleteProgram(p);
 		dropTargets();
 		glDeleteTextures(1, &backdrop);
 		glDeleteFramebuffers(1, &backdropFbo);
 		glDeleteBuffers(1, &frame);
+		glDeleteBuffers(1, &pushes);
 		glDeleteVertexArrays(1, &vaoBalls);
 		glDeleteVertexArrays(1, &vaoRows);
 	}
 
 	bool build();
-	bool program(Program& p, const char* label, std::initializer_list<const char*> vs, std::initializer_list<const char*> fs);
+	size_t addPush(const fluid::Push& p);
+	void bindPush(size_t i) const;
 	void dropTargets();
 	bool createTargets(glm::uvec2 wanted);
 	void takeBackdrop();
 };
-
-bool GlFluidRenderer::Impl::program(Program& p, const char* label, std::initializer_list<const char*> vs,
-	std::initializer_list<const char*> fs)
-{
-	std::string v = kGlFluidCommon, f = kGlFluidCommon;
-	for (const char* s : vs) v += s;
-	for (const char* s : fs) f += s;
-	p.id = glProgram(label, v.c_str(), f.c_str());
-	if (!p.id) return false;
-	const GLuint block = glGetUniformBlockIndex(p.id, "FluidFrame");
-	if (block != GL_INVALID_INDEX) glUniformBlockBinding(p.id, block, kFrameBinding);
-	glUseProgram(p.id);
-	for (GLint i = 0; i < kUnits; ++i) glUniform1i(glGetUniformLocation(p.id, kSamplers[i]), kFirstUnit + i);
-	p.tint = glGetUniformLocation(p.id, "pcTint");
-	p.ball = glGetUniformLocation(p.id, "pcBall");
-	glUseProgram(0);
-	return true;
-}
 
 bool GlFluidRenderer::Impl::build()
 {
@@ -97,27 +93,46 @@ bool GlFluidRenderer::Impl::build()
 		std::cerr << "WebGL: no EXT_color_buffer_float, liquids are drawn as sprites\n";
 		return false;
 	}
-	if (!program(tiles, "fluid tiles", { kGlBallCommon, kGlTileVS }, { kGlTileFS })
-		|| !program(thickness, "fluid thickness", { kGlBallCommon, kGlBallVS }, { kGlThicknessFS })
-		|| !program(depth, "fluid depth", { kGlBallCommon, kGlBallVS }, { kGlDepthFS })
-		|| !program(smooth, "fluid smooth", { kGlScreenVS }, { kGlScreenFragment, kGlSmoothFS })
-		|| !program(soften, "fluid soften", { kGlScreenVS }, { kGlScreenFragment, kGlSoftenFS })
-		|| !program(surface, "fluid surface", { kGlScreenVS }, { kGlScreenFragment, kGlSurfaceFS }))
+	auto program = [](GLuint& p, const char* label, const GlStage& vs, const GlStage& fs) {
+		p = glProgram(label, vs, fs, kBindings);
+		return p != 0;
+	};
+	if (!program(tiles, "fluid tiles", glsl::tileVS, glsl::tileFS)
+		|| !program(thickness, "fluid thickness", glsl::ballVS, glsl::thicknessFS)
+		|| !program(depth, "fluid depth", glsl::ballVS, glsl::depthFS)
+		|| !program(smooth, "fluid smooth", glsl::screenVS, glsl::smoothFS)
+		|| !program(soften, "fluid soften", glsl::screenVS, glsl::softenFS)
+		|| !program(surface, "fluid surface", glsl::screenVS, glsl::surfaceFS))
 		return false;
 
 	glGenBuffers(1, &frame);
 	glBindBuffer(GL_UNIFORM_BUFFER, frame);
 	glBufferData(GL_UNIFORM_BUFFER, sizeof(FluidUBO), nullptr, GL_DYNAMIC_DRAW);
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
+	glGenBuffers(1, &pushes);
 	glGenVertexArrays(1, &vaoRows);	// no attributes: the rows come from gl_VertexID
 	glGenVertexArrays(1, &vaoBalls);
 	glBindVertexArray(vaoBalls);
-	for (GLuint a = 0; a < 4; ++a) {
+	for (GLuint a : kBallAttribs) {
 		glEnableVertexAttribArray(a);
 		glVertexAttribDivisor(a, 1);
 	}
 	glBindVertexArray(0);
 	return true;
+}
+
+/// Puts a push in the frame's buffer and returns its number there.
+size_t GlFluidRenderer::Impl::addPush(const fluid::Push& p)
+{
+	const size_t at = pushData.size();
+	pushData.resize(at + kPushStride);
+	std::memcpy(pushData.data() + at, &p, sizeof(p));
+	return at / kPushStride;
+}
+
+void GlFluidRenderer::Impl::bindPush(size_t i) const
+{
+	glBindBufferRange(GL_UNIFORM_BUFFER, kPushBinding, pushes, GLintptr(i) * kPushStride, sizeof(fluid::Push));
 }
 
 void GlFluidRenderer::Impl::dropTargets()
@@ -135,7 +150,7 @@ bool GlFluidRenderer::Impl::createTargets(glm::uvec2 wanted)
 	dropTargets();
 	size = wanted;
 	grid = fluid::tilesFor(size.x, size.y);
-	glActiveTexture(GL_TEXTURE0 + kFirstUnit);
+	glActiveTexture(GL_TEXTURE0 + DepthMap);
 	auto texture = [](GLuint& t, GLenum format, uint32_t w, uint32_t h) {
 		glGenTextures(1, &t);
 		glBindTexture(GL_TEXTURE_2D, t);
@@ -231,21 +246,32 @@ void GlFluidRenderer::measure(const ScenePlan& plan, glm::uvec2 corner, glm::uve
 	glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ubo), &ubo);
 	glBindBufferBase(GL_UNIFORM_BUFFER, kFrameBinding, r.frame);
 
+	// the pushes: of plan.surface, then of the blurs
+	r.pushData.clear();
+	for (const SurfaceBalls& b : plan.surface) r.addPush(fluid::ballPush(b.tint, b.stretch, b.emissive));
+	const auto smooth = fluid::smoothPushes(fluid::blurWidth(plan.surface));
+	const auto soften = fluid::softenPushes();
+	const size_t firstSmooth = plan.surface.size(), firstSoften = firstSmooth + smooth.size();
+	for (const fluid::Push& p : smooth) r.addPush(p);
+	for (const fluid::Push& p : soften) r.addPush(p);
+	glBindBuffer(GL_UNIFORM_BUFFER, r.pushes);
+	glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(r.pushData.size()), r.pushData.data(), GL_STREAM_DRAW);
+	glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
 	constexpr GLfloat kNothing[4] = {}, kFar = 1.f;
 	auto clear = [&](GLint targets) {
 		for (GLint i = 0; i < targets; ++i) glClearBufferfv(GL_COLOR, i, kNothing);
 	};
-	auto drawBalls = [&](const Impl::Program& p) {
-		glUseProgram(p.id);
+	auto drawBalls = [&](GLuint program) {
+		glUseProgram(program);
 		glBindVertexArray(r.vaoBalls);
 		glBindBuffer(GL_ARRAY_BUFFER, instances);
-		for (const SurfaceBalls& b : plan.surface) {
-			p.push(fluid::ballPush(b.tint, b.stretch, b.emissive));
-			constexpr size_t offsets[4] = { offsetof(ParticleInstance, posSize), offsetof(ParticleInstance, color),
-				offsetof(ParticleInstance, velRot), offsetof(ParticleInstance, extra) };
-			for (GLuint a = 0; a < 4; ++a)
-				glVertexAttribPointer(a, 4, GL_FLOAT, GL_FALSE, sizeof(ParticleInstance),
-					reinterpret_cast<const void*>(b.first * sizeof(ParticleInstance) + offsets[a]));
+		for (size_t i = 0; i < plan.surface.size(); ++i) {
+			const SurfaceBalls& b = plan.surface[i];
+			r.bindPush(i);
+			for (size_t a = 0; a < std::size(kBallAttribs); ++a)
+				glVertexAttribPointer(kBallAttribs[a], 4, GL_FLOAT, GL_FALSE, sizeof(ParticleInstance),
+					reinterpret_cast<const void*>(b.first * sizeof(ParticleInstance) + a * sizeof(glm::vec4)));
 			glDrawArraysInstanced(GL_TRIANGLES, 0, 6, GLsizei(b.count));
 		}
 	};
@@ -285,25 +311,23 @@ void GlFluidRenderer::measure(const ScenePlan& plan, glm::uvec2 corner, glm::uve
 	glBindVertexArray(r.vaoRows);
 	bindTexture(TileMap, r.tileMap);
 	const GLsizei corners = GLsizei(6 * r.grid.down);
-	glUseProgram(r.smooth.id);
-	const auto smooth = fluid::smoothPushes(fluid::blurWidth(plan.surface));
+	glUseProgram(r.smooth);
 	for (size_t i = 0; i < smooth.size(); ++i) {
 		glBindFramebuffer(GL_FRAMEBUFFER, r.mapFbo[1 - i % 2]);
 		if (i == 0) clear(1);
 		bindTexture(DepthMap, r.map[i % 2]);
-		r.smooth.push(smooth[i]);
+		r.bindPush(firstSmooth + i);
 		glDrawArrays(GL_TRIANGLES, 0, corners);
 	}
-	glUseProgram(r.soften.id);
+	glUseProgram(r.soften);
 	bindTexture(DepthMap, r.map[0]);
 	bindTexture(Nearest, r.solid);
-	const auto soften = fluid::softenPushes();
 	for (size_t i = 0; i < soften.size(); ++i) {
 		glBindFramebuffer(GL_FRAMEBUFFER, r.softenFbo[1 - i % 2]);
 		if (i == 0) clear(2);
 		bindTexture(ColorSum, r.color[i % 2]);
 		bindTexture(LookSum, r.look[i % 2]);
-		r.soften.push(soften[i]);
+		r.bindPush(firstSoften + i);
 		glDrawArrays(GL_TRIANGLES, 0, corners);
 	}
 
@@ -318,7 +342,7 @@ void GlFluidRenderer::draw()
 {
 	Impl& r = *m_impl;
 	r.takeBackdrop();
-	glUseProgram(r.surface.id);
+	glUseProgram(r.surface);
 	glBindBufferBase(GL_UNIFORM_BUFFER, kFrameBinding, r.frame);
 	bindTexture(DepthMap, r.map[0]);
 	bindTexture(ColorSum, r.color[0]);

@@ -63,6 +63,32 @@ GLuint glProgram(const char* label, const char* vs, const char* fs)
 	return p;
 }
 
+GLuint glProgram(const char* label, const GlStage& vs, const GlStage& fs, std::span<const GlBinding> bindings)
+{
+	const GLuint p = glProgram(label, vs.code, fs.code);
+	if (!p) return 0;
+	bool known = true;
+	auto at = [&](const GlName& n) {
+		for (const GlBinding& b : bindings)
+			if (b.slang == n.slang) return b.at;
+		std::cerr << "WebGL: nothing is bound to " << n.slang << " of the " << label << " shader\n";
+		known = false;
+		return GLuint(0);
+	};
+	glUseProgram(p);
+	for (const GlStage* stage : { &vs, &fs }) {
+		for (const GlName& n : stage->blocks) {
+			const GLuint block = glGetUniformBlockIndex(p, n.glsl);
+			if (block != GL_INVALID_INDEX) glUniformBlockBinding(p, block, at(n));
+		}
+		for (const GlName& n : stage->textures) glUniform1i(glGetUniformLocation(p, n.glsl), GLint(at(n)));
+	}
+	glUseProgram(0);
+	if (known) return p;
+	glDeleteProgram(p);
+	return 0;
+}
+
 bool Gl::init(std::string& error)
 {
 	EmscriptenWebGLContextAttributes attrs;

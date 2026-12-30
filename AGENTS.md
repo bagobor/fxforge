@@ -14,7 +14,7 @@ stages. Three programs are built:
 | `build/fxtool` | Read, check and change effect files; MCP server (`fxtool mcp`) | nothing: no GPU, no display |
 | `build/fxplay` | Draw an effect alone: window, or `--headless` stills, contact sheets, video | a Vulkan device |
 | `build/fxforge` | The editor; scriptable with `--cmd` and `--input`, `--headless` too | a Vulkan device |
-| `build/web/site` | The browser player and editor (`web/build.sh`, Emscripten), published to GitHub Pages from `main` | Emscripten 7 and Ninja to build; WebGPU or WebGL 2 to run |
+| `build/web/site` | The browser player and editor (`web/build.sh`, Emscripten), published to GitHub Pages from `main` | Emscripten 7, Ninja and cargo to build; WebGPU or WebGL 2 to run |
 
 ## Build and test
 
@@ -123,8 +123,10 @@ build/fxtool cost my.fxeffect particles 2000 fill 12
   `?renderer=webgl` to check the WebGL 2 fallback. `Module._fxweb_seek(T)` and
   `Module.UTF8ToString(Module._fxweb_state())` in the page's console seek and report. Its
   WebGPU shaders are `fx.slang` itself, cooked to WGSL through `fx_web.slang`, which adds the
-  passes vsd-render does natively; `#ifdef FX_WEB` marks what differs. The WebGL 2 ones are a
-  port by hand (`scene_shaders_gl.h`): a change to how `fx.slang` draws, decals included, goes there too.
+  passes vsd-render does natively; `#ifdef FX_WEB` marks what differs. The WebGL 2 ones come from
+  the same files: cooked with `FX_GL` too, then turned into GLSL by `tools/wgsl2glsl` (Rust, naga).
+  `build/web/web/shaders/fx_gl_glsl.h` has the result. The C++ finds attributes, blocks and textures
+  by their Slang names, so a rename there must reach `scene_renderer_gl.cpp` or `fluid_renderer_gl.cpp`.
 - An entry point in a `.slang` file must not call another one: `sfxc --target wgsl` then never
   ends. Put the shared code in a plain function (`skinnedMesh`).
 - Two more traps of Slang's WGSL. A struct with a `nointerpolation` field must not go to a plain
@@ -132,8 +134,8 @@ build/fxtool cost my.fxeffect particles 2000 fill 12
   vector loses its brackets and draws the wrong colour with no error: write `v - 1.0`.
 - Dynamic and fluid particles are solved twice: `src/core/particle_solver.cpp` (CPU) and
   `src/render/shaders/sim.slang` (GPU). Change both, constants included; `render_headless` compares them.
-- The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) is drawn by the browser's WebGPU player from the
-  same `fluid.slang`, and by its WebGL 2 player from a port, `web/src/fluid_shaders_gl.h`: change the two together. Godot draws such a track's sprites. After a change to its look, check the sample with `surface` off too.
+- The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) is drawn by the browser player from the
+  same `fluid.slang`, with WebGPU and with WebGL 2 (`FX_GL`: rows from the bottom, clip space from -1). Godot draws such a track's sprites. After a change to its look, check the sample with `surface` off too.
 - Browser editor (`web/editor.html`, target `fxedit`): `src/editor` built with
   `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
   and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs

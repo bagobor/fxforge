@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the browser player and puts the page together:
 #   web/build.sh [BUILD_DIR] [SITE_DIR]      (defaults: build/web, BUILD_DIR/site)
-# Needs Emscripten (emcmake on PATH) and Ninja. Extra arguments for CMake can
+# Needs Emscripten (emcmake on PATH), Ninja and cargo. Extra arguments for CMake can
 # go in FXWEB_CMAKE_ARGS, e.g. -DFETCHCONTENT_SOURCE_DIR_GLM=<path>.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)

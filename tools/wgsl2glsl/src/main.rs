@@ -1,0 +1,130 @@
+//! wgsl2glsl <dir> <header>
+//!
+//! Turns every .wgsl file of a folder (what `sfxc --extract` takes out of a
+//! cooked package) into GLSL ES 3.00 for WebGL 2 and writes them into one C++
+//! header: an fx::web::GlStage (web/src/web_gl.h) for each entry point, by its
+//! name. naga names uniform blocks and samplers after their bindings, so each
+//! stage comes with the names they have in the Slang source.
+//!
+//! naga is told to leave positions alone. The shaders are cooked for GL's clip
+//! space already (FX_GL in fluid.slang), or get matrices for it.
+
+use naga::back::glsl;
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+/// Slang ends the names it writes with a number: `cam` is `cam_0`.
+fn slang_name(name: &str) -> &str {
+    match name.rsplit_once('_') {
+        Some((base, n)) if !base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    }
+}
+
+/// The attributes of a vertex entry point: name and location.
+fn inputs(module: &naga::Module, entry: &naga::EntryPoint) -> Vec<(String, u32)> {
+    let mut found = Vec::new();
+    let mut add = |name: &Option<String>, binding: &Option<naga::Binding>| {
+        if let (Some(name), Some(naga::Binding::Location { location, .. })) = (name, binding) {
+            found.push((slang_name(name).to_string(), *location));
+        }
+    };
+    for arg in &entry.function.arguments {
+        add(&arg.name, &arg.binding);
+        if let naga::TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
+            for m in members {
+                add(&m.name, &m.binding);
+            }
+        }
+    }
+    found.sort_by_key(|i| i.1);
+    found
+}
+
+fn table(out: &mut String, name: &str, kind: &str, rows: &[String]) -> String {
+    if rows.is_empty() {
+        return "{}".into();
+    }
+    writeln!(out, "inline constexpr {kind} {name}[] = {{ {} }};", rows.join(", ")).unwrap();
+    name.into()
+}
+
+fn convert(path: &Path, out: &mut String) -> Result<(), String> {
+    let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let module = naga::front::wgsl::parse_str(&source).map_err(|e| e.emit_to_string(&source))?;
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .map_err(|e| e.emit_to_string(&source))?;
+    let options = glsl::Options {
+        version: glsl::Version::Embedded { version: 300, is_webgl: true },
+        writer_flags: glsl::WriterFlags::empty(),
+        ..Default::default()
+    };
+    for entry in &module.entry_points {
+        let pipeline = glsl::PipelineOptions {
+            shader_stage: entry.stage,
+            entry_point: entry.name.clone(),
+            multiview: None,
+        };
+        let mut code = String::new();
+        let names = glsl::Writer::new(&mut code, &module, &info, &options, &pipeline, Default::default())
+            .and_then(|mut w| w.write())
+            .map_err(|e| format!("{}: {e}", entry.name))?;
+
+        let slang = |h| {
+            let var: &naga::GlobalVariable = &module.global_variables[h];
+            slang_name(var.name.as_deref().unwrap_or("")).to_string()
+        };
+        let row = |(slang, glsl): &(String, &String)| format!("{{ \"{slang}\", \"{glsl}\" }}");
+        let sorted = |mut v: Vec<(String, &String)>| {
+            v.sort();
+            v.iter().map(row).collect::<Vec<_>>()
+        };
+        let blocks = sorted(names.uniforms.iter().map(|(h, n)| (slang(*h), n)).collect());
+        let textures = sorted(names.texture_mapping.iter().map(|(n, t)| (slang(t.texture), n)).collect());
+        let attributes = if entry.stage == naga::ShaderStage::Vertex { inputs(&module, entry) } else { Vec::new() };
+        let attributes: Vec<String> = attributes.iter().map(|(n, l)| format!("{{ \"{n}\", {l} }}")).collect();
+
+        let name = &entry.name;
+        out.push('\n');
+        let blocks = table(out, &format!("{name}_blocks"), "GlName", &blocks);
+        let textures = table(out, &format!("{name}_textures"), "GlName", &textures);
+        let attributes = table(out, &format!("{name}_attributes"), "GlAttribute", &attributes);
+        writeln!(out, "inline constexpr GlStage {name}{{ {blocks}, {textures}, {attributes}, R\"glsl({code})glsl\" }};")
+            .unwrap();
+    }
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [dir, header] = args.as_slice() else {
+        return Err("usage: wgsl2glsl <dir> <header>".into());
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{dir}: {e}"))?
+        .filter_map(|f| f.ok().map(|f| f.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "wgsl"))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("{dir}: no .wgsl files"));
+    }
+    let mut out = String::from(
+        "// Generated by tools/wgsl2glsl from the Slang shaders; do not edit.\n#pragma once\n\n\
+         #include \"web_gl.h\"\n\nnamespace fx::web::glsl {\n",
+    );
+    for file in &files {
+        convert(file, &mut out).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    out.push_str("\n} // namespace fx::web::glsl\n");
+    std::fs::write(header, out).map_err(|e| format!("{header}: {e}"))
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("wgsl2glsl: {e}");
+        std::process::exit(1);
+    }
+}
