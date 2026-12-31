@@ -18,7 +18,10 @@ struct EffectPlayer::TrackState {
 	ParticleSystem sim;
 	EmitterParams simParams;
 	TransformCurves simTransform;
+	EmitterParams liveParams;	///< the same with the parameters' values, at the last collect
+	TransformCurves liveTransform;
 	float simStart = 0.f;	///< the clip start it ran at; affectors are in effect time
+	float trail = 0.f, liveTrail = 0.f;	///< what ribbons follow of it, as the effect has it and with the parameters
 	bool simValid = false;
 	uint64_t jumpSerial = 0;	///< the last playback jump it has taken
 	// the lap fading in during a loop crossfade
@@ -36,6 +39,31 @@ struct EffectPlayer::TrackState {
 
 EffectPlayer::EffectPlayer() = default;
 EffectPlayer::~EffectPlayer() { stopSounds(); }
+
+namespace {
+
+	/// How far a radius reaches after a transform: the longest of its axes.
+	float largestScale(const glm::mat4& m)
+	{
+		return std::max({ glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])) });
+	}
+
+} // namespace
+
+LightBlock lightBlock(const std::vector<LightDraw>& lights)
+{
+	LightBlock b;
+	const size_t n = std::min(lights.size(), size_t(kMaxLights));
+	b.count.x = float(n);
+	for (size_t i = 0; i < n; ++i) {
+		const LightDraw& l = lights[i];
+		b.lights[i][0] = glm::vec4(l.pos, std::max(l.range, 1e-3f));
+		// a point light shines all round: every cosine is past its edge
+		b.lights[i][1] = glm::vec4(l.color, l.spot ? l.cosInner : -2.f);
+		b.lights[i][2] = glm::vec4(l.dir * std::max(l.scale, 1e-6f), l.spot ? l.cosOuter : -3.f);
+	}
+	return b;
+}
 
 void EffectPlayer::bind(const Effect* effect, AssetCache* assets, AudioEngine* audio)
 {
@@ -55,7 +83,29 @@ void EffectPlayer::reset()
 	m_fade = {};
 	m_time = std::max(0.f, m_time);
 	m_drives.clear();
+	m_live.clear();
 	m_sinceCollect = 0.f;
+	m_laps = 0;
+}
+
+bool EffectPlayer::setParameter(const std::string& name, float value)
+{
+	return m_effect && m_live.set(*m_effect, name, value);
+}
+
+bool EffectPlayer::setParameter(const std::string& name, const glm::vec3& color)
+{
+	return m_effect && m_live.set(*m_effect, name, color);
+}
+
+float EffectPlayer::parameter(const std::string& name) const
+{
+	return m_effect ? m_live.number(*m_effect, name) : 0.f;
+}
+
+glm::vec3 EffectPlayer::parameterColor(const std::string& name) const
+{
+	return m_effect ? m_live.color(*m_effect, name) : glm::vec3(0.f);
 }
 
 EffectPlayer::TrackState& EffectPlayer::state(const Track& t)
@@ -107,6 +157,7 @@ void EffectPlayer::seek(float t)
 void EffectPlayer::jumpDrives()
 {
 	m_sinceCollect = 0.f;
+	m_laps = 0;
 	for (auto& [id, dr] : m_drives) {
 		dr.from = dr.to;
 		dr.jump = true;
@@ -377,6 +428,7 @@ void EffectPlayer::advance(float dt)
 		}
 		stopSounds(0.f, d);	// they restart from their clip start on the next lap
 		m_jumps.clear();	// the simulations start over anyway
+		++m_laps;	// and ribbons run on
 		m_time = 0.f;
 	}
 	m_sinceCollect -= left;	// what the guard left unplayed
@@ -403,7 +455,7 @@ void EffectPlayer::updateSounds()
 	const bool fading = m_fade.active;
 	const float u = fadeWeight();
 	const float h = fading ? headTime() : 0.f;
-	for (const Track& t : m_effect->tracks) {
+	for (const Track& t : m_live.resolve(*m_effect).tracks) {
 		const auto* snd = t.as<SoundTrackData>();
 		if (!snd) continue;
 		TrackState& s = state(t);
@@ -512,6 +564,165 @@ void EffectPlayer::addParticles(RenderList& out, const Track& t, const std::vect
 	out.batches.push_back(std::move(b));
 }
 
+namespace {
+	/// The track whose particles a ribbon follows; null = none of that name.
+	const Track* ribbonSource(const Effect& e, const RibbonTrackData& r)
+	{
+		for (const Track& t : e.tracks)
+			if (t.name == r.source && t.type() == TrackType::Particles) return &t;
+		return nullptr;
+	}
+
+	/// The longest trail a ribbon draws behind the particles of `t`.
+	float trailBehind(const Effect& e, const Track& t)
+	{
+		float longest = 0.f;
+		for (const Track& other : e.tracks)
+			if (const auto* r = other.as<RibbonTrackData>(); r && other.enabled && !r->source.empty() && ribbonSource(e, *r) == &t)
+				longest = std::max(longest, r->trail);
+		return longest;
+	}
+
+	/// The ways the particles of a system came, for the ribbons behind them.
+	void particlePaths(const ParticleSystem& sim, const EmitterParams& em, const RibbonTrackData& r, std::vector<RibbonPoint>& out)
+	{
+		const int64_t now = int64_t(sim.steps());
+		for (const ParticleTrail& trail : sim.trails()) {
+			RibbonPoint p;
+			if (r.particleColor) p.color = em.colorOverLife.eval(trail.age);
+			if (r.particleSize) p.size = std::max(0.f, em.sizeOverLife.eval(trail.age) * trail.sizeScale);
+			p.pos = trail.head;
+			p.age = float(now - trail.headStep) * kParticleStep;
+			p.start = true;
+			if (trail.points.empty() || p.age >= r.trail) continue;
+			out.push_back(p);
+			p.start = false;
+			for (const auto& [step, pos] : std::views::reverse(trail.points)) {
+				const float age = float(now - step) * kParticleStep;
+				if (age <= r.trail) {
+					p.pos = pos;
+					p.age = age;
+					out.push_back(p);
+					continue;
+				}
+				// the end lies between two of them
+				p.pos = glm::mix(p.pos, pos, (r.trail - p.age) / (age - p.age));
+				p.age = r.trail;
+				out.push_back(p);
+				break;
+			}
+		}
+	}
+}
+
+void EffectPlayer::ownPath(const Track& t, const RibbonTrackData& r, float at, bool fadingIn, std::vector<RibbonPoint>& out) const
+{
+	const float eps = 1e-5f;
+	if (const auto drv = m_drives.find(t.id); drv != m_drives.end()) {
+		const auto& past = drv->second.past;
+		for (size_t i = past.size(); i-- > 0;) {
+			RibbonPoint p;
+			p.age = float(m_playClock - past[i].first);
+			p.pos = glm::vec3(past[i].second[3]);
+			p.side = glm::vec3(past[i].second[0]);
+			p.start = i + 1 == past.size();
+			if (p.age > r.trail && !p.start) {
+				const RibbonPoint& before = out.back();
+				const float w = (r.trail - before.age) / (p.age - before.age);
+				p.pos = glm::mix(before.pos, p.pos, w);
+				p.side = glm::mix(before.side, p.side, w);
+				p.age = r.trail;
+				out.push_back(p);
+				break;
+			}
+			out.push_back(p);
+		}
+		return;
+	}
+	auto put = [&](float time, float age, bool start) {
+		const glm::mat4 m = t.transform.eval(time - t.start);
+		RibbonPoint p;
+		p.pos = glm::vec3(m[3]);
+		p.side = glm::vec3(m[0]);
+		p.age = age;
+		p.start = start;
+		out.push_back(p);
+	};
+	auto placeAt = [&](float time) { return glm::vec3(t.transform.eval(time - t.start)[3]); };
+	// Points on a grid of the track's time stay where they are while the head
+	// moves on. Back through each jump playback made on the way here.
+	const float dt = std::max(1.f / 120.f, r.trail / 64.f);
+	size_t jumps = fadingIn ? 0 : m_jumps.size();
+	int laps = fadingIn ? 0 : m_laps;
+	bool start = true;
+	for (float age = 0.f;;) {
+		const Jump* j = jumps ? &m_jumps[jumps - 1] : nullptr;
+		const bool lapStart = fadingIn || (j && j->overlap > 0.f);	// what a crossfade faded in began there
+		const float played = fadingIn ? m_fade.head : j ? (j->overlap > 0.f ? j->head : j->to) : 0.f;
+		const float end = std::max({ played, t.start, at - (r.trail - age) });
+		put(at, age, start);
+		for (float k = std::ceil(at / dt) - 1.f; k * dt > end + eps; k -= 1.f)
+			if (at - k * dt > eps) put(k * dt, age + at - k * dt, false);
+		if (at - end > eps) {
+			put(end, age + at - end, false);
+			age += at - end;
+		}
+		if (age >= r.trail - eps || lapStart || end > played + eps) return;
+		float from = 0.f;
+		if (j) {
+			from = j->from;
+			--jumps;
+		} else if (laps > 0) {
+			from = m_effect->duration;
+			--laps;
+		} else {
+			return;
+		}
+		if (from > t.end + eps || from < t.start - eps) return;
+		// A path that closes runs on through the jump; one that does not
+		// leaves the ribbon it had behind, to run out where it is.
+		const glm::vec3 there = placeAt(from);
+		start = glm::distance(there, placeAt(played)) > 1e-3f + 2.f * glm::distance(there, placeAt(std::max(t.start, from - dt)));
+		at = from;
+	}
+}
+
+void EffectPlayer::addRibbons(RenderList& out, const RibbonTrackData& r, const std::vector<RibbonPoint>& points, float local,
+	const glm::mat4& world, uint32_t id) const
+{
+	const bool blade = r.facing == RibbonFacing::Blade && r.source.empty();
+	const float worldScale = glm::length(glm::vec3(world[0]));
+	const float scroll = r.scroll.integral(local);
+	auto unit = [](const glm::vec3& v) {
+		const float l = glm::length(v);
+		return l > 1e-7f ? v / l : glm::vec3(0.f);
+	};
+	for (size_t from = 0, to; from < points.size(); from = to) {
+		for (to = from + 1; to < points.size() && !points[to].start;) ++to;
+		if (to - from < 2) continue;
+		// whole pictures of the scroll change nothing: leave the small part
+		const float shift = std::isfinite(scroll) ? scroll - std::floor(scroll) : 0.f;
+		float way = 0.f;
+		for (size_t i = from; i < to; ++i) {
+			const RibbonPoint& p = points[i];
+			const float along = std::clamp(p.age / r.trail, 0.f, 1.f);
+			if (i > from) way += glm::distance(points[i - 1].pos, p.pos);
+			ParticleVisual v;
+			v.id = id + uint32_t(from);
+			v.pos = transformPoint(world, p.pos);
+			v.color = p.color * r.colorOverTrail.eval(along);
+			const float scale = p.side == glm::vec3(0.f) ? 1.f : glm::length(p.side);
+			v.size = std::max(0.f, r.width * r.widthOverTrail.eval(along) * p.size * scale * worldScale);
+			v.vel = blade ? unit(transformDir(world, p.side))
+				: unit(transformDir(world, points[std::max(i, from + 1) - 1].pos - points[std::min(i + 1, to - 1)].pos));
+			v.rotation = (r.mapping == RibbonMapping::Metres ? way : along) * r.tiling - shift;
+			v.erosion = unitOrZero(r.erosionOverTrail.eval(along));
+			v.frame = i + 1 == to ? 1.f : 0.f;
+			out.particles.push_back(v);
+		}
+	}
+}
+
 void EffectPlayer::setSolve(Solve s)
 {
 	if (s == m_solve) return;
@@ -544,22 +755,35 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 		it = m_drives.erase(it);
 	}
 
+	// What plays is the effect with its parameters' values in it. What starts a
+	// simulation over is an edit of the effect itself: a value changed in play
+	// steers the particles in the air. Paused, nothing would show it, so then
+	// a value starts them over too.
+	const Effect& live = m_live.resolve(*m_effect);
+	const bool shaped = &live != m_effect;
+	const bool still = shaped && !m_playing && m_sinceCollect <= 0.f;
+
 	// Simulations depend on the force and collider tracks: start them over
 	// when one of those changes.
 	{
-		size_t n = 0;
-		bool same = true;
-		for (const Track& t : m_effect->tracks) {
-			if (!t.affector() || !t.enabled) continue;
-			same = same && n < m_affectors.size() && sameOnParticles(m_affectors[n], t);
-			++n;
-		}
-		if (!same || n != m_affectors.size()) {
-			m_affectors.clear();
-			for (const Track& t : m_effect->tracks)
-				if (t.affector() && t.enabled) m_affectors.push_back(t);
+		auto changed = [](const Effect& e, std::vector<Track>& ran) {
+			size_t n = 0;
+			bool same = true;
+			for (const Track& t : e.tracks) {
+				if (!t.affector() || !t.enabled) continue;
+				same = same && n < ran.size() && sameOnParticles(ran[n], t);
+				++n;
+			}
+			if (same && n == ran.size()) return false;
+			ran.clear();
+			for (const Track& t : e.tracks)
+				if (t.affector() && t.enabled) ran.push_back(t);
+			return true;
+		};
+		bool startOver = changed(*m_effect, m_affectors);
+		if (shaped && changed(live, m_liveAffectors) && still) startOver = true;
+		if (startOver)
 			for (auto& [id, s] : m_states) s->simValid = false;
-		}
 	}
 	const bool affected = !m_affectors.empty();
 
@@ -568,15 +792,56 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 	const bool fading = m_fade.active;
 	const float u = fadeWeight();
 	const float headAt = fading ? headTime() : 0.f;
+
+	// Driven ribbons remember the way they came, from where their clip starts.
+	m_playClock += double(m_sinceCollect);
+	for (auto& [id, dr] : m_drives) {
+		const Track* t = live.find(id);
+		const auto* r = t ? t->as<RibbonTrackData>() : nullptr;
+		if (!r) continue;
+		auto& past = dr.past;
+		if (!t->contains(m_time) && !(fading && t->contains(headAt))) {
+			past.clear();
+			continue;
+		}
+		if (dr.jump || (m_sinceCollect <= 0.f && dr.from != dr.to)) past.clear();
+		// the last place moves along until it is far enough from the one before
+		if (past.size() > 1 && past.back().first - past[past.size() - 2].first < double(r->trail) / 64.0) past.pop_back();
+		if (!past.empty() && past.back().first >= m_playClock) past.pop_back();
+		past.emplace_back(m_playClock, dr.to);
+		size_t gone = 0;
+		while (gone + 1 < past.size() && m_playClock - past[gone + 1].first >= double(r->trail)) ++gone;
+		past.erase(past.begin(), past.begin() + std::ptrdiff_t(gone));
+	}
+
 	struct Voice {
 		float time;		///< effect time
 		float weight;	///< of the tint alpha
 	};
 
+	// A ribbon keeps its place among the tracks, but the particles it follows
+	// may come after it: its points go in at the end. They play for it even
+	// when solo leaves them out of the picture.
+	struct RibbonDraw {
+		size_t batch;
+		const Track* track;
+		const Track* source;
+		float at;
+		bool fadingIn;
+	};
+	std::vector<RibbonDraw> ribbons;
+	std::vector<uint32_t> followed;
+	for (const Track& t : live.tracks)
+		if (const auto* r = t.as<RibbonTrackData>(); r && !r->source.empty() && shown(t))
+			if (const Track* source = ribbonSource(live, *r); source && source->enabled) followed.push_back(source->id);
+
 	std::vector<ParticleVisual> scratch;
 	std::vector<float> afterJump;
-	for (const Track& t : m_effect->tracks) {
-		if (!shown(t)) continue;
+	for (size_t ti = 0; ti < live.tracks.size(); ++ti) {
+		const Track& t = live.tracks[ti];
+		const Track& authored = m_effect->tracks[ti];
+		const bool seen = shown(t);
+		if (!seen && std::find(followed.begin(), followed.end(), t.id) == followed.end()) continue;
 		const bool mainOn = t.contains(m_time);
 		const bool headOn = fading && t.contains(headAt);
 		if (!mainOn && !headOn) continue;
@@ -592,15 +857,22 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 
 		if (const auto* p = t.as<ParticleTrackData>()) {
 			TrackState& s = state(t);
-			EmitterParams unsolved;
-			if (p->emitter.solved() && m_solve == Solve::Nobody) {
-				unsolved = p->emitter;
-				unsolved.simulation = ParticleSimulation::Free;
-				unsolved.worldSpace = true;
-				unsolved.speedOverLife = FloatCurve(1.f);
-				unsolved.collisionRadius = unsolved.physics.radius;
+			const bool unsolved = p->emitter.solved() && m_solve == Solve::Nobody;
+			auto freed = [](EmitterParams e) {
+				e.simulation = ParticleSimulation::Free;
+				e.worldSpace = true;
+				e.speedOverLife = FloatCurve(1.f);
+				e.collisionRadius = e.physics.radius;
+				return e;
+			};
+			EmitterParams made, madeAuthored;
+			const EmitterParams* source = &authored.as<ParticleTrackData>()->emitter;
+			if (unsolved) {
+				made = freed(p->emitter);
+				if (shaped) madeAuthored = freed(*source);
+				source = shaped ? &madeAuthored : &made;
 			}
-			const EmitterParams& em = p->emitter.solved() && m_solve == Solve::Nobody ? unsolved : p->emitter;
+			const EmitterParams& em = unsolved ? made : p->emitter;
 			// The laps of a loop crossfade meet in one simulation, which
 			// plays on through the loop; its rate need not fade.
 			const bool solved = em.solved();
@@ -613,18 +885,28 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 					if (!surface) m_problems[t.id] = em.shapeMesh.empty() ? "no mesh to emit from" : err;
 				}
 			}
-			if (!s.simValid || !(s.simParams == em) || !(s.simTransform == t.transform)
+			const float trail = trailBehind(*m_effect, authored), liveTrail = shaped ? trailBehind(live, t) : trail;
+			if (!s.simValid || !(s.simParams == *source) || s.trail != trail || (still && s.liveTrail != liveTrail) || !(s.simTransform == authored.transform)
+				|| (still && !(s.liveParams == em && s.liveTransform == t.transform))
 				|| s.sim.emitSurface() != surface || (affected && s.simStart != t.start)
 				|| (s.sim.stream() && s.sim.stream()->restart)) {
 				s.sim.setStreamed(solved && m_solve == Solve::Renderer);
 				s.sim.reset(em.seed);
+				s.trail = trail;
 				s.sim.setEmitSurface(surface);
-				s.simParams = em;
-				s.simTransform = t.transform;
+				s.simParams = *source;
+				s.simTransform = authored.transform;
 				s.simStart = t.start;
 				s.simValid = true;
 				s.jumpSerial = m_jumpSerial;
 				s.headLive = false;
+			}
+			s.liveTrail = liveTrail;
+			s.sim.setTrail(std::max(trail, liveTrail));
+			s.head.setTrail(std::max(trail, liveTrail));
+			if (shaped) {
+				s.liveParams = em;
+				s.liveTransform = t.transform;
 			}
 			if (s.motionCut) {
 				s.sim.forgetMotion();
@@ -659,7 +941,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			size_t pending = 0;
 			auto environmentAt = [&](float tt) -> const SimEnvironment* {
 				if (!affected) return nullptr;
-				buildEnvironment(*m_effect, t.start + tt, m_env);
+				buildEnvironment(live, t.start + tt, m_env);
 				return &m_env;
 			};
 			// A driven emitter with no motion of its own yet moves on along its path.
@@ -681,6 +963,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 			auto startHead = [&](float loopStart, uint64_t fade) {
 				s.head.reset(em.seed ^ (uint32_t(fade) * 2654435761u), s.sim.nextId() + 65536u);
 				s.head.setEmitSurface(surface);
+				s.head.setTrail(std::max(trail, liveTrail));
 				const float at = std::max(0.f, loopStart - t.start);
 				if (at > 0.f) s.head.jumpTo(em, at);
 				s.headLive = true;
@@ -727,6 +1010,7 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				s.headLive = false;
 			}
 			auto draw = [&](ParticleSystem& sim, float at) {
+				if (!seen) return;
 				const float local = t.localTime(at);
 				scratch.clear();
 				sim.visuals(em, transformAt(t, local), scratch);
@@ -886,11 +1170,92 @@ void EffectPlayer::collect(RenderList& out, const glm::mat4& world)
 				draw.glow = std::isfinite(glow) ? std::clamp(glow, 0.f, 100.f) : 0.f;
 				out.decals.push_back(std::move(draw));
 			}
+		} else if (const auto* r = t.as<RibbonTrackData>()) {
+			const Track* source = r->source.empty() ? nullptr : ribbonSource(live, *r);
+			if (!r->source.empty()) {
+				if (!source) {
+					m_problems[t.id] = "no particle track called " + r->source;
+					continue;
+				}
+				if (source->as<ParticleTrackData>()->emitter.solved()) {
+					m_problems[t.id] = r->source + " is a dynamic or fluid simulation: only free particles leave ribbons";
+					continue;
+				}
+			}
+			if (m_assets && !m_assets->texture(r->texture)) m_problems[t.id] = "missing " + r->texture;
+			ParticleBatch b;
+			b.trackId = t.id;
+			b.texture = r->texture;
+			b.blend = t.blend;
+			b.softEdge = r->softEdge;
+			b.ribbon = true;
+			b.blade = r->facing == RibbonFacing::Blade && !source;
+			if (source) {
+				// the laps' particles share the ribbon, as they share the emitter
+				b.tint = tintAt(t.localTime(voices[0].time));
+				b.tint.a *= voices[0].weight;
+				if (voiceCount > 1) b.tint.a += tintAt(t.localTime(voices[1].time)).a * voices[1].weight;
+				ribbons.push_back({ out.batches.size(), &t, source, voices[0].time, false });
+				out.batches.push_back(b);
+				continue;
+			}
+			for (int vi = 0; vi < voiceCount; ++vi) {
+				b.tint = tintAt(t.localTime(voices[vi].time));
+				b.tint.a *= voices[vi].weight;
+				ribbons.push_back({ out.batches.size(), &t, nullptr, voices[vi].time, headOn && vi + 1 == voiceCount });
+				out.batches.push_back(b);
+			}
+		} else if (const auto* l = t.as<LightTrackData>()) {
+			for (int vi = 0; vi < voiceCount; ++vi) {
+				const float local = t.localTime(voices[vi].time);
+				const glm::mat4 xform = world * transformAt(t, local);
+				const glm::vec4 tint = tintAt(local);
+				LightDraw draw;
+				draw.trackId = t.id;
+				draw.pos = glm::vec3(xform[3]);
+				draw.range = std::max(0.f, l->range.eval(local)) * largestScale(xform);
+				// a world drawn smaller is lit alike
+				draw.scale = largestScale(world);
+				draw.color = glm::vec3(tint) * (std::max(0.f, l->intensity.eval(local)) * tint.a * voices[vi].weight
+					* l->flickerAt(local, t.id));
+				draw.spot = l->kind == LightKind::Spot;
+				draw.dir = -upOf(xform);
+				const float cone = std::clamp(l->cone, 1.f, 89.f);
+				draw.cosOuter = std::cos(glm::radians(cone));
+				// (the shader's smoothstep needs a rising edge, on a hard spot too)
+				draw.cosInner = std::max(std::cos(glm::radians(cone * (1.f - std::clamp(l->softness, 0.f, 1.f) * 0.98f))),
+					draw.cosOuter + 1e-4f);
+				const float power = draw.color.r + draw.color.g + draw.color.b;
+				if (draw.range > 0.f && std::isfinite(power) && power > 0.f) out.lights.push_back(draw);
+			}
 		} else if (const auto* snd = t.as<SoundTrackData>()) {
 			if (m_assets && !snd->file.empty() && !fileExists(m_assets->resolve(snd->file)))
 				m_problems[t.id] = "missing " + snd->file;
 		}
 	}
+	std::vector<RibbonPoint> path;
+	for (const RibbonDraw& d : ribbons) {
+		const RibbonTrackData& r = *d.track->as<RibbonTrackData>();
+		path.clear();
+		if (!d.source) {
+			ownPath(*d.track, r, d.at, d.fadingIn, path);
+		} else if (const auto it = m_states.find(d.source->id); it != m_states.end() && d.source->enabled) {
+			const EmitterParams& em = d.source->as<ParticleTrackData>()->emitter;
+			const TrackState& s = *it->second;
+			if (d.source->contains(m_time)) particlePaths(s.sim, em, r, path);
+			if (fading && d.source->contains(headAt) && s.headLive) particlePaths(s.head, em, r, path);
+		}
+		ParticleBatch& b = out.batches[d.batch];
+		b.first = out.particles.size();
+		addRibbons(out, r, path, d.track->localTime(d.at), world, d.track->id);
+		b.count = out.particles.size() - b.first;
+	}
+	std::erase_if(out.batches, [](const ParticleBatch& b) { return b.ribbon && b.count == 0; });
+	std::stable_sort(out.lights.begin(), out.lights.end(), [](const LightDraw& a, const LightDraw& b) {
+		return a.color.r + a.color.g + a.color.b > b.color.r + b.color.g + b.color.b;
+	});
+	if (out.lights.size() > size_t(kMaxLights)) out.lights.resize(size_t(kMaxLights));
+
 	// driven tracks start their next stretch here
 	m_sinceCollect = 0.f;
 	for (auto& [id, dr] : m_drives) {

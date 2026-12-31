@@ -104,7 +104,9 @@ json stateOf(LiveHost& host, const std::string& session)
 		}
 	}
 	out["durationS"] = doc.effect.duration;
-	out["stages"] = inspect::describeEffect(doc.effect)["stages"];
+	json shown = inspect::describeEffect(doc.effect);
+	out["stages"] = std::move(shown["stages"]);
+	out["parameters"] = shown.value("parameters", json::array());
 	out["tracks"] = std::move(tracks);
 	return out;
 }
@@ -285,13 +287,30 @@ void applyOp(Batch& batch, const json& op, const std::string& where)
 		onlyKeys(op, { "op", "stages" }, "invalid_op", where);
 		check(edit::setStages(effect, op.value("stages", json()), error));
 		for (const json& stage : op["stages"]) onlyKeys(stage, { "name", "start", "loop", "crossfade" }, "invalid_op", where + "stage: ");
+	} else if (kind == "parameters.set") {
+		onlyKeys(op, { "op", "parameters" }, "invalid_op", where);
+		json list = op.value("parameters", json());
+		// a link may name a track an op before this one made
+		if (list.is_array())
+			for (json& p : list) {
+				if (!p.is_object()) continue;
+				onlyKeys(p, { "name", "type", "value", "min", "max", "color", "links" }, "invalid_op", where + "parameter: ");
+				const auto links = p.find("links");
+				if (links == p.end() || !links->is_array()) continue;
+				for (json& l : *links) {
+					if (!l.is_object()) continue;
+					onlyKeys(l, { "trackId", "property", "mode", "from", "to" }, "invalid_op", where + "link: ");
+					if (l.contains("trackId")) l["trackId"] = batch.resolve(l["trackId"], where);
+				}
+			}
+		check(edit::setParameters(effect, list, error));
 	} else if (kind == "events.set") {
 		onlyKeys(op, { "op", "trackId", "events" }, "invalid_op", where);
 		check(edit::setEvents(*effect.find(batch.track(op, where)), op.value("events", json()), error));
 		for (const json& event : op["events"]) onlyKeys(event, { "time", "name", "payload" }, "invalid_op", where + "event: ");
 	} else {
 		throw Refused{ "invalid_op", where + "unknown op \"" + kind
-			+ "\" (set, track.add, track.duplicate, track.remove, track.move, stages.set, events.set, group.set, group.remove)" };
+			+ "\" (set, track.add, track.duplicate, track.remove, track.move, stages.set, parameters.set, events.set, group.set, group.remove)" };
 	}
 }
 

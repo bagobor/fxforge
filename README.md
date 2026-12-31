@@ -17,10 +17,14 @@ A game effects editor. An effect is a set of tracks on one timeline:
 - **Forces**: attractors, repulsers, vortices and wind that act on the particles of every track.
 - **Colliders**: planes, spheres and boxes that particles bounce off.
 - **Decals**: a texture projected onto the ground and over meshes, such as a scorch mark or a rune circle, with maps for relief, wetness and glow. See [Decals](#decals) below.
+- **Ribbons**: a textured band along the path of the track, of a blade or of each particle of an emitter. See [Ribbons](#ribbons) below.
+- **Lights**: point lights and spots that light the ground, the meshes, lit decals and lit particles. See [Lights](#lights) below.
 
 An effect can be split into named **stages**, such as cast, fly and hit. A stage marked to loop repeats until the game asks for the next one (`Player::nextStage()`), and particles carry on across the laps. A loop can **crossfade**: the next lap starts that many seconds before the current one ends, and the two play together while the ending lap's emitters, meshes and sounds fade out and the new lap's fade in. Bursts and events still happen once a lap. The effect's own loop can crossfade the same way, so its particles carry on instead of starting over. A looping sound that spans the whole loop plays straight through the seam instead of restarting each lap.
 
 A game can **drive** tracks along paths it works out itself, such as a projectile's flight (`Player::drive(name, transform)`). The track called that name moves, and so does every track called the name, a space and more: driving "packet" moves "packet core" and "packet trail" too. The keys you set in the editor stay as the preview. A moving emitter spreads its particles along its path between frames, so a fast shot leaves an even trail, and a line emitter driven with an X scale spans two points: a beam.
+
+An effect can have **parameters**, inputs that a game sets while it plays, such as the power of a hit or a team colour (`EffectPlayer::setParameter("power", 0.4f)`). See [Parameters](#parameters) below.
 
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
@@ -141,6 +145,60 @@ Three more pictures, on the same tiles as the texture, give a decal a surface of
 Relief shading and the surface map need `lit`; depth and glow work without it. `fxtool validate` warns about a map that has no effect. The mirrored lamps are the preview's own, and a decal mirrors no other tracks. A decal with depth costs more, as each pixel looks along the view ray for the point it lands on.
 
 The `surface_decals` sample uses all of them. `tools/decal_maps.py` draws its textures, and shows how to pack the channels.
+
+## Ribbons
+
+![Charged strike: wisps wind in to a core of light, then burst; sword dance: a blade leaves a sweep and throws sparks](docs/ribbons_lights.png)
+
+A ribbon shows the last `trail seconds` of a path as a band, and it follows one of three things:
+
+- the track's own position, when `follows particles` is empty and `facing` is `camera`;
+- a blade, with `facing` set to `blade`: the band lies along the track's own X axis, `width` metres across, so keys that turn the track sweep out the surface that the blade cut;
+- every particle of a track, named in `follows particles`: sparks and shards then each draw a trail. The particles must be free ones, not a dynamic or fluid simulation.
+
+| Property | What it does |
+|---|---|
+| `texture` | Its width runs along the trail and its height across. `streak` and `strands` are the builtins made for ribbons. |
+| `width over trail`, `color over trail`, `erosion over trail` | Curves from the head (0) to the end (1). By default the width tapers to nothing. |
+| `texture fit`, `repeats`, `scroll` | Stretch the texture over the whole trail or repeat it each metre, and move it towards the end. |
+
+The path comes from the track's keys, so a seek shows the same ribbon as playing to that time. A track that the game drives leaves its ribbon along the driven path.
+
+## Lights
+
+A light track lights what is around it while its clip plays. The track's tint is the colour, and its weight and fades scale the brightness.
+
+- `kind`: `point` shines all around. `spot` shines along the track's -Y, `cone angle` degrees from the middle to the edge.
+- `intensity` and `range` are curves. Intensity is the brightness close to the lamp. A surface one metre away gets half of it.
+- `flicker` and `flicker speed`: the same flicker each time the effect plays.
+
+Up to 16 lights act at once, the brightest ones when there are more. They cast no shadows. In `fxcore` a light is a `LightDraw` in the render list, for the game to hand to its own renderer.
+
+The `sword_dance` and `charged_strike` samples use both kinds of track.
+
+## Parameters
+
+A parameter is a number or a colour with a name. Its **links** say which properties of which tracks it acts on.
+
+- A number has a `min` and a `max`. Each link turns its place between them into a factor, `at min` to `at max`, that multiplies the property, replaces it or adds to it. The property's own curve keeps its shape.
+- A colour replaces a tint, or multiplies it.
+
+In the editor, press **Effect settings**, then **Add parameter**. To link a property, right-click its name in the inspector and pick the parameter. A dot marks a linked property.
+
+A game sets them by name while the effect plays. Particles that are already in the air stay where they are:
+
+```cpp
+player.setParameter("power", 0.4f);
+player.setParameter("team", glm::vec3(1.f, 0.25f, 0.1f));
+```
+
+`fxplay` sets them for a still or a video:
+
+```bash
+./build/fxplay samples/effects/charged_strike.fxeffect --headless --sheet strike.png --set power=0.2 --set team=1,0.25,0.1
+```
+
+The browser player shows a slider or a colour box for each one. The Godot export bakes an effect with the values that its parameters have in the file.
 
 ## Build
 
@@ -307,6 +365,7 @@ With an output option it draws what was asked and quits. `--headless` draws offs
 | `--headless` | Draw offscreen, with no window |
 | `--width W --height H` | Size in pixels (default 1280x720; a sheet's frames default to 480x270) |
 | `--camera "X Y Z D YAW PITCH"` | A fixed view. Without it the camera frames the whole effect over its length; `--yaw A`, `--pitch A` and `--zoom F` adjust that framing. |
+| `--set NAME=VALUE` | Set a [parameter](#parameters): a number, or a colour as `R,G,B` from 0 to 1. Repeat it for more. |
 | `--physics cpu\|gpu` | Where dynamic and fluid particles are solved (default: the GPU, if it can) |
 | `--no-grid`, `--renderer NAME`, `--loop`, `--once`, `--mute`, `--validation` | As they read |
 | `--json` | Print one JSON object describing the run: the files written, the camera used, particle counts, events fired and problems |
@@ -423,7 +482,7 @@ Times belong to the machine they were measured on. A GPU also changes its clock 
 
 ### MCP server
 
-`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `export_godot`, `get_schema`, `render_frame`, `render_sheet`, `render_video`, `compare_effects`, `render_variants` and `effect_cost`. `render_frame`, `render_sheet`, `compare_effects` and `render_variants` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
+`fxtool mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, so an AI agent can work on effects as tools: `list_effects`, `describe_effect`, `get_properties`, `set_properties`, `edit_tracks`, `edit_stages`, `edit_events`, `edit_parameters`, `create_effect`, `validate_effect`, `simulate_effect`, `bake_track`, `export_godot`, `get_schema`, `render_frame`, `render_sheet`, `render_video`, `compare_effects`, `render_variants` and `effect_cost`. `render_frame`, `render_sheet`, `compare_effects` and `render_variants` return the picture to the model, so it sees what it made; they run `fxplay --headless`, which is looked for next to `fxtool`, on the PATH, or where `FXFORGE_PLAYER` says.
 
 The repository's `.mcp.json` registers it for Claude Code started in this folder (after a build). Anywhere else:
 
@@ -443,7 +502,7 @@ An editor window that stays open takes requests from `fxtool` on the same machin
 | `editor_state` | Tracks, groups, selection, view solo, time, camera, revision |
 | `editor_view` | Seek, play or pause, select, solo tracks or a group, move the camera. The effect and its file stay as they are |
 | `editor_capture` | A picture of the 3D view, without the overlay |
-| `editor_apply` | Edit properties, tracks (add, duplicate, remove, move), stages, events and groups, as one step of the window's undo history |
+| `editor_apply` | Edit properties, tracks (add, duplicate, remove, move), stages, events, parameters and groups, as one step of the window's undo history |
 | `editor_action` | Undo, redo or save |
 
 One `editor_apply` can add a track and set it up: the op that adds it gives it a name with `as`, later ops of the call use that name as their `trackId`, and the answer lists the new ids under `added`.
@@ -505,6 +564,7 @@ Limits of the Godot export:
 - Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
 - Forces and colliders need no export: their work is in the recorded particles.
 - Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). The relief map becomes the decal's normal texture, the surface map its ORM texture and the glow map its emission, with `glow` as the energy; `depth` is left out, with a warning, and additive and screen decals take no maps. Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
+- Ribbons and lights are left out, with a warning. Parameters are baked at their values in the file.
 - Tested with Godot 4.7.1 on macOS (Forward+).
 
 ## For scripts and AI agents
@@ -531,7 +591,7 @@ Limits of the Godot export:
 | `src/tool` | `fxtool`: the tools (`tools.cpp`), those that compare and measure (`study_tools.cpp`), those for an open editor (`live_tools.cpp`), the MCP server (`mcp.cpp`) and the command line |
 | `tools` | Python scripts that make the samples and pictures, and `wgsl2glsl` (Rust), which the browser build turns its shaders into GLSL with |
 | `data` | The editor's gamegui layout, menu script, style sheet and fonts. gamegui's own skin is used from its source tree. |
-| `samples` | Ten effects with their models, textures, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
+| `samples` | Twelve effects with their models, textures, sounds and baked cache. `tools/gen_samples.py` regenerates them. |
 | `godot` | The Godot addon (`addons/fxforge`) that plays what `fxtool export-godot` writes, and a demo project |
 | `tests` | doctest unit tests for `fxcore` and the live session's requests, an MCP session test, offscreen drawing and editor tests |
 | `docs/DESIGN.md` | Design notes |
@@ -549,6 +609,7 @@ Limits of the Godot export:
 - Alpha and premultiplied particles are sorted back to front within a track, not between tracks. Tracks draw in timeline order. Cutout particles, and alpha mesh particles, write depth instead.
 - Mesh particles are drawn in their rest pose: no clips and no skinning.
 - vsd backend: only solid, lit, unskinned mesh tracks (no emissive, alpha blend at full alpha) are drawn by vsd-render, with its lighting and shadows, plus mesh tracks with `glass` above 0, which vsd draws as its see-through glass (blurred by `frost` and glowing by their emissive; the arcane burst's crystals are one). Glass that fades or goes below full alpha, double-sided materials (vsd culls back faces) and meshes vsd cannot take are handed to the classic renderer, and the first glass in a scene builds a new vsd renderer. Skinned, emissive, unlit and see-through meshes, and all particles, are drawn by the classic renderer after vsd's frame, in the same colours as the classic backend, hidden behind vsd's solid meshes and ground but not behind its glass: what they draw behind glass shows over it, unblurred. Decals are the exception: glass keeps them off, so a decal behind it does not show at all. Of those, lit meshes and lit mesh particles that cover what is behind them (alpha, cutout or premultiplied blend, at least half opaque) also cast vsd shadows, through vsd's shadow-pass hook, minus the texels their texture or erosion makes see-through; sprites, rim-shaded particles and unlit or additive draws cast none. Every mesh of the effect is built into vsd's scene up front (hidden until its track plays), so a mesh appearing mid-effect does not rebuild the scene; changing the effect swaps the scene in place with `Renderer::setScene`, a few milliseconds instead of a new renderer.
+- Light tracks cast no shadows. They do not light glass drawn by vsd, or the liquid surface.
 - classic backend: meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
 - No HDR for effects: over-bright colours are compressed per mesh, and additive particles clip, in both backends. Under vsd they are drawn after its tonemap, in display colours, so they look as in classic.

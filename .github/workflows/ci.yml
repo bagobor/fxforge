@@ -77,7 +77,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p shots
-          for fx in fire_fountain tentacle_summon arcane_burst gravity_well rockfall water_pour flame smoke surface_decals; do
+          for fx in fire_fountain tentacle_summon arcane_burst gravity_well rockfall water_pour flame smoke surface_decals charged_strike sword_dance; do
             xvfb-run -a ./build/fxforge samples/effects/$fx.fxeffect --time 0.8 --validation \
               --screenshot shots/$fx.png 2> >(tee -a vulkan.log >&2)
             test -s shots/$fx.png

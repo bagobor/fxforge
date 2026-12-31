@@ -231,6 +231,7 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 	ubo.ambient = glm::vec4(kAmbientColor, kAmbientIntensity);
 	ubo.fog = glm::vec4(untonemapped(frame.background), kFogDensity);
 	ubo.sky = glm::vec4(frame.background, 0.f);
+	ubo.lights = fx::lightBlock(list.lights);
 
 	// meshes
 	std::vector<MeshCmd> meshes;
@@ -321,14 +322,15 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 		const bool meshed = drawable(b.mesh.get());
 		const bool surface = surfaces && b.surface && !meshed;
 		// a surface adds its particles up: any order will do
-		if (!surface && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied)) {
+		if (!surface && !b.ribbon && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied)) {
 			depth.resize(list.particles.size());
 			for (uint32_t i : order) depth[i] = glm::dot(list.particles[i].pos - eye, list.particles[i].pos - eye);
 			std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t c) { return depth[a] > depth[c]; });
 		}
 		ParticlePush pp{};
 		pp.tint = b.tint;
-		pp.params = glm::vec4(b.stretch, float(int(b.blend)), float(int(b.orient)), float(int(b.shading)));
+		pp.params = glm::vec4(b.stretch, float(int(b.blend)), float(b.ribbon ? int(b.blade) : int(b.orient)),
+			float(int(b.shading)));
 		pp.up = glm::vec4(b.up, b.emissive);
 		pp.atlas = glm::vec4(float(std::max(b.tilesX, 1)), float(std::max(b.tilesY, 1)), b.softEdge, 0.f);
 		const uint32_t start = uint32_t(inst.size());
@@ -351,14 +353,14 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 		if (!meshed) {
 			for (uint32_t i : order) write(i);
 			SceneDraw d{};
-			d.shader = SceneDraw::Shader::Sprites;
+			d.shader = b.ribbon ? SceneDraw::Shader::Ribbons : SceneDraw::Shader::Sprites;
 			d.blend = int(b.blend);
 			d.depthWrite = writesDepth(b.blend);
 			d.texture = &b.texture;
 			d.push = addPush(out, pp);
 			d.count = 6;
 			d.firstInstance = start;
-			d.instances = uint32_t(inst.size()) - start;
+			d.instances = uint32_t(inst.size()) - start - (b.ribbon ? 1 : 0);	// the strips between its points
 			out.draws.push_back(d);
 			continue;
 		}

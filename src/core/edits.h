@@ -34,4 +34,10 @@ bool setStages(Effect& effect, const json& list, std::string& error);
 /// time order.
 bool setEvents(Track& track, const json& list, std::string& error);
 
+/// Replaces the parameters with [{ name, type?, value? min? max? | color?,
+/// links: [{ track | trackId, property, mode?, from?, to? }] }]. A link's
+/// track is a name, an index or "#id"; its property must be one the
+/// parameter can act on.
+bool setParameters(Effect& effect, const json& list, std::string& error);
+
 } // namespace fx::edit

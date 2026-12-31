@@ -1,6 +1,7 @@
 #include "core/godot_export.h"
 
 #include "core/model.h"
+#include "core/parameters.h"
 #include "core/particles.h"
 #include "core/player.h"
 #include "core/video.h"
@@ -609,10 +610,14 @@ std::string godotBundleName(const std::string& from)
 	return out.empty() ? "effect" : out;
 }
 
-bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& name, const GodotExportOptions& options,
+bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& name, const GodotExportOptions& options,
 	GodotBundle& out, std::string& error)
 {
 	out = GodotBundle();
+	// The bundle has no parameters: their values go into the tracks once, here.
+	Effect effect = source;
+	applyParameters(effect);
+	effect.parameters.clear();
 	const float fps = options.fps;
 	if (!(fps >= 1.f && fps <= 240.f)) {
 		error = "fps must be between 1 and 240";
@@ -953,6 +958,8 @@ bool bakeForGodot(const Effect& effect, AssetCache& assets, const std::string& n
 			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
 			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 14 } };
 			tracksJson.push_back(std::move(j));
+		} else if (t.type() == TrackType::Ribbon || t.type() == TrackType::Light) {
+			out.warnings.push_back(t.name + ": the export has no " + toString(t.type()) + " tracks yet: left out");
 		} else if (const auto* d = t.as<DecalTrackData>()) {
 			std::string why;
 			const auto image = assets.texture(d->texture, &why);

@@ -249,6 +249,40 @@ std::vector<Property> effectProperties(Effect& e)
 		b.section("Group " + std::to_string(i + 1));
 		b.text("name", "name", &e.groups[i].name);
 	}
+	for (size_t i = 0; i < e.parameters.size(); ++i) {
+		Parameter& p = e.parameters[i];
+		const bool number = p.kind == ParameterKind::Number;
+		b.prefix = "param" + std::to_string(i) + ".";
+		b.section("Parameter " + std::to_string(i + 1));
+		b.text("name", "name", &p.name);
+		b.enumeration("kind", "kind", &p.kind);
+		if (number) {
+			b.num("value", "value", &p.value, p.min, std::max(p.min, p.max), std::max(0.001f, (p.max - p.min) * 0.02f));
+			b.num("min", "min", &p.min, -1e6f, 1e6f, 0.05f);
+			b.num("max", "max", &p.max, -1e6f, 1e6f, 0.05f);
+		} else {
+			Property& color = b.vec3("color", "color", &p.color, 0.02f);
+			color.isColor = true;
+			color.min = 0.f;
+			color.max = 16.f;
+		}
+		for (size_t k = 0; k < p.links.size(); ++k) {
+			ParameterLink& l = p.links[k];
+			b.prefix = "param" + std::to_string(i) + ".link" + std::to_string(k) + ".";
+			std::string what = l.property;
+			if (Track* t = e.find(l.track)) {
+				const auto rows = trackProperties(*t);
+				if (const Property* row = findProperty(rows, l.property)) what = row->label;
+				what = t->name + ": " + what;
+			}
+			b.section(p.name + " > " + what);
+			b.enumeration("mode", "mode", &l.mode);
+			if (number) {
+				b.num("from", "at min", &l.from, -1e6f, 1e6f, 0.05f);
+				b.num("to", "at max", &l.to, -1e6f, 1e6f, 0.05f);
+			}
+		}
+	}
 	return props;
 }
 
@@ -360,6 +394,40 @@ std::vector<Property> trackProperties(Track& t)
 		b.num("roughness", "roughness", &dc->roughness, 0.f, 1.f, 0.05f);
 		b.text("glowMap", "glow map", &dc->glowMap).isFile = true;
 		b.fcurve("glow", "glow", &dc->glow, 0.f, 100.f);
+	} else if (auto* r = t.as<RibbonTrackData>()) {
+		b.prefix = "ribbon.";
+		b.section("Ribbon");
+		b.text("source", "follows particles", &r->source);
+		Property& tex = b.text("texture", "texture", &r->texture);
+		tex.options = builtinParticleTextureNames();
+		tex.isFile = true;
+		b.num("trail", "trail seconds", &r->trail, kMinTrail, kMaxTrail, 0.05f);
+		b.num("width", "width", &r->width, 0.f, 100.f, 0.02f);
+		b.enumeration("facing", "facing", &r->facing);
+		b.enumeration("mapping", "texture fit", &r->mapping);
+		b.num("tiling", "repeats", &r->tiling, 0.f, 100.f, 0.1f);
+		b.fcurve("scroll", "scroll", &r->scroll, -100.f, 100.f, 0.1f);
+		b.num("softEdge", "edge width", &r->softEdge, 0.f, 1.f, 0.02f);
+		if (!r->source.empty()) {
+			b.flag("particleColor", "particle colour", &r->particleColor);
+			b.flag("particleSize", "particle size", &r->particleSize);
+		}
+		b.section("Over the trail");
+		overLife(b.fcurve("widthOverTrail", "width over trail", &r->widthOverTrail, 0.f, 10.f));
+		overLife(b.ccurve("colorOverTrail", "color over trail", &r->colorOverTrail));
+		overLife(b.fcurve("erosionOverTrail", "erosion over trail", &r->erosionOverTrail, 0.f, 1.f));
+	} else if (auto* l = t.as<LightTrackData>()) {
+		b.prefix = "light.";
+		b.section("Light");
+		b.enumeration("kind", "kind", &l->kind);
+		b.fcurve("intensity", "intensity", &l->intensity, 0.f, 1000.f, 0.1f);
+		b.fcurve("range", "range", &l->range, 0.01f, 1000.f, 0.1f);
+		if (l->kind == LightKind::Spot) {
+			b.num("cone", "cone angle", &l->cone, 1.f, 89.f, 1.f);
+			b.num("softness", "cone softness", &l->softness, 0.f, 1.f, 0.05f);
+		}
+		b.num("flicker", "flicker", &l->flicker, 0.f, 1.f, 0.05f);
+		b.num("flickerSpeed", "flicker speed", &l->flickerSpeed, 0.f, 60.f, 0.5f);
 	} else if (auto* ev = t.as<EventTrackData>()) {
 		for (size_t i = 0; i < ev->events.size(); ++i) {
 			EventKey& k = ev->events[i];

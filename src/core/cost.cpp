@@ -57,6 +57,19 @@ FrameCost frameCost(const RenderList& list, const FillView& view)
 
 	for (const ParticleBatch& b : list.batches) {
 		TrackCost& track = out.tracks[b.trackId];
+		if (b.ribbon) {
+			// a square for each piece between two points, as large as the piece
+			for (size_t i = b.first; i + 1 < b.first + b.count && i + 1 < list.particles.size(); ++i) {
+				const ParticleVisual &p = list.particles[i], &q = list.particles[i + 1];
+				if (p.frame > 0.5f) continue;
+				track.triangles += 2;
+				const glm::vec3 at = glm::vec3(view.view * glm::vec4((p.pos + q.pos) * 0.5f, 1.f));
+				const float depth = -at.z, area = glm::distance(p.pos, q.pos) * (p.size + q.size) * 0.5f;
+				if (depth <= view.nearZ || !(area > 0.f)) continue;
+				track.fill += coverage.add(glm::vec2(at) * scale / depth, scale * (std::sqrt(area) * 0.5f / depth), 1.f);
+			}
+			continue;
+		}
 		const size_t count = b.streamed ? b.streamed->count : b.count;
 		track.particles += count;
 		if (b.mesh) {
@@ -93,6 +106,7 @@ FrameCost frameCost(const RenderList& list, const FillView& view)
 			for (const MeshNodeDraw& node : m.nodes) track.triangles += trianglesOf(*m.model, node.mesh);
 	}
 	for (const DecalDraw& d : list.decals) out.tracks[d.trackId];
+	for (const LightDraw& l : list.lights) out.tracks[l.trackId];
 
 	for (const auto& [id, track] : out.tracks) {
 		out.fill += track.fill;

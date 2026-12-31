@@ -62,6 +62,11 @@ constexpr MeshAttribs kParticleMeshAttribs{ glsl::particleMeshVS.attribute("pos"
 // ParticleInstance, DecalBlock
 constexpr GLuint kSpriteInstance[] = { glsl::particleVS.attribute("posSize"), glsl::particleVS.attribute("color"),
 	glsl::particleVS.attribute("velRot"), glsl::particleVS.attribute("extra") };
+// a ribbon's point, and the next one
+constexpr GLuint kRibbonInstance[] = { glsl::ribbonVS.attribute("posSize"), glsl::ribbonVS.attribute("color"),
+	glsl::ribbonVS.attribute("velRot"), glsl::ribbonVS.attribute("extra") };
+constexpr GLuint kRibbonNext[] = { glsl::ribbonVS.attribute("posSize2"), glsl::ribbonVS.attribute("color2"),
+	glsl::ribbonVS.attribute("velRot2"), glsl::ribbonVS.attribute("extra2") };
 constexpr GLuint kMeshInstance[] = { glsl::particleMeshVS.attribute("posSize"),
 	glsl::particleMeshVS.attribute("color"), glsl::particleMeshVS.attribute("rotation"),
 	glsl::particleMeshVS.attribute("extra") };
@@ -69,6 +74,8 @@ constexpr GLuint kDecalInstance[] = { glsl::decalVS.attribute("row0"), glsl::dec
 	glsl::decalVS.attribute("row2"), glsl::decalVS.attribute("color"), glsl::decalVS.attribute("params"),
 	glsl::decalVS.attribute("tile"), glsl::decalVS.attribute("surface") };
 static_assert(sizeof(ParticleInstance) == std::size(kSpriteInstance) * sizeof(glm::vec4));
+static_assert(sizeof(ParticleInstance) == std::size(kRibbonInstance) * sizeof(glm::vec4));
+static_assert(sizeof(ParticleInstance) == std::size(kRibbonNext) * sizeof(glm::vec4));
 static_assert(sizeof(ParticleInstance) == std::size(kMeshInstance) * sizeof(glm::vec4));
 static_assert(sizeof(DecalBlock) == std::size(kDecalInstance) * sizeof(glm::vec4));
 
@@ -200,16 +207,16 @@ struct GlSceneRenderer::Impl {
 	/// A plan draw with this context's buffers and texture.
 	struct Draw {
 		const SceneDraw* s;
-		const Model* model;	///< null for sprites
+		const Model* model;	///< null for sprites and ribbons
 		GLuint texture;
 		std::array<GLuint, 3> maps;	///< decals: relief, surface and glow
 	};
 
 	Gl* gl = nullptr;
 	// programs
-	GLuint line = 0, mesh = 0, body = 0, decal = 0, sprites = 0, meshParticles = 0;
+	GLuint line = 0, mesh = 0, body = 0, decal = 0, sprites = 0, ribbons = 0, meshParticles = 0;
 	GLuint solid = 0;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
-	GLuint vaoLine = 0, vaoMesh = 0, vaoDecal = 0, vaoSprites = 0, vaoMeshParticles = 0;
+	GLuint vaoLine = 0, vaoMesh = 0, vaoDecal = 0, vaoSprites = 0, vaoRibbons = 0, vaoMeshParticles = 0;
 	GLuint camera = 0, pushes = 0, instances = 0, decals = 0, lines = 0, joints = 0;
 	std::vector<uint8_t> pushData;
 	int jointRows = 0;
@@ -237,7 +244,7 @@ struct GlSceneRenderer::Impl {
 		// without a context (WebGL 2 missing) there is nothing to delete, and
 		// a GL call would throw from this destructor
 		if (vaoLine) {
-			const GLuint vaos[] = { vaoLine, vaoMesh, vaoDecal, vaoSprites, vaoMeshParticles };
+			const GLuint vaos[] = { vaoLine, vaoMesh, vaoDecal, vaoSprites, vaoRibbons, vaoMeshParticles };
 			glDeleteVertexArrays(GLsizei(std::size(vaos)), vaos);
 		}
 		if (camera) {
@@ -245,7 +252,7 @@ struct GlSceneRenderer::Impl {
 			glDeleteBuffers(GLsizei(std::size(buffers)), buffers);
 		}
 		if (joints) glDeleteTextures(1, &joints);
-		for (GLuint p : { line, mesh, body, decal, sprites, meshParticles, solid })
+		for (GLuint p : { line, mesh, body, decal, sprites, ribbons, meshParticles, solid })
 			if (p) glDeleteProgram(p);
 	}
 
@@ -272,6 +279,7 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 	if (!program(line, "lines", glsl::lineVS, glsl::lineFS) || !program(mesh, "mesh", glsl::meshVS, glsl::meshFS)
 		|| !program(body, "body", glsl::bodyVS, glsl::bodyFS) || !program(decal, "decal", glsl::decalVS, glsl::decalFS)
 		|| !program(sprites, "sprites", glsl::particleVS, glsl::particleFS)
+		|| !program(ribbons, "ribbons", glsl::ribbonVS, glsl::ribbonFS)
 		|| !program(meshParticles, "mesh particles", glsl::particleMeshVS, glsl::particleMeshFS))
 		return false;
 
@@ -283,7 +291,7 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 
 	// vertex arrays: which attributes each kind of draw reads, and which
 	// advance per instance; the pointers are set per draw
-	for (GLuint* v : { &vaoLine, &vaoMesh, &vaoDecal, &vaoSprites, &vaoMeshParticles }) glGenVertexArrays(1, v);
+	for (GLuint* v : { &vaoLine, &vaoMesh, &vaoDecal, &vaoSprites, &vaoRibbons, &vaoMeshParticles }) glGenVertexArrays(1, v);
 	glBindVertexArray(vaoLine);
 	glEnableVertexAttribArray(kLinePos);
 	glEnableVertexAttribArray(kLineColor);
@@ -294,6 +302,9 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 	enableInstanceAttribs(kDecalInstance);
 	glBindVertexArray(vaoSprites);
 	enableInstanceAttribs(kSpriteInstance);
+	glBindVertexArray(vaoRibbons);
+	enableInstanceAttribs(kRibbonInstance);
+	enableInstanceAttribs(kRibbonNext);
 	glBindVertexArray(vaoMeshParticles);
 	enableAttribs(kParticleMeshAttribs);
 	enableInstanceAttribs(kMeshInstance);
@@ -387,6 +398,7 @@ GLuint GlSceneRenderer::Impl::programFor(const SceneDraw& d) const
 	case SceneDraw::Shader::Mesh: return mesh;
 	case SceneDraw::Shader::Decal: return decal;
 	case SceneDraw::Shader::Sprites: return sprites;
+	case SceneDraw::Shader::Ribbons: return ribbons;
 	case SceneDraw::Shader::MeshParticles: return meshParticles;
 	}
 	return mesh;
@@ -457,7 +469,7 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		if (i == plan.lineDrawIndex) r.lineDrawIndex = r.draws.size();
 		if (i == plan.surfaceDrawIndex) r.surfaceDrawIndex = r.draws.size();
 		Impl::Draw d{ &s, nullptr, r.white->tex, {} };
-		if (s.shader == SceneDraw::Shader::Sprites) {
+		if (s.shader == SceneDraw::Shader::Sprites || s.shader == SceneDraw::Shader::Ribbons) {
 			d.texture = r.particleTexture(*s.texture, assets);
 		} else {
 			d.model = resolved[s.model];
@@ -615,6 +627,12 @@ void GlSceneRenderer::draw()
 		case SceneDraw::Shader::Sprites:
 			glBindVertexArray(r.vaoSprites);
 			setInstanceAttribs(kSpriteInstance, r.instances, s.firstInstance);
+			glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(s.count), GLsizei(s.instances));
+			break;
+		case SceneDraw::Shader::Ribbons:
+			glBindVertexArray(r.vaoRibbons);
+			setInstanceAttribs(kRibbonInstance, r.instances, s.firstInstance);
+			setInstanceAttribs(kRibbonNext, r.instances, s.firstInstance + 1);
 			glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(s.count), GLsizei(s.instances));
 			break;
 		case SceneDraw::Shader::MeshParticles:

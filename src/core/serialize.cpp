@@ -175,6 +175,64 @@ namespace {
 		};
 	}
 
+	json data(const RibbonTrackData& d)
+	{
+		return {
+			{ "source", d.source }, { "texture", d.texture }, { "trail", d.trail }, { "width", d.width },
+			{ "widthOverTrail", curve(d.widthOverTrail) }, { "colorOverTrail", curve(d.colorOverTrail) },
+			{ "erosionOverTrail", curve(d.erosionOverTrail) }, { "softEdge", d.softEdge }, { "facing", toString(d.facing) },
+			{ "mapping", toString(d.mapping) }, { "tiling", d.tiling }, { "scroll", curve(d.scroll) },
+			{ "particleColor", d.particleColor }, { "particleSize", d.particleSize },
+		};
+	}
+	json data(const LightTrackData& d)
+	{
+		return {
+			{ "kind", toString(d.kind) }, { "intensity", curve(d.intensity) }, { "range", curve(d.range) }, { "cone", d.cone },
+			{ "softness", d.softness }, { "flicker", d.flicker }, { "flickerSpeed", d.flickerSpeed },
+		};
+	}
+
+	void readData(const json& j, RibbonTrackData& d)
+	{
+		get(j, "source", d.source);
+		get(j, "texture", d.texture);
+		get(j, "trail", d.trail);
+		get(j, "width", d.width);
+		get(j, "widthOverTrail", d.widthOverTrail);
+		get(j, "colorOverTrail", d.colorOverTrail);
+		get(j, "erosionOverTrail", d.erosionOverTrail);
+		get(j, "softEdge", d.softEdge);
+		get(j, "facing", d.facing);
+		get(j, "mapping", d.mapping);
+		get(j, "tiling", d.tiling);
+		get(j, "scroll", d.scroll);
+		get(j, "particleColor", d.particleColor);
+		get(j, "particleSize", d.particleSize);
+		limit(d.trail, kMinTrail, kMaxTrail);
+		limit(d.width, 0.f, 100.f);
+		limit(d.softEdge, 0.f, 1.f);
+		limit(d.tiling, 0.f, 100.f);
+		limit(d.widthOverTrail, 0.f, 10.f);
+		limit(d.scroll, -100.f, 100.f);
+	}
+	void readData(const json& j, LightTrackData& d)
+	{
+		get(j, "kind", d.kind);
+		get(j, "intensity", d.intensity);
+		get(j, "range", d.range);
+		get(j, "cone", d.cone);
+		get(j, "softness", d.softness);
+		get(j, "flicker", d.flicker);
+		get(j, "flickerSpeed", d.flickerSpeed);
+		limit(d.intensity, 0.f, 1000.f);
+		limit(d.range, 0.01f, 1000.f);
+		limit(d.cone, 1.f, 89.f);
+		limit(d.softness, 0.f, 1.f);
+		limit(d.flicker, 0.f, 1.f);
+		limit(d.flickerSpeed, 0.f, 60.f);
+	}
+
 	void readData(const json& j, DecalTrackData& d)
 	{
 		get(j, "texture", d.texture);
@@ -442,6 +500,32 @@ json toJson(const Effect& e)
 		for (const TrackGroup& g : e.groups) groups.push_back({ { "name", g.name }, { "tracks", g.tracks } });
 		out["groups"] = std::move(groups);
 	}
+	if (!e.parameters.empty()) {
+		json parameters = json::array();
+		for (const Parameter& p : e.parameters) {
+			const bool number = p.kind == ParameterKind::Number;
+			json jp = { { "name", p.name }, { "type", toString(p.kind) } };
+			if (number) {
+				jp["value"] = p.value;
+				jp["min"] = p.min;
+				jp["max"] = p.max;
+			} else {
+				jp["color"] = value(p.color);
+			}
+			json links = json::array();
+			for (const ParameterLink& l : p.links) {
+				json jl = { { "track", l.track }, { "property", l.property }, { "mode", toString(l.mode) } };
+				if (number) {
+					jl["from"] = l.from;
+					jl["to"] = l.to;
+				}
+				links.push_back(std::move(jl));
+			}
+			jp["links"] = std::move(links);
+			parameters.push_back(std::move(jp));
+		}
+		out["parameters"] = std::move(parameters);
+	}
 	return out;
 }
 
@@ -525,8 +609,41 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 						g.tracks.push_back(id.get<uint32_t>());
 			if (!g.tracks.empty()) e.groups.push_back(std::move(g));
 		}
-		e.settle();
 	}
+	// So are links to tracks that are not there.
+	if (auto it = j.find("parameters"); it != j.end() && it->is_array()) {
+		for (const json& jp : *it) {
+			if (!jp.is_object()) continue;
+			Parameter p;
+			get(jp, "name", p.name);
+			get(jp, "type", p.kind);
+			get(jp, "min", p.min);
+			get(jp, "max", p.max);
+			limit(p.min, -1e6f, 1e6f);
+			limit(p.max, -1e6f, 1e6f);
+			p.value = p.max;
+			get(jp, "value", p.value);
+			limit(p.value, -1e6f, 1e6f);
+			get(jp, "color", p.color);
+			for (int c = 0; c < 3; ++c) limit(p.color[c], 0.f, 16.f);
+			if (auto links = jp.find("links"); links != jp.end() && links->is_array()) {
+				for (const json& jl : *links) {
+					if (!jl.is_object()) continue;
+					ParameterLink l;
+					get(jl, "track", l.track);
+					get(jl, "property", l.property);
+					get(jl, "mode", l.mode);
+					get(jl, "from", l.from);
+					get(jl, "to", l.to);
+					limit(l.from, -1e6f, 1e6f);
+					limit(l.to, -1e6f, 1e6f);
+					if (e.find(l.track)) p.links.push_back(std::move(l));
+				}
+			}
+			e.parameters.push_back(std::move(p));
+		}
+	}
+	e.settle();
 	get(j, "nextId", e.nextId);
 	e.nextId = std::max(e.nextId, maxId + 1);
 	out = std::move(e);

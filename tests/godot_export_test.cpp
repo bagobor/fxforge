@@ -420,6 +420,27 @@ TEST_CASE("a bundle reads back as it was written")
 	CHECK_FALSE(readGodotBundle((dir / "textures" / "dot.png").string(), manifest, block, error));
 }
 
+TEST_CASE("a parameter's saved value is baked in, once")
+{
+	Effect plain = sparks();
+	plain.tracks[0].tint = ColorCurve(glm::vec4(0.5f, 0.25f, 1.f, 1.f));
+	Effect withParameter = sparks();
+	withParameter.tracks[0].tint = ColorCurve(glm::vec4(1.f));
+	Parameter p;
+	p.name = "team";
+	p.kind = ParameterKind::Color;
+	p.color = { 0.5f, 0.25f, 1.f };
+	ParameterLink link;
+	link.track = withParameter.tracks[0].id;
+	link.property = "track.tint";
+	link.mode = LinkMode::Multiply;	// done twice, it would show
+	p.links.push_back(link);
+	withParameter.parameters.push_back(p);
+	const GodotBundle a = bake(plain), b = bake(withParameter);
+	CHECK(a.manifest == b.manifest);
+	CHECK(a.block == b.block);
+}
+
 TEST_CASE("half floats are the default and halve the data")
 {
 	const Effect e = sparks();

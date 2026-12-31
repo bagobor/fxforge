@@ -14,6 +14,7 @@
 #include "core/audio.h"
 #include "core/cost.h"
 #include "core/inspect.h"
+#include "core/parameters.h"
 #include "core/player.h"
 #include "core/serialize.h"
 #include "core/video.h"
@@ -79,6 +80,8 @@ void usage()
 		"  --stage N              start a video at stage N (from 0)\n"
 		"  --hold-stages          keep looping stages going round in a video; by\n"
 		"                         default each plays one lap and moves on\n"
+		"  --set NAME=VALUE       give a parameter of the effect a value: a number, or\n"
+		"                         #rrggbb or r,g,b for a colour (can be repeated)\n"
 		"  --loop / --once        make the effect loop or not, whatever its file says\n"
 		"\n"
 		"the view:\n"
@@ -114,6 +117,7 @@ struct Options {
 	float time = -1.f, from = 0.f, duration = -1.f;
 	int stage = -1;
 	bool holdStages = false;
+	std::vector<std::pair<std::string, std::string>> parameters;	///< values from --set
 	int loop = -1;	///< -1 as the file says, 0 once, 1 loop
 	bool headless = false;
 	int width = 0, height = 0;
@@ -209,6 +213,9 @@ bool Player::load(std::string& error)
 		return false;
 	if (m_o.loop >= 0)
 		e.loop = m_o.loop == 1;
+	for (const auto& [name, value] : m_o.parameters)
+		if (!fx::setParameterValue(e, name, value, error))
+			return false;
 	m_effect = std::move(e);
 	std::error_code ec;
 	m_fileTime = fs::last_write_time(m_o.effect, ec);
@@ -995,7 +1002,13 @@ int main(int argc, char** argv)
 		else if (a == "--duration") real(o.duration);
 		else if (a == "--stage") whole(o.stage);
 		else if (a == "--hold-stages") o.holdStages = true;
-		else if (a == "--loop") o.loop = 1;
+		else if (a == "--set") {
+			const std::string set = next();
+			const size_t eq = set.find('=');
+			if (eq == 0 || eq == std::string::npos)
+				return bad("--set takes NAME=VALUE");
+			o.parameters.push_back({ set.substr(0, eq), set.substr(eq + 1) });
+		} else if (a == "--loop") o.loop = 1;
 		else if (a == "--once") o.loop = 0;
 		else if (a == "--headless") o.headless = true;
 		else if (a == "--width") whole(o.width);

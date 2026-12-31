@@ -418,6 +418,75 @@ def box_tris(lo, hi):
     return [t for a, b, d, e in quads for t in ((c[a], c[b], c[d]), (c[a], c[d], c[e]))]
 
 
+def sword(path):
+    """A straight sword along +X, its grip at the origin and its point at 1.3."""
+    g = Gltf()
+    steel, dark = [], box_tris((-0.24, -0.022, -0.022), (0.0, 0.022, 0.022))
+    dark += box_tris((-0.3, -0.035, -0.035), (-0.24, 0.035, 0.035)) + box_tris((0.0, -0.03, -0.15), (0.045, 0.03, 0.15))
+    # the blade: a diamond across, wide in Z, that narrows to its point
+    cuts = [(0.045, 0.062), (1.05, 0.05), (1.3, 0.0)]
+    ring = lambda x, w: [(x, 0.3 * w, 0.0), (x, 0.0, w), (x, -0.3 * w, 0.0), (x, 0.0, -w)]
+    for (xa, wa), (xb, wb) in zip(cuts, cuts[1:]):
+        a, b = ring(xa, wa), ring(xb, wb)
+        for k in range(4):
+            j = (k + 1) % 4
+            steel.append((a[k], b[k], a[j]))
+            if wb > 0:
+                steel.append((a[j], b[k], b[j]))
+    for name, tris, colour in (("blade", steel, (0.55, 0.6, 0.66, 1.0)), ("hilt", dark, (0.1, 0.085, 0.07, 1.0))):
+        pos, nrm, uv, idx = flat_mesh(tris)
+        g.node(name, mesh=g.mesh(name, pos, nrm, uv, idx, g.material(name, colour)))
+    g.save(path)
+
+
+def stone_circle(path):
+    """A round floor of dark slabs, 1.75 across the radius with its top at 0, and six worn pillars round its back."""
+    g = Gltf()
+    rnd = random.Random(23)
+    slabs, pillars = [], []
+
+    def slab(r0, r1, a0, a1, top):
+        gap = 0.011
+        n = 5
+        at = lambda r, k: a0 + gap / max(r, 0.2) + (a1 - a0 - 2 * gap / max(r, 0.2)) * k / n
+        p = lambda r, k, y: (r * math.cos(at(r, k)), y, r * math.sin(at(r, k)))
+        r0, r1 = r0 + gap, r1 - gap
+        for k in range(n):
+            a, b, c, d = p(r0, k, top), p(r1, k, top), p(r1, k + 1, top), p(r0, k + 1, top)
+            slabs.extend([(a, c, b), (a, d, c)])
+            for u, v in ((b, c), (d, a)):
+                low = lambda q: (q[0], -0.12, q[2])
+                slabs.extend([(u, v, low(v)), (u, low(v), low(u))])
+        for k, flip in ((0, False), (n, True)):
+            a, b = p(r0, k, top), p(r1, k, top)
+            c, d = (b[0], -0.12, b[2]), (a[0], -0.12, a[2])
+            slabs.extend([(a, c, d), (a, b, c)] if flip else [(a, d, c), (a, c, b)])
+
+    for r0, r1, count, turn in ((0.0, 0.42, 6, 0.2), (0.42, 0.86, 9, 0.0), (0.86, 1.3, 14, 0.13), (1.3, 1.75, 19, 0.05)):
+        for k in range(count):
+            slab(r0, r1, turn + 2 * math.pi * k / count, turn + 2 * math.pi * (k + 1) / count, rnd.uniform(-0.007, 0.0))
+    # what shows between them
+    for k in range(48):
+        a, b = 2 * math.pi * k / 48, 2 * math.pi * (k + 1) / 48
+        slabs.append(((0, -0.035, 0), (1.72 * math.cos(b), -0.035, 1.72 * math.sin(b)), (1.72 * math.cos(a), -0.035, 1.72 * math.sin(a))))
+    for k, height in enumerate((1.05, 1.62, 0.62, 1.75, 1.3, 0.82)):
+        ang = math.radians(142 + 33 * k)
+        cx, cz, turn = 1.5 * math.cos(ang), 1.5 * math.sin(ang), rnd.uniform(-0.2, 0.2) - ang
+        y = 0.0
+        while y < height - 0.05:
+            h = min(rnd.uniform(0.26, 0.42), height - y)
+            half, twist = rnd.uniform(0.125, 0.14) * (1.18 if y == 0 else 1), turn + rnd.uniform(-0.05, 0.05)
+            c, s = math.cos(twist), math.sin(twist)
+            tilt = rnd.uniform(0.02, 0.12) if y + h >= height - 0.05 else 0.0
+            for tri in box_tris((-half, y + 0.006, -half), (half, y + h - 0.006, half)):
+                pillars.append(tuple((cx + x * c - z * s, yy + (tilt * x / half if yy > y + h / 2 else 0), cz + x * s + z * c) for x, yy, z in tri))
+            y += h
+    for name, tris, colour in (("floor", slabs, (0.075, 0.078, 0.088, 1.0)), ("pillars", pillars, (0.12, 0.118, 0.122, 1.0))):
+        pos, nrm, uv, idx = flat_mesh(tris)
+        g.node(name, mesh=g.mesh(name, pos, nrm, uv, idx, g.material(name, colour)))
+    g.save(path)
+
+
 def wall(path):
     """A concrete wall of three slabs on a kerb, 4.4 wide and 1.9 high; its face is at z = 0."""
     g = Gltf()
@@ -863,6 +932,22 @@ class EffectBuilder:
                           "scale": list(scale) if isinstance(scale, tuple) else scale},
             "data": data,
         })
+
+        return tid
+
+    def parameter(self, name, links, value=1.0, lo=0.0, hi=1.0, color=None):
+        """An input a game sets: a number, or with `color` a colour. `links` are
+        (track id, property[, at min, at max[, mode]])."""
+        p = {"name": name, "type": "number", "value": value, "min": lo, "max": hi}
+        if color:
+            p = {"name": name, "type": "color", "color": list(color)}
+        p["links"] = []
+        for track, prop, *how in links:
+            link = {"track": track, "property": prop, "mode": "replace" if color else (how[2] if len(how) > 2 else "multiply")}
+            if not color:
+                link["from"], link["to"] = how[0], how[1]
+            p["links"].append(link)
+        self.e.setdefault("parameters", []).append(p)
 
     def stage(self, name, start, loop=False, crossfade=0.0):
         """A named part of the timeline; a looping one repeats until the player moves on,
@@ -1784,6 +1869,179 @@ def effects(dirpath):
     e.track("sound", "blast", boom, boom + 2.0, {"file": "../sounds/fire_explosion.wav", "volume": 0.7})
     e.save(os.path.join(dirpath, "surface_decals.fxeffect"))
 
+    charged_strike(dirpath)
+    sword_dance(dirpath)
+
+
+FLOOR = 0.06    # where the top of stone_circle.glb stands, clear of the viewport's ground
+
+
+def charged_strike(dirpath):
+    """11. A game's inputs: `power`, how far the strike was charged, and `team`, its colour.
+
+    Wisps wind into a core, each with a ribbon behind it; then it bursts, and
+    what flies out trails light too."""
+    e = EffectBuilder("Charged strike", 3.6, background=(0.03, 0.034, 0.045))
+    team = (0.16, 0.5, 1.0)
+    core, hit = (0.0, 0.95, 0.0), 1.7
+    e.track("mesh", "stone circle", 0.0, 3.6, {"model": "../models/stone_circle.glb"}, blend="alpha", position=(0, FLOOR, 0))
+    charge = e.track("light", "charge light", 0.0, hit + 0.05,
+                     {"kind": "point", "intensity": keys((0, 0.0), (0.6, 2.5), (hit, 11.0)), "range": 4.5, "flicker": 0.25, "flickerSpeed": 14},
+                     tint=team + (1,), position=core)
+    flash = e.track("light", "flash", hit, 2.7,
+                    {"kind": "point", "intensity": keys((0, 45.0), (0.12, 26.0), (0.45, 7.0), (1.0, 0.0)), "range": 7.0},
+                    tint=team + (1,), position=core)
+    glow = e.track("particles", "core", 0.0, hit + 0.05,
+                   {"emitter": emitter(rate=26, rateScale=keys((0, 0.2), (1.2, 1)), shape="point", speedMin=0, speedMax=0,
+                                       lifeMin=0.25, lifeMax=0.4, gravity=[0, 0, 0], drag=0, sizeRandom=0.2, spinMin=-90,
+                                       spinMax=90, sizeOverLife=keys((0, 0.1, "smooth"), (0.5, 0.62, "smooth"), (1, 0.2)),
+                                       colorOverLife=keys((0, (1, 1, 1, 0)), (0.4, (1, 1, 1, 0.55)), (1, (1, 1, 1, 0))),
+                                       texture="glow", seed=3)},
+                   fade=(0.5, 0.02), tint=team + (1,), position=core)
+    white = e.track("particles", "white heart", 0.35, hit + 0.05,
+                    {"emitter": emitter(rate=30, rateScale=keys((0, 0.2), (1.0, 1)), shape="point", speedMin=0, speedMax=0,
+                                        lifeMin=0.18, lifeMax=0.25, gravity=[0, 0, 0], drag=0,
+                                        sizeOverLife=keys((0, 0.05, "smooth"), (0.5, 0.24, "smooth"), (1, 0.05)),
+                                        colorOverLife=keys((0, (1, 1, 1, 0)), (0.4, (1, 1, 1, 0.8)), (1, (1, 1, 1, 0))),
+                                        texture="dot", seed=8)},
+                    fade=(0.5, 0.0), position=core)
+    # the wisps: each runs round the core on a tilted circle that closes in
+    wisps = []
+    for k in range(4):
+        turn, tilt, spin = math.radians(90 * k + 20), math.radians((18, -34, 50, -62)[k]), (1, 1, -1, 1)[k]
+        path = []
+        for i in range(69):
+            t = hit * i / 68
+            r = 1.35 * (1 - (i / 68) ** 1.7) + 0.05
+            a = turn + spin * (2.2 * t + 2.6 * t * t)
+            x, z = r * math.cos(a), r * math.sin(a)
+            path.append((round(t, 4), (round(core[0] + x, 4), round(core[1] + x * math.sin(tilt) * 0.8, 4),
+                                       round(core[2] + z, 4)), "linear"))
+        wisps.append(e.track("ribbon", "wisp %d" % (k + 1), 0.0, hit + 0.25,
+                             {"texture": "streak", "trail": 0.5, "width": 0.13,
+                              "widthOverTrail": keys((0, 0.35), (0.1, 1), (1, 0.1)),
+                              "colorOverTrail": keys((0, (1, 1, 1, 1)), (0.35, (1, 1, 1, 0.75)), (1, (1, 1, 1, 0)))},
+                             fade=(0.3, 0.2), tint=team + (1,), position=keys(*path)))
+    shards = e.track("particles", "shards", hit, 3.6,
+                     {"emitter": emitter(rate=0, burstCount=34, shape="sphere", radius=0.12, speedMin=3.2, speedMax=6.8,
+                                         lifeMin=0.55, lifeMax=1.15, gravity=[0, -6.5, 0], drag=1.3, collide=True, bounce=0.35,
+                                         sizeOverLife=keys((0, 0.09), (1, 0.0)),
+                                         colorOverLife=keys((0, (1, 1, 1, 1)), (1, (1, 1, 1, 0))), texture="dot", seed=12)},
+                     tint=team + (1,), position=core)
+    trails = e.track("ribbon", "shard trails", hit, 3.6,
+                     {"source": "shards", "texture": "streak", "trail": 0.26, "width": 0.1, "particleColor": True,
+                      "widthOverTrail": keys((0, 1), (1, 0.0)),
+                      "colorOverTrail": keys((0, (1, 1, 1, 1)), (1, (1, 1, 1, 0)))}, tint=team + (1,))
+    burst = e.track("particles", "burst", hit, 2.6,
+                    {"emitter": emitter(rate=0, burstCount=5, shape="point", speedMin=0, speedMax=0, lifeMin=0.16, lifeMax=0.3,
+                                        gravity=[0, 0, 0], drag=0, sizeOverLife=keys((0, 0.5), (0.4, 1.9, "smooth"), (1, 2.3)),
+                                        colorOverLife=keys((0, (1, 1, 1, 0.9)), (1, (1, 1, 1, 0))), texture="glow", seed=2)},
+                    tint=team + (1,), position=core)
+    ring = e.track("decal", "ring (decal)", hit, 2.5, {"texture": "ring", "size": [3.4, 1.0, 3.4], "softEdge": 0.4},
+                   fade=(0, 0.6), tint=team + (1,), position=(0, FLOOR, 0),
+                   scale=keys((0, (0.1, 1, 0.1), "smooth"), (0.3, (1, 1, 1), "smooth"), (0.8, (1.2, 1, 1.2))))
+    e.track("sound", "charge", 0.0, hit, {"file": "../sounds/fire_charge.wav", "volume": 0.5, "pitch": 1.4})
+    boom = e.track("sound", "strike", hit, 3.2, {"file": "../sounds/impact.wav", "volume": 0.9})
+    e.track("events", "gameplay", 0.0, 3.6, {"events": [{"time": 0.0, "name": "charge", "payload": ""},
+                                                        {"time": hit, "name": "strike", "payload": ""}]})
+    e.parameter("power", [(charge, "light.intensity", 0.3, 1.0), (flash, "light.intensity", 0.2, 1.0),
+                          (glow, "emitter.sizeOverLife", 0.35, 1.0), (white, "emitter.sizeOverLife", 0.4, 1.0),
+                          (shards, "emitter.burstCount", 0.2, 1.0), (shards, "emitter.speedMax", 0.5, 1.0),
+                          (burst, "emitter.sizeOverLife", 0.35, 1.0), (ring, "track.scale", 0.4, 1.0),
+                          (boom, "sound.volume", 0.4, 1.0)] + [(w, "ribbon.width", 0.35, 1.0) for w in wisps])
+    e.parameter("team", [(t, "track.tint") for t in [charge, flash, glow, shards, trails, burst, ring] + wisps], color=team)
+    e.save(os.path.join(dirpath, "charged_strike.fxeffect"))
+
+
+def sword_dance(dirpath):
+    """12. Ribbons and lights: a sword cuts twice and comes down on the stone. Its edge
+    sweeps a band, the sparks draw threads, and the blade lights what it passes."""
+    D = 3.4
+    e = EffectBuilder("Sword dance", D, background=(0.035, 0.032, 0.045))
+    # when, the way the grip goes and the sword points: turn, tip, twist (degrees)
+    poses = [(0.0, (0.0, 1.05, 0.1), (25, 0, 28)), (0.45, (0.05, 1.15, 0.0), (36, 0, 52)),
+             (0.68, (0.0, 1.0, 0.15), (-190, 0, -24)), (1.0, (-0.05, 0.95, 0.1), (-200, 0, -30)),
+             (1.24, (0.0, 1.1, 0.1), (20, 0, 56)), (1.62, (-0.35, 1.2, 0.2), (-14, 0, 150)),
+             (1.8, (-0.15, 0.8, 0.2), (-14, 0, -37)), (2.5, (-0.15, 0.8, 0.2), (-14, 0, -37)),
+             (D, (0.0, 1.05, 0.1), (25, 0, 28))]
+    cuts = [(0.45, 0.68), (1.0, 1.24), (1.62, 1.8)]
+    hit = cuts[-1][1]
+
+    def pose(t):
+        for (ta, pa, ra), (tb, pb, rb) in zip(poses, poses[1:]):
+            if t <= tb:
+                w = (t - ta) / (tb - ta)
+                w = w * w if (ta, tb) == cuts[-1] else w * w * (3 - 2 * w)
+                return [a + (b - a) * w for a, b in zip(pa, pb)], [a + (b - a) * w for a, b in zip(ra, rb)]
+        return list(poses[-1][1]), list(poses[-1][2])
+
+    def along(t, reach):
+        """The point `reach` metres up the blade; the track's X points along it."""
+        p, (turn, _, tip) = pose(t)
+        y, z = math.radians(turn), math.radians(tip)
+        d = (math.cos(y) * math.cos(z), math.sin(z), -math.sin(y) * math.cos(z))
+        return tuple(round(a + b * reach, 4) for a, b in zip(p, d))
+
+    times = [0.0]
+    while times[-1] < D - 1e-6:
+        t = times[-1]
+        fast = any(a - 1e-6 <= t < b - 1e-6 for a, b in cuts)
+        after = min([x for x, _, _ in poses if x > t + 1e-6] + [D])
+        times.append(round(min(after, t + (1 / 60 if fast else 0.12)), 4))
+    turned = lambda a, b: keys(*[(round(t - a, 4), tuple(round(v, 2) for v in pose(t)[1])) for t in times if a <= t <= b])
+    placed = lambda a, b, reach: keys(*[(round(t - a, 4), along(t, reach)) for t in times if a <= t <= b])
+
+    e.track("mesh", "stone circle", 0.0, D, {"model": "../models/stone_circle.glb"}, blend="alpha", position=(0, FLOOR, 0))
+    e.track("light", "moon", 0.0, D, {"kind": "spot", "intensity": 40.0, "range": 9.0, "cone": 24, "softness": 0.8},
+            tint=(0.45, 0.55, 0.9, 1), position=(-1.6, 4.2, 1.4), rotation=(16, 0, 20))
+    e.track("mesh", "sword", 0.0, D, {"model": "../models/sword.glb", "emissive": 0.6}, blend="alpha",
+            position=placed(0.0, D, 0.0), rotation=turned(0.0, D))
+    heat = keys((0, 2.0), (0.42, 2.5), (0.56, 16), (0.8, 4), (0.97, 3), (1.12, 16), (1.4, 4), (1.6, 5), (1.8, 14), (2.4, 2.5),
+                (D, 2.0))
+    e.track("light", "blade light", 0.0, D, {"kind": "point", "intensity": heat, "range": 3.4},
+            tint=(0.35, 0.8, 1.0, 1), position=placed(0.0, D, 0.95))
+    # A band as wide as the edge is long, one for each cut, so that the way
+    # back leaves none.
+    for i, (a, b) in enumerate(cuts):
+        end = b + 0.36
+        for name, tex, width, reach, tint, trail in (("sweep", "strands", 0.95, 0.86, (0.25, 0.62, 1.0, 1.0), 0.3),
+                                                     ("edge", "streak", 0.16, 1.24, (0.75, 0.95, 1.0, 1.0), 0.26)):
+            e.track("ribbon", "%s %d" % (name, i + 1), a, end,
+                    {"texture": tex, "facing": "blade", "trail": trail, "width": width,
+                     "colorOverTrail": keys((0, (1, 1, 1, 1)), (0.4, (0.8, 0.8, 1, 0.65)), (1, (0.5, 0.4, 1, 0))),
+                     "erosionOverTrail": keys((0, 0.0), (0.3, 0.05), (1, 0.6)), "softEdge": 0.35},
+                    fade=(0.02, 0.12), tint=tint, position=placed(a, end, reach), rotation=turned(a, end))
+    point = along(hit, 1.27)
+    e.track("light", "impact light", hit, 2.6,
+            {"kind": "point", "intensity": keys((0, 24), (0.1, 15), (0.8, 0.0)), "range": 5.0, "flicker": 0.3, "flickerSpeed": 20},
+            tint=(1.0, 0.62, 0.25, 1), position=(point[0], 0.4, point[2]))
+    e.track("collider", "ground", 0.0, D, {"shape": "plane", "bounce": 0.4, "friction": 0.3}, position=(0, FLOOR, 0))
+    ember = keys((0, (1.0, 0.92, 0.7, 1)), (0.4, (1.0, 0.6, 0.2, 1)), (1, (0.9, 0.2, 0.05, 0)))
+    e.track("particles", "sparks", hit, D,
+            {"emitter": emitter(rate=0, burstCount=38, shape="hemisphere", radius=0.06, speedMin=1.6, speedMax=5.0, lifeMin=0.4,
+                                lifeMax=1.1, gravity=[0, -8, 0], drag=0.7, sizeOverLife=keys((0, 0.045), (1, 0.01)),
+                                colorOverLife=ember, texture="dot", seed=31)},
+            position=(point[0], FLOOR + 0.05, point[2]))
+    e.track("ribbon", "spark trails", hit, D,
+            {"source": "sparks", "texture": "streak", "trail": 0.14, "width": 0.05, "particleColor": True,
+             "widthOverTrail": keys((0, 1), (1, 0.1)), "colorOverTrail": keys((0, (1, 1, 1, 1)), (1, (1, 0.6, 0.4, 0)))})
+    e.track("particles", "dust", hit, 3.2,
+            {"emitter": emitter(rate=0, burstCount=16, shape="ring", radius=0.12, coneAngle=65, speedMin=0.6, speedMax=1.5,
+                                lifeMin=0.6, lifeMax=1.2, gravity=[0, 0.1, 0], drag=2.6, spinMin=-40, spinMax=40,
+                                sizeOverLife=keys((0, 0.16, "smooth"), (1, 0.75)), shading="lit",
+                                colorOverLife=keys((0, (0.4, 0.38, 0.36, 0)), (0.15, (0.4, 0.38, 0.36, 0.3)), (1, (0.3, 0.3, 0.32, 0))),
+                                texture="billow", tilesX=4, tilesY=4, flipMode="life", seed=17)},
+            blend="alpha", position=(point[0], FLOOR + 0.08, point[2]))
+    e.track("decal", "scar (decal)", hit, D, {"texture": "scorch", "size": [1.0, 0.4, 1.0]}, blend="alpha", fade=(0.03, 0.6),
+            tint=(0.02, 0.018, 0.02, 0.9), position=(point[0], FLOOR, point[2]))
+    for i, (a, _) in enumerate(cuts):
+        e.track("sound", "swing %d" % (i + 1), max(0.0, a - 0.05), a + 1.0,
+                {"file": "../sounds/whoosh.wav", "volume": 0.6, "pitch": 1.7 + 0.15 * i})
+    e.track("sound", "impact", hit, D, {"file": "../sounds/impact.wav", "volume": 0.8})
+    e.track("events", "gameplay", 0.0, D, {"events": [{"time": a + 0.1, "name": "hit", "payload": "cut=%d" % (i + 1)}
+                                                      for i, (a, _) in enumerate(cuts)]})
+    e.save(os.path.join(dirpath, "sword_dance.fxeffect"))
+
 
 def main():
     for d in ("models", "sounds", "effects"):
@@ -1803,6 +2061,8 @@ def main():
     rock(os.path.join(ROOT, "models", "rock.glb"))
     wall(os.path.join(ROOT, "models", "wall.glb"))
     floor(os.path.join(ROOT, "models", "floor.glb"))
+    sword(os.path.join(ROOT, "models", "sword.glb"))
+    stone_circle(os.path.join(ROOT, "models", "stone_circle.glb"))
     decal_maps.write(os.path.join(ROOT, "textures"))
     impact(os.path.join(ROOT, "sounds", "impact.wav"))
     whoosh(os.path.join(ROOT, "sounds", "whoosh.wav"))

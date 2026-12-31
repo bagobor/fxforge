@@ -29,6 +29,7 @@ constexpr uint32_t kFrames = vk::Context::kFramesInFlight;
 static_assert(kFrames == vsd::Renderer::kFramesInFlight,
 	"recordFrame() is called once per window frame, so both must keep as many frames in flight");
 
+const glm::vec3 kGroundColor(0.03f);
 /// Half the ground plane's side, as the classic grid.
 constexpr float kGroundHalf = 10.f;
 /// The key light sits this far from the camera's target, towards Renderer3D's light.
@@ -635,7 +636,7 @@ bool VsdViewportRenderer::build(const std::map<SlotKey, const MeshDraw*>& wanted
 	vsd::SceneObject ground;
 	ground.primitive = vsd::Primitive::Plane;
 	ground.model = glm::scale(glm::mat4(1.f), glm::vec3(2.f * kGroundHalf, 1.f, 2.f * kGroundHalf));
-	ground.material.color = glm::vec3(0.03f);
+	ground.material.color = kGroundColor;
 	ground.material.roughness = 0.9f;
 	ground.grid = true;
 	ground.name = "ground";
@@ -960,6 +961,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	f.depthOnlyNode = [&list](size_t mi, size_t) { return list.meshes[mi].glass <= 0.f; };
 	// vsd's ground is one-sided: seen from below it hides nothing.
 	f.groundDepth = frame.grid && camera.position().y > 0.f ? kGroundHalf : 0.f;
+	f.groundColor = kGroundColor;
 	m_r3d.prepare(f);
 
 	vsd::FrameContext fc;

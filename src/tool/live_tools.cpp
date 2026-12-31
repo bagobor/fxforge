@@ -118,7 +118,7 @@ void addLiveTools(std::vector<Tool>& list)
 		[](const json&, const Context&) { return json{ { "sessions", sessions() } }; } });
 
 	list.push_back({ "editor_state",
-		"What an editor window shows: the effect's tracks (with the events of event tracks), stages and groups, the selection, the view solo, time, playing, "
+		"What an editor window shows: the effect's tracks (with the events of event tracks), stages, parameters and groups, the selection, the view solo, time, playing, "
 		"camera and revision. Read it before editor_apply.",
 		schema({ kSession, kDocument }, { "session", "document" }), true,
 		[](const json& args, const Context&) { return ask("state", args); } });
@@ -149,17 +149,17 @@ void addLiveTools(std::vector<Tool>& list)
 		"Ops: {op: \"set\", trackId?, id, value} with the property ids of get_properties (no trackId for effect "
 		"properties); {op: \"track.add\", type, simulation?, name?, start?, end?, as?}; {op: \"track.duplicate\", "
 		"trackId, name?, as?}; {op: \"track.remove\", trackId}; {op: \"track.move\", trackId, to}; {op: \"stages.set\", "
-		"stages} and {op: \"events.set\", trackId, events} replace the whole list; {op: \"group.set\", name, trackIds}; "
+		"stages}, {op: \"parameters.set\", parameters} and {op: \"events.set\", trackId, events} replace the whole list; {op: \"group.set\", name, trackIds}; "
 		"{op: \"group.remove\", name}. Later ops can use the \"as\" of a new track in place of its id, so one call can add "
 		"a track and set it up. Returns the values set and the ids of tracks added. The file is written only by "
 		"editor_action save. Refused while the user drags or types there; try again.",
 		schema({ kSession, kDocument, kRevision,
 			R"("undoLabel": { "type": "string", "maxLength": 100, "description": "What the user reads next to Undo: one line." })",
 			R"("ops": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
-				"op": { "type": "string", "enum": ["set", "track.add", "track.duplicate", "track.remove", "track.move", "stages.set", "events.set", "group.set", "group.remove"] },
+				"op": { "type": "string", "enum": ["set", "track.add", "track.duplicate", "track.remove", "track.move", "stages.set", "parameters.set", "events.set", "group.set", "group.remove"] },
 				"trackId": { "type": ["integer", "string"], "description": "A track's id, or the \"as\" of an op before this one." },
 				"id": { "type": "string", "description": "For set: the property." }, "value": {},
-				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider", "decal"] },
+				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider", "decal", "ribbon", "light"] },
 				"simulation": { "type": "string", "enum": ["free", "dynamic", "fluid"], "description": "Particles only." },
 				"name": { "type": "string" }, "start": { "type": "number" }, "end": { "type": "number" },
 				"as": { "type": "string", "description": "What later ops of this call name the new track by." },
@@ -167,6 +167,18 @@ void addLiveTools(std::vector<Tool>& list)
 				"stages": { "type": "array", "items": { "type": "object", "properties": {
 					"name": { "type": "string" }, "start": { "type": "number" }, "loop": { "type": "boolean" }, "crossfade": { "type": "number" } },
 					"required": ["name", "start"] } },
+				"parameters": { "type": "array", "description": "Inputs a game sets; see edit_parameters.", "items": { "type": "object", "properties": {
+					"name": { "type": "string" }, "type": { "type": "string", "enum": ["number", "color"] },
+					"value": { "type": "number", "description": "The value until the game sets one (default max)." },
+					"min": { "type": "number" }, "max": { "type": "number" },
+					"color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+					"links": { "type": "array", "items": { "type": "object", "properties": {
+						"trackId": { "type": ["integer", "string"] },
+						"property": { "type": "string", "description": "Property id, e.g. emitter.rate or track.tint." },
+						"mode": { "type": "string", "enum": ["multiply", "replace", "add"] },
+						"from": { "type": "number", "description": "What min gives (default 0)." },
+						"to": { "type": "number", "description": "What max gives (default 1)." } }, "required": ["trackId", "property"] } } },
+					"required": ["name"] } },
 				"events": { "type": "array", "items": { "type": "object", "properties": {
 					"time": { "type": "number" }, "name": { "type": "string" }, "payload": { "type": "string" } },
 					"required": ["time", "name"] } },

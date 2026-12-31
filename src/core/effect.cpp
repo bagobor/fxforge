@@ -1,5 +1,7 @@
 #include "core/effect.h"
 
+#include "core/random.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/euler_angles.hpp>
 
@@ -46,7 +48,12 @@ FX_ENUM_IO(FlipbookMode)
 FX_ENUM_IO(ForceKind)
 FX_ENUM_IO(ForceFalloff)
 FX_ENUM_IO(ColliderShape)
+FX_ENUM_IO(RibbonFacing)
+FX_ENUM_IO(RibbonMapping)
+FX_ENUM_IO(LightKind)
 FX_ENUM_IO(Interp)
+FX_ENUM_IO(ParameterKind)
+FX_ENUM_IO(LinkMode)
 #undef FX_ENUM_IO
 
 glm::mat4 TransformCurves::eval(float t) const
@@ -113,8 +120,30 @@ TrackData defaultTrackData(TrackType type)
 	case TrackType::Force: return ForceTrackData{};
 	case TrackType::Collider: return ColliderTrackData{};
 	case TrackType::Decal: return DecalTrackData{};
+	case TrackType::Ribbon: {
+		RibbonTrackData d;
+		d.widthOverTrail.keys = { { 0.f, 1.f, Interp::Linear }, { 1.f, 0.f, Interp::Linear } };
+		d.colorOverTrail.keys = {
+			{ 0.f, glm::vec4(1.f), Interp::Linear },
+			{ 1.f, glm::vec4(1.f, 1.f, 1.f, 0.f), Interp::Linear } };
+		return d;
+	}
+	case TrackType::Light: return LightTrackData{};
 	}
 	return ParticleTrackData{};
+}
+
+float LightTrackData::flickerAt(float local, uint32_t seed) const
+{
+	if (!(flicker > 0.f)) return 1.f;
+	auto noise = [seed](float x, uint32_t channel) {
+		const float cell = std::floor(x), f = x - cell;
+		auto at = [&](int64_t i) { return Random((uint64_t(seed) << 32) ^ (uint64_t(i) * 2654435761u + channel)).unit(); };
+		const float a = at(int64_t(cell)), b = at(int64_t(cell) + 1);
+		return a + (b - a) * f * f * (3.f - 2.f * f);
+	};
+	const float x = std::max(0.f, local) * flickerSpeed;
+	return 1.f - std::min(flicker, 1.f) * (0.65f * noise(x, 0) + 0.35f * noise(x * 2.7f, 1));
 }
 
 Track& Effect::addTrack(TrackType type, const std::string& name)
@@ -175,6 +204,14 @@ Track* Effect::duplicate(uint32_t id)
 	copy.id = nextId++;
 	copy.name += " copy";
 	copy.solo = false;
+	for (Parameter& p : parameters) {
+		for (size_t k = 0, n = p.links.size(); k < n; ++k) {
+			if (p.links[k].track != id) continue;
+			ParameterLink link = p.links[k];
+			link.track = copy.id;
+			p.links.push_back(std::move(link));
+		}
+	}
 	tracks.insert(tracks.begin() + i + 1, std::move(copy));
 	return &tracks[size_t(i) + 1];
 }
@@ -186,6 +223,7 @@ bool Effect::remove(uint32_t id)
 	tracks.erase(tracks.begin() + i);
 	for (TrackGroup& g : groups) std::erase(g.tracks, id);
 	std::erase_if(groups, [](const TrackGroup& g) { return g.tracks.empty(); });
+	for (Parameter& p : parameters) std::erase_if(p.links, [id](const ParameterLink& l) { return l.track == id; });
 	return true;
 }
 
@@ -230,33 +268,66 @@ bool Effect::removeGroup(const std::string& name)
 	return std::erase_if(groups, [&](const TrackGroup& g) { return g.name == name; }) > 0;
 }
 
+Parameter* Effect::findParameter(const std::string& name)
+{
+	for (Parameter& p : parameters)
+		if (p.name == name) return &p;
+	return nullptr;
+}
+
+const Parameter* Effect::findParameter(const std::string& name) const
+{
+	return const_cast<Effect*>(this)->findParameter(name);
+}
+
+namespace {
+	template <class T>
+	bool namesDistinct(const std::vector<T>& named)
+	{
+		std::unordered_set<std::string_view> names;
+		for (const T& n : named)
+			if (n.name.empty() || !names.insert(n.name).second) return false;
+		return true;
+	}
+
+	// A rename in the inspector may collide: the later one takes a number, so
+	// a name always means one group or parameter. Kept near linear, since a
+	// file can hold any number of them.
+	template <class T>
+	void makeNamesDistinct(std::vector<T>& named, const char* unnamed)
+	{
+		std::unordered_set<std::string> taken;
+		std::unordered_map<std::string, int> next;	// the number to try next, per name
+		for (T& item : named) {
+			const std::string base = item.name.empty() ? unnamed : item.name;
+			std::string name = base;
+			if (taken.count(name)) {
+				int& n = next.try_emplace(base, 2).first->second;
+				do name = base + " " + std::to_string(n++);
+				while (taken.count(name));
+			}
+			taken.insert(name);
+			item.name = std::move(name);
+		}
+	}
+}
+
 bool Effect::settled() const
 {
-	if (!stagesSettled()) return false;
-	std::unordered_set<std::string_view> names;
-	for (const TrackGroup& g : groups)
-		if (g.name.empty() || !names.insert(g.name).second) return false;
+	if (!stagesSettled() || !namesDistinct(groups) || !namesDistinct(parameters)) return false;
+	for (const Parameter& p : parameters)
+		if (!(p.min <= p.value && p.value <= p.max)) return false;
 	return true;
 }
 
 void Effect::settle(int* followStage)
 {
 	sortStages(followStage);
-	// A rename in the inspector may collide: the later group takes a number,
-	// so a name always means one group. Kept near linear, since a file can
-	// hold any number of groups.
-	std::unordered_set<std::string> taken;
-	std::unordered_map<std::string, int> next;	// the number to try next, per name
-	for (TrackGroup& g : groups) {
-		const std::string base = g.name.empty() ? "group" : g.name;
-		std::string name = base;
-		if (taken.count(name)) {
-			int& n = next.try_emplace(base, 2).first->second;
-			do name = base + " " + std::to_string(n++);
-			while (taken.count(name));
-		}
-		taken.insert(name);
-		g.name = std::move(name);
+	makeNamesDistinct(groups, "group");
+	makeNamesDistinct(parameters, "parameter");
+	for (Parameter& p : parameters) {
+		p.max = std::max(p.min, p.max);
+		p.value = std::clamp(p.value, p.min, p.max);
 	}
 }
 

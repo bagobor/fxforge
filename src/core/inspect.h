@@ -53,7 +53,7 @@ bool setProperty(Effect& effect, Track* track, const std::string& id, const json
 
 /// What changed from one effect to the other, in properties: {effect:
 /// [{id, a, b}], tracks: [{track, changes: [...], events?}], onlyInA,
-/// onlyInB, stages?}, without the parts that are the same. Tracks pair up by
+/// onlyInB, stages?, parameters?}, without the parts that are the same. Tracks pair up by
 /// id and name, then by name, then by id, always of one type.
 json difference(const Effect& a, const Effect& b);
 

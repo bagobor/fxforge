@@ -7,7 +7,11 @@
 //   mesh                 glTF meshes, skinned on the GPU, in every blend mode,
 //                        opaque or depth only (the blend comes from the
 //                        renderer, as an override)
+//   light                what the effect's lights add to the meshes and the
+//                        ground another renderer drew
 //   particle             sprites: two triangles per instance
+//   ribbon               a strip between a trail's points: two triangles per
+//                        instance, which reads its point and the next
 //   decal                a mesh (or the ground square) drawn again, showing a
 //                        texture projected from a box; an instance per decal
 //   particleMesh         a model drawn once per particle
@@ -28,6 +32,7 @@ import sfx;
 
 // ---------------------------------------------------------------- resources
 
+static const int kMaxLights = 16;  // as fx::kMaxLights
 struct CameraData
 {
     float4x4 viewProj;
@@ -43,6 +48,12 @@ struct CameraData
     float4 ambient;     // rgb: from above, w: intensity
     float4 fog;         // rgb, w: density
 #endif
+    // The effect's light tracks, for what is lit. Three vectors each: position
+    // and range; display colour and the cosine where a spot's edge starts;
+    // direction and the cosine where it ends (a point light: below -1). The
+    // direction is as long as an effect's metre is in the world.
+    float4 lightCount;  // x
+    float4 lights[kMaxLights * 3];
 };
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> cam;
 #ifdef FX_GL
@@ -153,16 +164,46 @@ static const int SHADING_UNLIT = 0;
 static const int SHADING_LIT = 1;
 static const int SHADING_RIM = 2;
 
-// The lighting meshes and lit particles share: a key light, a sky fill and,
-// for meshes, a small highlight.
-float3 shade(float3 base, float3 n, float3 v, float specular)
+// What light `i` of the effect brings to a point, in display colour (0: out of
+// its reach), and the direction it comes from. Near the lamp it stops rising;
+// at its range it reaches zero without an edge.
+float3 lightAt(int i, float3 world, out float3 l)
+{
+    float4 at = cam.lights[i * 3], color = cam.lights[i * 3 + 1], dir = cam.lights[i * 3 + 2];
+    float3 to = at.xyz - world;
+    float d = length(to);
+    l = to / max(d, 1e-4);
+    float x = min(d / at.w, 1.0);
+    float window = 1.0 - x * x * x * x;
+    float metre2 = dot(dir.xyz, dir.xyz);
+    float cone = smoothstep(dir.w, color.w, -dot(l, dir.xyz) / sqrt(metre2));
+    return color.rgb * (window * window * cone * metre2 / (metre2 + d * d));
+}
+
+// All of them on a matt surface. `wrap` lets the light reach round to the far
+// side, 0 .. 1, as it does in smoke.
+float3 lightsOn(float3 world, float3 n, float wrap)
+{
+    float3 sum = float3(0.0);
+    int count = int(cam.lightCount.x);
+    for (int i = 0; i < count; ++i) {
+        float3 l;
+        float3 c = lightAt(i, world, l);
+        sum += c * max((dot(n, l) + wrap) / (1.0 + wrap), 0.0);
+    }
+    return sum;
+}
+
+// The lighting meshes and lit particles share: a key light, a sky fill, the
+// effect's lights and, for meshes, a small highlight.
+float3 shade(float3 base, float3 n, float3 v, float specular, float3 world, float wrap)
 {
     float3 l = normalize(cam.lightDir.xyz);
     float diffuse = max(dot(n, l), 0.0);
     float sky = 0.5 + 0.5 * n.y;
     float3 h = normalize(l + v);
     float spec = pow(max(dot(n, h), 0.0), 32.0) * specular;
-    return base * (0.25 + 0.2 * sky + 0.85 * diffuse) + float3(spec);
+    return base * (0.25 + 0.2 * sky + 0.85 * diffuse + lightsOn(world, n, wrap)) + float3(spec);
 }
 
 // Over-bright colours keep their hue (scaled back by the largest channel)
@@ -331,18 +372,55 @@ float4 meshFS(MeshOut i) : SV_Target
         float3 n = normalize(i.normal);
         float3 v = normalize(cam.camPos.xyz - i.world);
         if (dot(n, v) < 0.0) n = -n;  // double-sided
-        rgb = shade(base.rgb, n, v, 0.25);
+        rgb = shade(base.rgb, n, v, 0.25, i.world, 0.0);
     }
     rgb = rolloff(rgb + emissive.rgb);
     return blendOutput(float4(rgb, base.a), info.y);
 }
 
-// ---------------------------------------------------------------- decals
-
-// How far a decal's surface is pulled towards the camera, as a share of the
+// How far a decal, or light on a surface, is pulled towards the camera, as a share of the
 // distance: enough to win the depth test against the surface it lies on,
 // whichever pass wrote that.
 static const float kDecalPull = 0.001;
+// Light goes over depth that this renderer wrote from the same triangles: any
+// more, and faces turned away shine through along a mesh's outline.
+static const float kLightPull = 0.0002;
+
+// ---------------------------------------------------------------- light
+#ifndef FX_WEB  // the browser's body pass adds the lights itself
+
+// The same mesh once more, over what another renderer drew: only what the
+// effect's lights add, on the screen (its picture has its display colours).
+// Pushes the tint as the colour, the material's linear base as the emissive and
+// whether it is double-sided as info.w.
+[shader("vertex")]
+[Pass("light")]
+MeshOut lightVS(MeshIn i)
+{
+    MeshOut o = skinnedMesh(i);
+    o.pos = mul(cam.viewProj, float4(lerp(o.world, cam.camPos.xyz, kLightPull), 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("light")]
+[Blend(BlendPreset.Additive)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 lightFS(MeshOut i) : SV_Target
+{
+    float3 n = normalize(i.normal);
+    if (dot(n, cam.camPos.xyz - i.world) < 0.0) {
+        if (meshInfo().w == 0) discard;
+        n = -n;
+    }
+    float3 base = toDisplay(baseTex.Sample(i.uv).rgb * meshEmissive().rgb) * meshColor().rgb;
+    float3 c = base * lightsOn(i.world, n, 0.0);
+    return float4(rolloff(c), 1.0);
+}
+#endif
+
+// ---------------------------------------------------------------- decals
 
 struct DecalIn
 {
@@ -422,32 +500,44 @@ float3 mirrored(float3 r, float rough)
     return c + float3(3.0, 3.3, 3.7) * lerp(lamps, 0.25, rough) * smoothstep(0.08, 0.4, r.y) * (1.0 - rough);
 }
 
+// A light's highlight on a surface, as GGX; a mirror's glint stays a few pixels
+// wide. `nl` is how much of the light gets there.
+float3 glint(float3 f0, float3 n, float3 v, float3 l, float nl, float rough)
+{
+    float3 h = normalize(l + v);
+    float a = max(rough * rough, 0.012);
+    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3);
+    float d = nh * nh * (a * a - 1.0) + 1.0;
+    float k = 0.5 * a;
+    float peak = a * a / (3.14159 * d * d) / (4.0 * lerp(nv, 1.0, k) * lerp(max(nl, 1e-3), 1.0, k));
+    // (the dot of two unit vectors may round above 1, and pow() then gives NaN)
+    float3 f = f0 + (1.0 - f0) * pow(saturate(1.0 - dot(v, h)), 5.0);
+    return f * min(peak, 60.0) * nl;
+}
+
 // shade() for a surface with occlusion, roughness and metal. The diffuse part
 // is shade()'s, so a flat rough decal matches one without maps; the highlight
 // and the reflection add to it as light. `open` is how much of the key light
 // gets there.
-float3 shadeSurface(float3 base, float3 n, float3 v, float occlusion, float rough, float metal, float open)
+float3 shadeSurface(float3 base, float3 n, float3 v, float occlusion, float rough, float metal, float open, float3 world)
 {
     float3 l = normalize(cam.lightDir.xyz);
-    float3 h = normalize(l + v);
     float nl = max(dot(n, l), 0.0) * open;
     float nv = max(dot(n, v), 1e-3);
     float sky = 0.5 + 0.5 * n.y;
-    float3 diffuse = base * (1.0 - metal) * ((0.25 + 0.2 * sky) * occlusion + 0.85 * nl);
+    float3 diffuse = base * (1.0 - metal) * ((0.25 + 0.2 * sky + lightsOn(world, n, 0.0)) * occlusion + 0.85 * nl);
 
     float3 f0 = lerp(float3(0.04), toLinear(base), metal);
-    // the key light, as GGX; a mirror's glint stays a few pixels wide
-    float a = max(rough * rough, 0.012);
-    float nh = max(dot(n, h), 0.0);
-    float d = nh * nh * (a * a - 1.0) + 1.0;
-    float k = 0.5 * a;
-    float glint = a * a / (3.14159 * d * d) / (4.0 * lerp(nv, 1.0, k) * lerp(max(nl, 1e-3), 1.0, k));
-    // (the dot of two unit vectors may round above 1, and pow() then gives NaN)
-    float3 fh = f0 + (1.0 - f0) * pow(saturate(1.0 - dot(v, h)), 5.0);
+    float3 shine = glint(f0, n, v, l, nl, rough) * 2.0;
+    int count = int(cam.lightCount.x);
+    for (int i = 0; i < count; ++i) {
+        float3 from;
+        float3 c = lightAt(i, world, from);
+        shine += glint(f0, n, v, from, max(dot(n, from), 0.0), rough) * c;
+    }
     // the room; a rough surface scatters most of it
     float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
-    float3 shine = fh * min(glint, 60.0) * nl * 2.0
-        + fr * mirrored(reflect(-v, n), rough) * occlusion * lerp(1.0, 0.35, rough);
+    shine += fr * mirrored(reflect(-v, n), rough) * occlusion * lerp(1.0, 0.35, rough);
     return toDisplay(toLinear(diffuse) + shine);
 }
 
@@ -557,9 +647,9 @@ float4 decalFS(DecalOut i) : SV_Target
                     + top / max(length(top), 1e-6) * m.y * i.surface.x + n * max(m.z, 0.05);
                 bent = normalize(bent);
             }
-            c.rgb = shadeSurface(c.rgb, bent, v, surface.r, rough, surface.b, open);
+            c.rgb = shadeSurface(c.rgb, bent, v, surface.r, rough, surface.b, open, i.world);
         } else {
-            c.rgb = shade(c.rgb, n, v, 0.0);
+            c.rgb = shade(c.rgb, n, v, 0.0, i.world, 0.0);
         }
     }
     float3 glow = (packed & DECAL_GLOW) != 0
@@ -672,12 +762,8 @@ ParticleOut particleVS(ParticleIn i, uint vertex : SV_VulkanVertexID)
     return o;
 }
 
-[shader("fragment")]
-[Pass("particle")]
-[Blend(BlendPreset.Alpha)]
-[Depth(DepthTest.LessEqual, false)]
-[Cull(CullMode.None)]
-float4 particleFS(ParticleOut i) : SV_Target
+// The colour of a sprite or ribbon.
+float4 spriteColor(ParticleOut i)
 {
     float4 atlas = batchAtlas(), params = batchParams();
     int mode = int(params.y + 0.5);
@@ -703,7 +789,7 @@ float4 particleFS(ParticleOut i) : SV_Target
         if (dot(face, v) < 0.0) face = -face;
         float3 n = normalize(right * p.x + up * p.y + face * z);
         if (shading == SHADING_LIT) {
-            c.rgb = shade(c.rgb, n, v, 0.0) + c.rgb * batchUp().w;
+            c.rgb = shade(c.rgb, n, v, 0.0, i.world, 0.5) + c.rgb * batchUp().w;
         } else {
             // A glassy ball: bright at the silhouette, nearly clear in the
             // middle. The outline is the ball's, so a soft texture still
@@ -717,6 +803,77 @@ float4 particleFS(ParticleOut i) : SV_Target
     if (mode == BLEND_CUTOUT ? c.a < kCutoutAlpha : c.a <= 0.002) discard;
     return blendOutput(c, mode);
 }
+
+[shader("fragment")]
+[Pass("particle")]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 particleFS(ParticleOut i) : SV_Target { return spriteColor(i); }
+
+// ---------------------------------------------------------------- ribbons
+
+// A trail's points lie in the instance buffer as particles, head first, and an
+// instance is the strip from one to the next. The buffer is bound twice, the
+// second time one point on.
+struct RibbonIn
+{
+    float4 posSize : PARTICLE0;  // xyz, full width
+    float4 color : PARTICLE1;
+    float4 velRot : PARTICLE2;   // along the trail, or a blade's side; w: u of the texture
+    float4 extra : PARTICLE3;    // x: 1 on a trail's last point, y: erosion
+    float4 posSize2 : NEXT0;
+    float4 color2 : NEXT1;
+    float4 velRot2 : NEXT2;
+    float4 extra2 : NEXT3;
+};
+
+// Across a trail as seen from the camera.
+float3 ribbonSide(float3 at, float3 dir)
+{
+    float3 side = cross(dir, normalize(at - cam.camPos.xyz));
+    float len = length(side);
+    return len > 1e-4 ? side / len : cam.camRight.xyz;
+}
+
+[shader("vertex")]
+[Pass("ribbon")]
+ParticleOut ribbonVS(RibbonIn i, uint vertex : SV_VulkanVertexID)
+{
+    // x: which end, y: which side
+    const float2 corners[6] = { float2(0, -1), float2(1, -1), float2(1, 1), float2(0, -1), float2(1, 1), float2(0, 1) };
+    float2 c = corners[vertex];
+    bool next = c.x > 0.5;
+    float4 at = next ? i.posSize2 : i.posSize;
+    float4 dir = next ? i.velRot2 : i.velRot;
+    float3 side = dir.xyz;
+    if (batchParams().z < 0.5) {
+        side = ribbonSide(at.xyz, dir.xyz);
+        // Where the trail turns back as seen, its sides change places: keep
+        // the strip from crossing itself.
+        if (next && dot(side, ribbonSide(i.posSize.xyz, i.velRot.xyz)) < 0.0) side = -side;
+    }
+    // From a trail's last point there is no strip: make it empty.
+    float width = i.extra.x > 0.5 ? 0.0 : at.w * 0.5;
+    if (i.extra.x > 0.5) at = i.posSize;
+    ParticleOut o;
+    o.right = side * width;
+    o.up = side * width;
+    o.world = at.xyz + side * width * c.y;
+    o.uv = float2(dir.w, 0.5 - c.y * 0.5);
+    o.color = (next ? i.color2 : i.color) * batchTint();
+    o.erosion = next ? i.extra2.y : i.extra.y;
+    o.tile = float4(0.0, 0.0, 1.0, 1.0);
+    o.pos = mul(cam.viewProj, float4(o.world, 1.0));
+    return o;
+}
+
+[shader("fragment")]
+[Pass("ribbon")]
+[Blend(BlendPreset.Alpha)]
+[Depth(DepthTest.LessEqual, false)]
+[Cull(CullMode.None)]
+float4 ribbonFS(ParticleOut i) : SV_Target { return spriteColor(i); }
 
 // ---------------------------------------------------------------- mesh particles
 
@@ -776,7 +933,7 @@ float4 particleMeshFS(ParticleMeshOut i) : SV_Target
         float3 v = normalize(cam.camPos.xyz - i.world);
         if (dot(n, v) < 0.0) n = -n;  // double-sided
         if (shading == SHADING_LIT) {
-            c.rgb = shade(c.rgb, n, v, 0.25) + c.rgb * batchUp().w;
+            c.rgb = shade(c.rgb, n, v, 0.25, i.world, 0.0) + c.rgb * batchUp().w;
         } else {
             float rim = pow(1.0 - max(dot(n, v), 0.0), 1.5);
             c.rgb *= 1.0 + batchUp().w;
