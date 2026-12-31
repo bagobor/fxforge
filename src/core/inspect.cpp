@@ -1,6 +1,7 @@
 #include "core/inspect.h"
 
 #include "core/assets.h"
+#include "core/parameters.h"
 #include "core/player.h"
 
 #include <algorithm>
@@ -170,6 +171,16 @@ json trackDetail(const Track& t)
 		if (!dc->reliefMap.empty()) d["reliefMap"] = dc->reliefMap;
 		if (!dc->surfaceMap.empty()) d["surfaceMap"] = dc->surfaceMap;
 		if (!dc->glowMap.empty()) d["glowMap"] = dc->glowMap;
+	} else if (const auto* r = t.as<RibbonTrackData>()) {
+		if (r->source.empty()) d["follows"] = "its own path";
+		else d["source"] = r->source;
+		d["texture"] = r->texture;
+		d["trail"] = tidy(r->trail);
+		d["width"] = tidy(r->width);
+	} else if (const auto* l = t.as<LightTrackData>()) {
+		d["kind"] = toString(l->kind);
+		d["intensity"] = curve(l->intensity);
+		d["range"] = curve(l->range);
 	}
 	return d;
 }
@@ -198,6 +209,25 @@ json describeEffect(const Effect& e)
 			{ "loop", s.loop }, { "crossfade", tidy(s.crossfade) } });
 	}
 	out["stages"] = stages;
+	if (!e.parameters.empty()) {
+		json parameters = json::array();
+		for (const Parameter& p : e.parameters) {
+			const bool number = p.kind == ParameterKind::Number;
+			json j = { { "name", p.name }, { "type", toString(p.kind) } };
+			if (number) j.update({ { "value", tidy(p.value) }, { "min", tidy(p.min) }, { "max", tidy(p.max) } });
+			else j["color"] = { tidy(p.color.r), tidy(p.color.g), tidy(p.color.b) };
+			json links = json::array();
+			for (const ParameterLink& l : p.links) {
+				const Track* t = e.find(l.track);
+				json jl = { { "track", t ? t->name : std::string() }, { "trackId", l.track }, { "property", l.property }, { "mode", toString(l.mode) } };
+				if (number) jl.update({ { "from", tidy(l.from) }, { "to", tidy(l.to) } });
+				links.push_back(std::move(jl));
+			}
+			j["links"] = std::move(links);
+			parameters.push_back(std::move(j));
+		}
+		out["parameters"] = std::move(parameters);
+	}
 	json tracks = json::array();
 	for (size_t i = 0; i < e.tracks.size(); ++i) {
 		const Track& t = e.tracks[i];
@@ -398,7 +428,7 @@ bool setProperty(Effect& effect, Track* track, const std::string& id, const json
 				near += (near.empty() ? "" : ", ") + q.id;
 		error = "no property \"" + id + "\" on " + (track ? "track \"" + track->name + "\"" : std::string("the effect"));
 		if (!near.empty()) error += " (did you mean: " + near + "?)";
-		else error += track ? " (list them with get_properties)" : " (effect properties start with effect. or stageN.)";
+		else error += track ? " (list them with get_properties)" : " (effect properties start with effect., stageN. or paramN.)";
 		return false;
 	}
 	return setProperty(*p, value, error);
@@ -435,16 +465,20 @@ json difference(const Effect& before, const Effect& after)
 	Effect a = before, b = after;	// the property lists point into them
 	json out = json::object();
 
-	// the stages are properties too, but by index: one added at the front
-	// would read as a change of all of them
+	// the stages and parameters are properties too, but by index: one added
+	// at the front would read as a change of all of them
 	auto own = [](Effect& e) {
 		json kept = json::array();
-		for (json& p : describeProperties(e, nullptr))
-			if (p["id"].get<std::string>().rfind("stage", 0) != 0) kept.push_back(std::move(p));
+		for (json& p : describeProperties(e, nullptr)) {
+			const std::string id = p["id"].get<std::string>();
+			if (!id.starts_with("stage") && !id.starts_with("param")) kept.push_back(std::move(p));
+		}
 		return kept;
 	};
 	if (json changes = changedProperties(own(a), own(b)); !changes.empty()) out["effect"] = std::move(changes);
 	if (a.stages != b.stages) out["stages"] = { { "a", describeEffect(a)["stages"] }, { "b", describeEffect(b)["stages"] } };
+	if (a.parameters != b.parameters)
+		out["parameters"] = { { "a", describeEffect(a).value("parameters", json::array()) }, { "b", describeEffect(b).value("parameters", json::array()) } };
 
 	std::vector<Track*> partner(a.tracks.size(), nullptr);
 	std::set<const Track*> taken;
@@ -516,6 +550,9 @@ json schema()
 	out["notes"] = {
 		"Property ids are stable: track.* for every track, then emitter.*, baked.*, mesh.*, sound.*, force.*, collider.* by type.",
 		"An emitter lists only the shape properties its current emitter.shape reads; set the shape first.",
+		"Parameters are the inputs a game sets while the effect plays (power, team colour): effect properties param0.*, param1.*, "
+		"with links param0.link0.*. A number link turns the value's place in its range into from..to and multiplies, replaces or "
+		"adds to the property.",
 		"Stages are effect properties stage0.*, stage1.* ...; events of an event track are event0.*, event1.* ...",
 		"Colours may go above 1 (up to 16): additive particles glow by it.",
 		"Times are seconds. Track curves use track-local time (0 at the track's start).",
@@ -548,6 +585,18 @@ json validate(const Effect& effect, const std::string& effectPath)
 	for (size_t i = 0; i < effect.stages.size(); ++i)
 		if (effect.stages[i].start >= effect.duration)
 			add("warning", "stage \"" + effect.stages[i].name + "\" starts at or after the effect's end");
+
+	if (!effect.parameters.empty()) {
+		Effect linked = effect;
+		Property found;
+		std::string why;
+		for (const Parameter& p : effect.parameters) {
+			if (p.links.empty()) add("warning", "the parameter \"" + p.name + "\" acts on nothing: link it to a property");
+			if (p.kind == ParameterKind::Number && !(p.max > p.min)) add("warning", "the parameter \"" + p.name + "\" has no range");
+			for (const ParameterLink& l : p.links)
+				if (!findLinked(linked, p, l, found, &why)) add("warning", "the parameter \"" + p.name + "\": " + why, effect.find(l.track));
+		}
+	}
 
 	AssetCache assets;
 	assets.setBaseDir(directoryOf(effectPath));
@@ -583,6 +632,23 @@ json validate(const Effect& effect, const std::string& effectPath)
 				add("warning", "the relief and surface maps shade a lit decal, and lit is off", &t);
 			if (d->depth > 0.f && d->reliefMap.empty())
 				add("warning", "the depth needs a relief map: its alpha holds the heights", &t);
+		}
+		if (const auto* r = t.as<RibbonTrackData>()) {
+			if (r->source.empty()) {
+				if (r->particleColor || r->particleSize)
+					add("warning", "particleColor and particleSize need a source, and this ribbon follows its own path", &t);
+				const bool still = t.transform.position.keys.size() < 2
+					&& (r->facing != RibbonFacing::Blade || t.transform.rotation.keys.size() < 2);
+				if (still) add("warning", "the ribbon's track does not move, so it only shows when a game moves it: give it position keys or a source", &t);
+			} else {
+				for (const Track& other : effect.tracks)
+					if (other.name == r->source && other.type() == TrackType::Particles) {
+						if (!other.enabled) add("warning", "the ribbon's source \"" + r->source + "\" is disabled", &t);
+						break;
+					}
+				if (r->facing == RibbonFacing::Blade)
+					add("warning", "a ribbon behind particles has no axis of its own: it faces the camera", &t);
+			}
 		}
 		if (const auto* b = t.as<BakedParticleTrackData>()) {
 			if (b->cacheFile.empty()) add("error", "the baked track has no cache: bake it", &t);
@@ -649,7 +715,7 @@ json simulate(const Effect& effect, const std::string& effectPath, int fps)
 		}
 		if (i % every == 0 || i == steps - 1) {
 			json row = { { "time", tidy(player.time()) }, { "particles", n }, { "meshes", list.meshes.size() },
-				{ "decals", list.decals.size() } };
+				{ "decals", list.decals.size() }, { "lights", list.lights.size() } };
 			if (const int s = player.stage(); s >= 0) row["stage"] = effect.stages[size_t(s)].name;
 			timeline.push_back(std::move(row));
 		}

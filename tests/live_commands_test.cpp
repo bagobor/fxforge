@@ -312,6 +312,20 @@ TEST_CASE("stages and events are replaced, in time order, and state shows them")
 	CHECK(!state["tracks"][0].contains("events"));
 }
 
+TEST_CASE("parameters are set in one call with the track they act on")
+{
+	FakeHost h;
+	const json link = { { "trackId", "x" }, { "property", "track.tint" } };
+	const json made = { { "op", "track.add" }, { "type", "decal" }, { "as", "x" } };
+	REQUIRE(code(h.apply({ made, { { "op", "parameters.set" },
+		{ "parameters", { { { "name", "team" }, { "color", { 1, 0, 0 } }, { "links", { link } } } } } } })) == "ok");
+	const json shown = h.ask("state")["result"]["parameters"];
+	REQUIRE(shown.size() == 1);
+	CHECK(shown[0]["links"][0]["trackId"] == h.d.effect.tracks.back().id);
+	CHECK(code(h.apply({ { { "op", "parameters.set" }, { "parameters", { { { "name", "a" }, { "colour", 1 } } } } } })) == "invalid_op");
+	CHECK(h.d.effect.parameters.size() == 1);
+}
+
 TEST_CASE("a bad structural op refuses the whole call")
 {
 	FakeHost h;

@@ -83,7 +83,11 @@ float4 bodyFS(MeshOut i) : SV_Target
         + environment(reflect(-v, n)) * fresnel(ndotv, f0) * (1.0 - kRoughness * 0.7);
     float3 color = lerp(ambient + direct, cam.fog.rgb, saturate(1.0 - exp(-cam.fog.w * length(toEye))));
     color = color / (color + float3(1.0));
-    return float4(srgbEncode(color), 1.0);
+    // The effect's lights go on top in display colours, over a screen blend, as
+    // the desktop's light pass adds them.
+    float3 shown = srgbEncode(color);
+    float3 added = rolloff(srgbEncode(albedo) * lightsOn(i.world, n, 0.0));
+    return float4(shown + added * (1.0 - shown), 1.0);
 }
 
 // ---------------------------------------------------------------- solid

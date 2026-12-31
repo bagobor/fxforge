@@ -202,6 +202,20 @@ void viewArguments(const json& args, std::vector<std::string>& argv, int width, 
 		if (args.contains("pitch")) argv.insert(argv.end(), { "--pitch", number(opt<double>(args, "pitch", 22.0)) });
 		if (args.contains("zoom")) argv.insert(argv.end(), { "--zoom", number(opt<double>(args, "zoom", 1.0)) });
 	}
+	if (args.contains("parameters") && !args["parameters"].is_null()) {
+		if (!args["parameters"].is_object()) throw ToolError("\"parameters\" is {name: number or [r, g, b]}");
+		for (const auto& [name, value] : args["parameters"].items()) {
+			std::string text;
+			if (value.is_number()) text = number(value.get<double>());
+			else if (value.is_string()) text = value.get<std::string>();
+			else if (value.is_array())
+				for (const json& c : value) {
+					if (!c.is_number()) throw ToolError("the parameter \"" + name + "\" takes a number or [r, g, b]");
+					text += (text.empty() ? "" : ",") + number(c.get<double>());
+				}
+			argv.insert(argv.end(), { "--set", name + "=" + text });
+		}
+	}
 	if (!opt<bool>(args, "grid", true)) argv.push_back("--no-grid");
 	if (args.contains("renderer")) {
 		const std::string renderer = opt<std::string>(args, "renderer", "");
@@ -267,6 +281,7 @@ const json kViewSchema = json::parse(R"({
 	},
 	"yaw": { "type": "number", "description": "Degrees around the up axis, keeping the automatic framing (default 35)." },
 	"pitch": { "type": "number", "description": "Degrees above the horizon, keeping the automatic framing (default 22; 89 looks straight down)." },
+	"parameters": { "type": "object", "description": "Values for the effect's parameters, as a game would set them: {name: number, [r, g, b] or \"#rrggbb\"}." },
 	"zoom": { "type": "number", "description": "Closer than the automatic framing when above 1, further when below." },
 	"grid": { "type": "boolean", "description": "Show the ground grid (default true)." },
 	"renderer": { "type": "string", "enum": ["vsd", "classic"], "description": "vsd (default): lit, shadowed. classic: plain forward renderer." }

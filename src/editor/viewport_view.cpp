@@ -215,6 +215,33 @@ void addDecal(std::vector<LineVertex>& out, const glm::mat4& m, const DecalTrack
 	addArrow(out, m, { 0.f, half.y, 0.f }, { 0.f, -half.y, 0.f }, theme::withAlpha(c, c.a * 0.6f));
 }
 
+/// How far a light reaches: a ball, or a spot's cone.
+void addLight(std::vector<LineVertex>& out, const glm::mat4& m, const LightTrackData& l, float local, const glm::vec4& c)
+{
+	const float range = std::max(l.range.eval(local), 0.f);
+	if (l.kind == LightKind::Point) {
+		addSphere(out, m, range, c);
+		return;
+	}
+	const float a = glm::radians(glm::clamp(l.cone, 0.f, 89.f));
+	const float y = -range * std::cos(a), r = range * std::sin(a);
+	constexpr int kSides = 32;
+	const auto rim = [&](int i) {
+		const float t = glm::two_pi<float>() * float(i) / float(kSides);
+		return glm::vec3(m * glm::vec4(r * std::cos(t), y, r * std::sin(t), 1.f));
+	};
+	const glm::vec3 lamp(m[3]);
+	for (int i = 0; i < kSides; ++i) {
+		out.push_back({ rim(i), c });
+		out.push_back({ rim(i + 1), c });
+		if (i % (kSides / 4) == 0) {
+			out.push_back({ lamp, c });
+			out.push_back({ rim(i), c });
+		}
+	}
+	addArrow(out, m, { 0.f, 0.f, 0.f }, { 0.f, -range, 0.f }, theme::withAlpha(c, c.a * 0.6f));
+}
+
 } // namespace
 
 std::vector<LineVertex> ViewportView::gizmos()
@@ -241,6 +268,8 @@ std::vector<LineVertex> ViewportView::gizmos()
 			addCollider(out, m, *c, { 0.55f, 1.f, 0.6f, alpha });
 		else if (const auto* d = t.as<DecalTrackData>())
 			addDecal(out, m, *d, { 0.85f, 0.6f, 1.f, alpha });
+		else if (const auto* l = t.as<LightTrackData>())
+			addLight(out, m, *l, local, { 1.f, 0.9f, 0.45f, alpha });
 	}
 	return out;
 }
@@ -332,6 +361,10 @@ std::vector<ViewportView::ShapeHandle> ViewportView::shapeHandles(Track& t)
 	}
 	if (const auto* d = t.as<DecalTrackData>()) {
 		box("decal.size", d->size);
+		return out;
+	}
+	if (const auto* l = t.as<LightTrackData>()) {
+		if (l->kind == LightKind::Point) radius("light.range", l->range.eval(t.localTime(m_app.time())));
 		return out;
 	}
 	// baked tracks play their cache: their source shape is read only here

@@ -56,6 +56,7 @@ struct CameraUBO {
 	glm::vec4 camPos, camRight, camUp, lightDir;
 	glm::vec4 sky;	///< rgb: the display colour behind the effect, for what decals mirror
 	glm::vec4 lightPos, lightColor, ambient, fog;	///< the bodies' lighting
+	fx::LightBlock lights;
 };
 
 struct MeshPush {
@@ -93,19 +94,19 @@ struct DecalBlock {
 };
 
 struct SceneDraw {
-	enum class Shader : uint8_t { Mesh, Body, Decal, Sprites, MeshParticles };
+	enum class Shader : uint8_t { Mesh, Body, Decal, Sprites, Ribbons, MeshParticles };
 	Shader shader = Shader::Mesh;
 	int blend = -1;			///< -1 opaque, else an fx::BlendMode
 	bool depthWrite = false;
-	const fx::Model* model = nullptr;	///< the geometry; null for sprites
+	const fx::Model* model = nullptr;	///< the geometry; null for sprites and ribbons
 	int image = -1;			///< the model's base colour image; -1 white
-	const std::string* texture = nullptr;	///< sprites and decals: the texture's name
+	const std::string* texture = nullptr;	///< sprites, ribbons and decals: the texture's name
 	const fx::DecalDraw* decal = nullptr;	///< decals: for the names of its surface maps
 	uint32_t decalBlock = 0;	///< decals: index into ScenePlan::decals
 	uint32_t push = 0;		///< index into ScenePlan::pushes
 	uint32_t first = 0, count = 0;	///< index range (meshes), vertices (sprites)
 	int32_t baseVertex = 0;
-	uint32_t firstInstance = 0, instances = 1;
+	uint32_t firstInstance = 0, instances = 1;	///< a ribbon's reads one more, the point its strip ends at
 };
 
 /// The balls of a fluid track that is drawn as a surface.

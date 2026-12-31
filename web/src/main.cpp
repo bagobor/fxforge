@@ -44,6 +44,7 @@ public:
 	void command(const std::string& c);
 	void seek(float t);
 	std::string state() const;
+	fx::EffectPlayer& player() { return m_player; }
 
 private:
 	void measureEffect();
@@ -298,6 +299,15 @@ std::string WebPlayer::state() const
 {
 	nlohmann::json stages = nlohmann::json::array();
 	for (const fx::Stage& s : m_effect.stages) stages.push_back({ { "name", s.name }, { "start", s.start } });
+	nlohmann::json parameters = nlohmann::json::array();
+	for (const fx::Parameter& p : m_effect.parameters) {
+		nlohmann::json row = { { "name", p.name }, { "type", fx::toString(p.kind) } };
+		if (p.kind == fx::ParameterKind::Number)
+			row.update({ { "value", m_player.parameter(p.name) }, { "min", p.min }, { "max", p.max } });
+		else if (const glm::vec3 c = m_player.parameterColor(p.name); true)
+			row["color"] = { c.r, c.g, c.b };
+		parameters.push_back(std::move(row));
+	}
 	const nlohmann::json j = {
 		{ "effect", m_name },
 		{ "name", m_effect.name },
@@ -307,6 +317,7 @@ std::string WebPlayer::state() const
 		{ "loop", m_effect.loop },
 		{ "stage", m_player.stage() },
 		{ "stages", stages },
+		{ "parameters", parameters },
 		{ "particles", m_player.particleCount() },
 		{ "grid", m_showGrid },
 		{ "sound", m_audioStarted && !m_muted },
@@ -368,6 +379,10 @@ EMSCRIPTEN_KEEPALIVE void fxweb_command(const char* c) { app().command(c ? c : "
 
 /// Jumps to effect time `t` seconds, playing or paused as before.
 EMSCRIPTEN_KEEPALIVE void fxweb_seek(float t) { app().seek(t); }
+
+/// Sets a parameter of the effect, as a game would.
+EMSCRIPTEN_KEEPALIVE void fxweb_number(const char* name, float value) { app().player().setParameter(name, value); }
+EMSCRIPTEN_KEEPALIVE void fxweb_color(const char* name, float r, float g, float b) { app().player().setParameter(name, glm::vec3(r, g, b)); }
 
 /// What the page's controls show, as JSON. The text lives until the next call.
 EMSCRIPTEN_KEEPALIVE const char* fxweb_state()

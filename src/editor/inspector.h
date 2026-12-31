@@ -41,7 +41,7 @@ public:
 	void commitEdit();
 
 private:
-	enum class What { Label, Field, Key, Check, Dropdown, EffectButton, AddEvent };
+	enum class What { Label, Field, Key, Check, Dropdown, EffectButton, AddEvent, AddParameter };
 	struct Hit {
 		Box box;
 		What what;
@@ -94,6 +94,15 @@ private:
 	float m_dragStartValue = 0.f;
 
 	std::string m_menuProp;
+	/// What the lines of a row's menu do to the parameters: link or unlink
+	/// the row (-1 links it to a new one), or delete one.
+	struct ParameterChoice {
+		enum { Link, Unlink, Delete } what;
+		int parameter;
+	};
+	std::vector<ParameterChoice> m_parameterChoices;
+	void showRowMenu(const Property& prop);
+	void changeParameter(const ParameterChoice& choice, const std::string& property);
 	std::vector<std::string> m_menuChoices;
 	bool m_menuBrowse = false;	///< the menu's last line opens the system's file dialog
 };

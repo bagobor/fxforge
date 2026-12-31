@@ -29,6 +29,7 @@ namespace {
 struct CameraUBO {
 	glm::mat4 viewProj;
 	glm::vec4 camPos, camRight, camUp, lightDir, sky;
+	LightBlock lights;
 };
 
 struct MeshPush {
@@ -88,6 +89,22 @@ constexpr uint32_t kShadowLights = 8;
 struct ShadowUBO {
 	glm::mat4 faceViewProj[kShadowLights * 6];
 	glm::vec4 lightPos[kShadowLights];
+};
+
+// A ribbon's points are particles; the second binding is one point on.
+const sfx::vk::VertexBinding kRibbonBindings[2] = {
+	{ sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
+	{ sizeof(ParticleInstance), VK_VERTEX_INPUT_RATE_INSTANCE },
+};
+const sfx::vk::VertexAttribute kRibbonAttributes[8] = {
+	{ "PARTICLE", 0, 0, offsetof(ParticleInstance, posSize), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "PARTICLE", 1, 0, offsetof(ParticleInstance, color), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "PARTICLE", 2, 0, offsetof(ParticleInstance, velRot), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "PARTICLE", 3, 0, offsetof(ParticleInstance, extra), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "NEXT", 0, 1, offsetof(ParticleInstance, posSize), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "NEXT", 1, 1, offsetof(ParticleInstance, color), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "NEXT", 2, 1, offsetof(ParticleInstance, velRot), VK_FORMAT_R32G32B32A32_SFLOAT },
+	{ "NEXT", 3, 1, offsetof(ParticleInstance, extra), VK_FORMAT_R32G32B32A32_SFLOAT },
 };
 
 // Vertex layouts, matched to fx.slang's inputs by semantic: lines, meshes,
@@ -153,6 +170,7 @@ VertexLayout vertexLayout(std::string_view technique)
 {
 	if (technique == "line") return { kLineBindings, kLineAttributes };
 	if (technique == "particle") return { kParticleBindings, kParticleAttributes };
+	if (technique == "ribbon") return { kRibbonBindings, kRibbonAttributes };
 	if (technique == "decal") return { kDecalBindings, kDecalAttributes };
 	if (technique.starts_with("particleMesh")) return { kParticleMeshBindings, kParticleMeshAttributes };
 	return { kMeshBindings, kMeshAttributes };
@@ -480,6 +498,10 @@ bool Renderer3D::createPipelines(std::string& error)
 	// particles
 	for (int i = 0; i < kBlendModeCount; ++i)
 		m_particlePipe[i] = makePipeline("particle", i, writesDepth(BlendMode(i)));
+	for (int i = 0; i < kBlendModeCount; ++i)
+		m_ribbonPipe[i] = makePipeline("ribbon", i, writesDepth(BlendMode(i)));
+	// what the effect's lights add to another renderer's meshes and ground
+	m_lightPipe = makePipeline("light", int(BlendMode::Screen), false);
 	// decals lie on what is there: they never write depth, cutout ones included
 	for (int i = 0; i < kBlendModeCount; ++i)
 		m_decalPipe[i] = makePipeline("decal", i, false);
@@ -502,12 +524,13 @@ bool Renderer3D::createPipelines(std::string& error)
 	}
 
 	bool ok = fluidOk && m_lineLayout && m_meshLayout && m_particleLayout && m_decalLayout
-		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth;
+		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth
+		&& m_lightPipe;
 	for (int i = 0; i < kBlendModeCount; ++i)
-		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_particleMeshPipe[i] && m_decalPipe[i];
+		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_ribbonPipe[i] && m_particleMeshPipe[i] && m_decalPipe[i];
 	if (!ok) {
 		error = "pipeline creation failed:";
-		for (const char* t : { "line", "mesh", "decal", "particle", "particleMesh" })
+		for (const char* t : { "line", "mesh", "light", "decal", "particle", "ribbon", "particleMesh" })
 			if (!m_fxMain->pass(t))
 				error += std::string(" no technique '") + t + "' in the package;";
 		error += " " + m_fxMain->error();
@@ -519,11 +542,11 @@ bool Renderer3D::createPipelines(std::string& error)
 void Renderer3D::destroyPipelines()
 {
 	m_pipelinesOk = false;
-	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth,
+	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth, &m_lightPipe,
 			&m_meshMeasure, &m_groundMeasure, &m_fluidPipe })
 		*p = VK_NULL_HANDLE;
 	for (int i = 0; i < kBlendModeCount; ++i)
-		m_meshPipe[i] = m_particlePipe[i] = m_particleMeshPipe[i] = m_decalPipe[i] = VK_NULL_HANDLE;
+		m_meshPipe[i] = m_particlePipe[i] = m_ribbonPipe[i] = m_particleMeshPipe[i] = m_decalPipe[i] = VK_NULL_HANDLE;
 	m_lineLayout = m_meshLayout = m_particleLayout = m_decalLayout = VK_NULL_HANDLE;
 	m_fxMain.reset();	// owns the pipelines and their layouts
 }
@@ -812,6 +835,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	ubo.camUp = glm::vec4(view[0][1], view[1][1], view[2][1], 0.f);
 	ubo.lightDir = glm::vec4(glm::normalize(frame.lightDir), 0.f);
 	ubo.sky = glm::vec4(frame.background, 0.f);
+	ubo.lights = lightBlock(list.lights);
 	std::memcpy(f.camera.mapped, &ubo, sizeof(ubo));
 
 	// joints
@@ -874,6 +898,9 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 					|| (md.blend == BlendMode::Alpha && c.color.a >= 0.999f && !(mat && mat->blend));
 				c.castsShadow = !depthOnly && !md.unlit && covers(md.blend) && c.color.a >= 0.5f;
 				c.depthOnly = depthOnly;
+				c.base = base;
+				c.tint = md.tint;
+				c.doubleSided = mat && mat->doubleSided;
 				c.texture = m_white->set;
 				if (mat && mat->baseColorImage >= 0 && mat->baseColorImage < int(g->images.size()) && g->images[mat->baseColorImage])
 					c.texture = g->images[mat->baseColorImage]->set;
@@ -895,6 +922,23 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 
 	prepareDecals(frame, f);
 
+	// The part of another renderer's ground the lights reach.
+	m_lightsShown = !list.lights.empty();
+	m_litGround.reset();
+	m_groundColor = frame.groundColor;
+	if (frame.groundDepth > 0.f && eye.y > 0.f) {
+		glm::vec2 mn(frame.groundDepth), mx(-frame.groundDepth);
+		for (const LightDraw& l : list.lights) {
+			if (std::abs(l.pos.y) >= l.range) continue;
+			const glm::vec2 at(l.pos.x, l.pos.z);
+			mn = glm::min(mn, glm::max(at - l.range, glm::vec2(-frame.groundDepth)));
+			mx = glm::max(mx, glm::min(at + l.range, glm::vec2(frame.groundDepth)));
+		}
+		if (mn.x < mx.x && mn.y < mx.y)
+			m_litGround = glm::translate(glm::mat4(1.f), glm::vec3((mn.x + mx.x) * 0.5f, 0.f, (mn.y + mx.y) * 0.5f))
+				* glm::scale(glm::mat4(1.f), glm::vec3(mx.x - mn.x, 1.f, mx.y - mn.y));
+	}
+
 	// particles
 	const size_t instBytes = std::max<size_t>(list.particles.size(), 1) * sizeof(ParticleInstance);
 	if (f.instancesCapacity < instBytes) {
@@ -911,7 +955,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		if (b.streamed ? !m_gpuParticles : b.count == 0 || b.first + b.count > list.particles.size())
 			continue;
 		const bool surface = b.surface && m_fluid;
-		const bool sorted = !surface && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied);
+		// a ribbon's points stay in their order
+		const bool sorted = !surface && !b.ribbon && (b.blend == BlendMode::Alpha || b.blend == BlendMode::Premultiplied);
 		order.resize(b.count);
 		std::iota(order.begin(), order.end(), uint32_t(b.first));
 		if (sorted) {
@@ -931,10 +976,12 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		pc.first = written;
 		pc.partFirst = uint32_t(m_particleParts.size());
 		pc.surface = surface;
+		pc.ribbon = b.ribbon;
+		if (b.ribbon) pc.params.z = b.blade ? 1.f : 0.f;
 		pc.smoothing = b.smoothing;
 		// Rim shading fades the middle out, unlit draws are light: only lit
 		// particles are solid enough to cast.
-		pc.castsShadow = covers(b.blend) && b.shading == ParticleShading::Lit && b.tint.a >= 0.5f;
+		pc.castsShadow = !b.ribbon && covers(b.blend) && b.shading == ParticleShading::Lit && b.tint.a >= 0.5f;
 		if (b.mesh && (pc.model = model(b.mesh)) != nullptr && pc.model->vertices) {
 			const Model& m = *b.mesh;
 			m.globals(m.restPose(), globals);
@@ -1013,6 +1060,7 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 		for (uint32_t i : order)
 			if (!split || !solid(i)) write(i);
 		pc.count = written - pc.first;
+		if (b.ribbon) --pc.count;	// the strips between them
 		pc.solid = false;
 		m_particleCmds.push_back(pc);
 	}
@@ -1242,6 +1290,31 @@ void Renderer3D::recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const g
 		if (c.depthOnly)
 			drawMesh(c);
 
+	// The effect's lights on them and on its ground.
+	if (m_lightsShown) {
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_lightPipe);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 0, 1, &f.set, 0, nullptr);
+		auto draw = [&](VkBuffer vertices, VkBuffer indices, VkDescriptorSet texture, const MeshPush& push,
+						uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset) {
+			vkCmdBindVertexBuffers(cmd, 0, 1, &vertices, &zero);
+			vkCmdBindIndexBuffer(cmd, indices, 0, VK_INDEX_TYPE_UINT32);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_meshLayout, 1, 1, &texture, 0, nullptr);
+			vkCmdPushConstants(cmd, m_meshLayout, m_pushStages, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cmd, indexCount, 1, firstIndex, vertexOffset, 0);
+			++m_drawCalls;
+		};
+		if (m_litGround)
+			draw(m_quadVertices.buffer, m_quadIndices.buffer, m_white->set,
+				{ *m_litGround, glm::vec4(1.f), glm::vec4(m_groundColor, 0.f), glm::ivec4(-1, 0, 0, 0) }, kQuadIndices, 0, 0);
+		for (const MeshCmd& c : m_meshCmds)
+			if (c.depthOnly && c.emissive.w < 0.5f)	// not unlit
+				draw(c.model->vertices.buffer, c.model->indices.buffer, c.texture,
+					{ c.world, c.tint, c.base, glm::ivec4(c.jointOffset, 0, c.jointCount, c.doubleSided ? 1 : 0) },
+					c.prim->indexCount, c.prim->firstIndex, c.prim->vertexOffset);
+		bound = VK_NULL_HANDLE;
+		boundModel = nullptr;
+	}
+
 	// grid and guide lines under the effect
 	if (m_lineCount) {
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
@@ -1340,10 +1413,15 @@ void Renderer3D::recordParticles(VkCommandBuffer cmd, size_t first, size_t last)
 		if (!c.count || (c.model && !c.partCount) || (c.surface && wantsBackdrop()))
 			continue;
 		VkPipeline p = c.model ? m_particleMeshPipe[int(c.blend)] : m_particlePipe[int(c.blend)];
+		if (c.ribbon) p = m_ribbonPipe[int(c.blend)];
 		if (p != bound || c.instances != boundInstances) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 0, 1, &f.set, 0, nullptr);
 			vkCmdBindVertexBuffers(cmd, c.model ? 1 : 0, 1, &c.instances, &zero);
+			if (c.ribbon) {
+				const VkDeviceSize next = sizeof(ParticleInstance);
+				vkCmdBindVertexBuffers(cmd, 1, 1, &c.instances, &next);
+			}
 			bound = p;
 			boundInstances = c.instances;
 			boundModel = nullptr;

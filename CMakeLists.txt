@@ -95,6 +95,7 @@ add_library(fxcore STATIC
 	src/core/audio.h src/core/audio.cpp
 	src/core/player.h src/core/player.cpp
 	src/core/properties.h src/core/properties.cpp
+	src/core/parameters.h src/core/parameters.cpp
 	src/core/gizmo.h src/core/gizmo.cpp
 	src/core/view_gizmo.h src/core/view_gizmo.cpp
 	src/core/edits.h src/core/edits.cpp
@@ -168,6 +169,8 @@ if(FXFORGE_BUILD_TESTS)
 		tests/model_test.cpp
 		tests/player_test.cpp
 		tests/decal_test.cpp
+		tests/parameter_test.cpp
+		tests/ribbon_light_test.cpp
 		tests/gizmo_test.cpp
 		tests/view_gizmo_test.cpp
 		tests/tools_test.cpp
@@ -197,6 +200,7 @@ if(FXFORGE_BUILD_TESTS)
 			samples/effects/tentacle_summon.fxeffect samples/effects/rockfall.fxeffect
 			samples/effects/water_pour.fxeffect samples/effects/flame.fxeffect
 			samples/effects/smoke.fxeffect samples/effects/surface_decals.fxeffect
+			samples/effects/charged_strike.fxeffect samples/effects/sword_dance.fxeffect
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	add_test(NAME fxtool_mcp
 		COMMAND ${CMAKE_COMMAND} -DFXTOOL=$<TARGET_FILE:fxtool> -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

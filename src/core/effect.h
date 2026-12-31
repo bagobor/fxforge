@@ -20,7 +20,7 @@ namespace fx {
 // track type is also the index of its data in the TrackData variant.
 /// Cutout draws opaque texels only (alpha test) and writes depth.
 enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied, Multiply, Screen, Subtract, Cutout };
-enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal };
+enum class TrackType : uint8_t { Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal, Ribbon, Light };
 /// Mesh emits from the surface of a model.
 enum class EmitterShape : uint8_t { Point, Sphere, Cone, Box, Ring, Hemisphere, Line, Torus, Mesh };
 /// Where new particles head: as the shape says, away from or towards the
@@ -42,8 +42,20 @@ enum class FlipbookMode : uint8_t { OverLife, Random, Loop };
 enum class ForceKind : uint8_t { Attractor, Repulser, Vortex, Wind };
 enum class ForceFalloff : uint8_t { Constant, Linear, InverseSquare };
 enum class ColliderShape : uint8_t { Plane, Sphere, Box };
+/// Camera: turned to the viewer. Blade: across the track's own X axis, as a
+/// sword's edge sweeps (a particle's ribbon has no such axis and stays Camera).
+enum class RibbonFacing : uint8_t { Camera, Blade };
+/// What `tiling` counts the texture's repeats over.
+enum class RibbonMapping : uint8_t { Stretch, Metres };
+enum class LightKind : uint8_t { Point, Spot };
 
 inline constexpr int kBlendModeCount = 7;
+
+/// What a game sets with a parameter.
+enum class ParameterKind : uint8_t { Number, Color };
+
+/// What a parameter does to a linked property's authored value.
+enum class LinkMode : uint8_t { Multiply, Replace, Add };
 
 const char* toString(BlendMode m);
 const char* toString(TrackType t);
@@ -56,7 +68,12 @@ const char* toString(FlipbookMode m);
 const char* toString(ForceKind k);
 const char* toString(ForceFalloff f);
 const char* toString(ColliderShape s);
+const char* toString(RibbonFacing f);
+const char* toString(RibbonMapping m);
+const char* toString(LightKind k);
 const char* toString(Interp i);
+const char* toString(ParameterKind k);
+const char* toString(LinkMode m);
 bool parse(const std::string& s, BlendMode& out);
 bool parse(const std::string& s, TrackType& out);
 bool parse(const std::string& s, EmitterShape& out);
@@ -68,14 +85,19 @@ bool parse(const std::string& s, FlipbookMode& out);
 bool parse(const std::string& s, ForceKind& out);
 bool parse(const std::string& s, ForceFalloff& out);
 bool parse(const std::string& s, ColliderShape& out);
+bool parse(const std::string& s, RibbonFacing& out);
+bool parse(const std::string& s, RibbonMapping& out);
+bool parse(const std::string& s, LightKind& out);
 bool parse(const std::string& s, Interp& out);
+bool parse(const std::string& s, ParameterKind& out);
+bool parse(const std::string& s, LinkMode& out);
 
 /// The names files and the inspector use, in enum order.
 template <class E> struct EnumNames;
 #define FX_ENUM_NAMES(E, ...) \
 	template <> struct EnumNames<E> { static constexpr const char* const names[] = { __VA_ARGS__ }; }
 FX_ENUM_NAMES(BlendMode, "alpha", "additive", "premultiplied", "multiply", "screen", "subtract", "cutout");
-FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force", "collider", "decal");
+FX_ENUM_NAMES(TrackType, "particles", "baked", "mesh", "sound", "events", "force", "collider", "decal", "ribbon", "light");
 FX_ENUM_NAMES(EmitterShape, "point", "sphere", "cone", "box", "ring", "hemisphere", "line", "torus", "mesh");
 FX_ENUM_NAMES(EmitDirection, "shape", "outward", "inward", "up", "random");
 FX_ENUM_NAMES(ParticleOrient, "camera", "velocity", "horizontal", "vertical");
@@ -85,7 +107,12 @@ FX_ENUM_NAMES(FlipbookMode, "life", "random", "loop");
 FX_ENUM_NAMES(ForceKind, "attractor", "repulser", "vortex", "wind");
 FX_ENUM_NAMES(ForceFalloff, "constant", "linear", "inverse");
 FX_ENUM_NAMES(ColliderShape, "plane", "sphere", "box");
+FX_ENUM_NAMES(RibbonFacing, "camera", "blade");
+FX_ENUM_NAMES(RibbonMapping, "stretch", "metres");
+FX_ENUM_NAMES(LightKind, "point", "spot");
 FX_ENUM_NAMES(Interp, "step", "linear", "smooth");
+FX_ENUM_NAMES(ParameterKind, "number", "color");
+FX_ENUM_NAMES(LinkMode, "multiply", "replace", "add");
 #undef FX_ENUM_NAMES
 
 /// Position, rotation (Euler angles in degrees, as glm::eulerAngleYXZ) and
@@ -323,8 +350,50 @@ struct DecalTrackData {
 	bool operator==(const DecalTrackData&) const = default;
 };
 
+/// A band drawn along a path: the way this track's transform came, or with
+/// `source` the way of each particle of another track. The curves "over the
+/// trail" run from 0 at its head to 1 at its end.
+struct RibbonTrackData {
+	std::string source;					///< a free particle track's name; empty = this track's own path
+	std::string texture = "streak";		///< builtin or a file: its width along the trail, its height across
+	float trail = 0.5f;					///< seconds of the path the ribbon shows
+	float width = 0.2f;					///< metres
+	FloatCurve widthOverTrail{ 1.f };
+	ColorCurve colorOverTrail{ glm::vec4(1.f) };
+	FloatCurve erosionOverTrail{ 0.f };	///< dissolves from the texture's faint parts; 0 none, 1 gone
+	float softEdge = 0.1f;				///< width of the dissolving edge
+	RibbonFacing facing = RibbonFacing::Camera;
+	RibbonMapping mapping = RibbonMapping::Stretch;
+	float tiling = 1.f;					///< times the texture repeats, over the trail or in a metre of it
+	FloatCurve scroll{ 0.f };			///< textures a second towards the end, over track time
+	bool particleColor = false;			///< times the source particle's colour
+	bool particleSize = false;			///< times the source particle's size
+
+	bool operator==(const RibbonTrackData&) const = default;
+};
+inline constexpr float kMinTrail = 0.02f, kMaxTrail = 10.f;
+
+/// Lights the scene around it while its clip plays, without shadows. The
+/// track's tint is its colour; its weight and fades scale the brightness.
+struct LightTrackData {
+	LightKind kind = LightKind::Point;
+	FloatCurve intensity{ 2.f };		///< brightness at the lamp, half of it a metre away, over track time
+	FloatCurve range{ 5.f };			///< metres it reaches, over track time
+	float cone = 35.f;					///< spot: degrees from its middle to its edge; it shines along the track's -Y
+	float softness = 0.4f;				///< spot: share of the cone that fades out
+	float flicker = 0.f;				///< 0 steady .. 1 down to dark
+	float flickerSpeed = 9.f;			///< changes a second
+
+	/// The flicker's share of the brightness at a track time.
+	float flickerAt(float local, uint32_t seed) const;
+
+	bool operator==(const LightTrackData&) const = default;
+};
+/// How many lights a renderer adds up; the brightest ones when there are more.
+inline constexpr int kMaxLights = 16;
+
 using TrackData = std::variant<ParticleTrackData, BakedParticleTrackData, MeshTrackData, SoundTrackData, EventTrackData,
-	ForceTrackData, ColliderTrackData, DecalTrackData>;
+	ForceTrackData, ColliderTrackData, DecalTrackData, RibbonTrackData, LightTrackData>;
 
 struct Track {
 	uint32_t id = 0;
@@ -383,6 +452,31 @@ struct TrackGroup {
 	bool operator==(const TrackGroup&) const = default;
 };
 
+/// One track property a parameter acts on, for the constant and for every key
+/// of a curve. A number goes from `from` at the parameter's min to `to` at its
+/// max; a colour acts on the red, green and blue as it is.
+struct ParameterLink {
+	uint32_t track = 0;
+	std::string property;	///< a property id, e.g. "emitter.rate"
+	LinkMode mode = LinkMode::Multiply;
+	float from = 0.f, to = 1.f;
+
+	bool operator==(const ParameterLink&) const = default;
+};
+
+/// A named input a game sets while the effect plays (EffectPlayer::
+/// setParameter): a charge's power, a team's colour. `value` or `color` is
+/// what it plays with until then.
+struct Parameter {
+	std::string name = "parameter";
+	ParameterKind kind = ParameterKind::Number;
+	float value = 1.f, min = 0.f, max = 1.f;
+	glm::vec3 color{ 1.f };
+	std::vector<ParameterLink> links;
+
+	bool operator==(const Parameter&) const = default;
+};
+
 struct Effect {
 	std::string name = "Untitled";
 	float duration = 3.f;
@@ -392,6 +486,7 @@ struct Effect {
 	std::vector<Track> tracks;
 	std::vector<Stage> stages;	///< in start order; none = one plain timeline
 	std::vector<TrackGroup> groups;
+	std::vector<Parameter> parameters;
 	uint32_t nextId = 1;
 
 	Track* find(uint32_t id);
@@ -402,7 +497,8 @@ struct Effect {
 	/// A particle track set up for a kind of simulation: grains that pile up,
 	/// or a pour of liquid. They need a collider track to land on.
 	Track& addParticles(ParticleSimulation simulation, const std::string& name = {});
-	/// A copy of the track with a new id, inserted after it.
+	/// A copy of the track with a new id, inserted after it. Parameters that
+	/// act on the track act on the copy too.
 	Track* duplicate(uint32_t id);
 	bool remove(uint32_t id);
 	bool anySolo() const;
@@ -433,7 +529,11 @@ struct Effect {
 	bool setGroup(const std::string& name, std::vector<uint32_t> ids, std::string& error);
 	bool removeGroup(const std::string& name);
 
-	/// Whether the stages are in order and the group names distinct.
+	Parameter* findParameter(const std::string& name);
+	const Parameter* findParameter(const std::string& name) const;
+
+	/// Whether the stages are in order, the names of groups and of parameters
+	/// distinct, and each parameter's value within its range.
 	bool settled() const;
 	/// Makes them so; `followStage` as in sortStages.
 	void settle(int* followStage = nullptr);

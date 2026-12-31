@@ -1332,6 +1332,8 @@ const std::vector<std::pair<std::string, std::string>>& EditorApp::commandList()
 		{ "add-stage", "add a stage at the current time" },
 		{ "stage-loop", "make the selected stage loop or play once" },
 		{ "delete-stage", "delete the selected stage" },
+		{ "add-parameter", "add an input a game can set: \"add-parameter NAME\" names it" },
+		{ "delete-parameter", "delete a parameter by its name, or its number from 0" },
 		{ "add", "show the menu of track types to add" },
 		{ "duplicate", "copy the selected track" },
 		{ "delete", "delete the selected track" },
@@ -1474,6 +1476,7 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		m_doc.refresh();
 	} else if (name == "add") {
 		showMenu("app.add", { "Particles", "Mesh", "Sound", "Events", "Force", "Collider", "Decal",
+			"Ribbon", "Light",
 			"Dynamic particles", "Fluid particles" });
 	} else if (name == "duplicate") {
 		if (!track) { status("Select a track first", true); return; }
@@ -1524,6 +1527,19 @@ void EditorApp::command(const std::string& name, const std::vector<std::string>&
 		} else {
 			status("Select a baked particle track", true);
 		}
+	} else if (name == "add-parameter") {
+		Parameter p;
+		if (!args.empty() && !args[0].empty()) p.name = args[0];
+		m_doc.effect.parameters.push_back(std::move(p));
+		m_doc.effect.settle(&m_doc.sel.stage);	// gives it a name of its own
+		m_doc.select(0);
+		status("Added " + m_doc.effect.parameters.back().name + ": right-click a track's property to link it");
+	} else if (name == "delete-parameter") {
+		const int i = args.empty() ? -1 : findParameter(m_doc.effect, args[0]);
+		if (i < 0) { status("No such parameter", true); return; }
+		status("Deleted " + m_doc.effect.parameters[size_t(i)].name);
+		m_doc.effect.parameters.erase(m_doc.effect.parameters.begin() + i);
+		m_doc.refresh();
 	} else if (name == "addevent") {
 		auto* ev = track ? track->as<EventTrackData>() : nullptr;
 		if (!ev) { status("Select an event track", true); return; }
@@ -1808,7 +1824,8 @@ void EditorApp::menuChosen(const std::string& id, int index)
 			exportGodot(m_exportChoices[size_t(index)]);
 	} else if (id == "app.add") {
 		static const TrackType types[] = { TrackType::Particles, TrackType::Mesh, TrackType::Sound, TrackType::Events,
-			TrackType::Force, TrackType::Collider, TrackType::Decal };
+			TrackType::Force, TrackType::Collider, TrackType::Decal, TrackType::Ribbon,
+			TrackType::Light };
 		static const ParticleSimulation simulations[] = { ParticleSimulation::Dynamic, ParticleSimulation::Fluid };
 		const int solved = index - int(std::size(types));
 		if (index < 0 || solved >= int(std::size(simulations))) return;

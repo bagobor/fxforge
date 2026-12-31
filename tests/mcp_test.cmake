@@ -83,6 +83,19 @@ if(code EQUAL 0)
 	message(FATAL_ERROR "a mesh track took a simulation")
 endif()
 
+# a parameter that a game can set, and one that links to nothing there is
+execute_process(COMMAND "${FXTOOL}" call edit_parameters "{\"path\": \"${effect}\", \"parameters\": [{\"name\": \"power\", \"type\": \"number\", \"value\": 0.5, \"links\": [{\"track\": \"sparks\", \"property\": \"emitter.rate\"}]}]}"
+	RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT code EQUAL 0)
+	message(FATAL_ERROR "adding a parameter failed: ${out}${err}")
+endif()
+expect("emitter.rate")
+execute_process(COMMAND "${FXTOOL}" call edit_parameters "{\"path\": \"${effect}\", \"parameters\": [{\"name\": \"power\", \"links\": [{\"track\": \"sparks\", \"property\": \"emitter.bogus\"}]}]}"
+	RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(code EQUAL 0)
+	message(FATAL_ERROR "a parameter linked to a property that does not exist")
+endif()
+
 # the failed edit (id 6) must not have saved its first half
 execute_process(COMMAND "${FXTOOL}" get "${effect}" sparks emitter.rate OUTPUT_VARIABLE rate)
 string(STRIP "${rate}" rate)

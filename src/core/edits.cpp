@@ -1,5 +1,8 @@
 #include "core/edits.h"
 
+#include "core/inspect.h"
+#include "core/parameters.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -66,7 +69,7 @@ Track* addTrack(Effect& effect, const json& from, std::string& error)
 		return nullptr;
 	TrackType type;
 	if (!parse(typeName, type) || type == TrackType::BakedParticles) {
-		error = "type is one of particles, mesh, sound, events, force, collider, decal";
+		error = "type is one of particles, mesh, sound, events, force, collider, decal, ribbon, light";
 		return nullptr;
 	}
 	ParticleSimulation simulation = ParticleSimulation::Free;
@@ -166,6 +169,88 @@ bool setEvents(Track& track, const json& list, std::string& error)
 	}
 	std::stable_sort(events.begin(), events.end(), [](const EventKey& a, const EventKey& b) { return a.time < b.time; });
 	data->events = std::move(events);
+	return true;
+}
+
+bool setParameters(Effect& effect, const json& list, std::string& error)
+{
+	if (!list.is_array()) {
+		error = "\"parameters\" is needed: a list of { name, type?, value?, min?, max?, color?, links? }";
+		return false;
+	}
+	std::vector<Parameter> parameters;
+	for (const json& jp : list) {
+		const size_t at = parameters.size();
+		if (!jp.is_object() || !present(jp, "name")) {
+			error = "a parameter is { name, type?, value?, min?, max?, color?, links? }";
+			return refuse("parameter", at, error);
+		}
+		Parameter p;
+		std::string type = present(jp, "color") ? "color" : "number";
+		if (!string(jp, "name", p.name, error) || !string(jp, "type", type, error)
+			|| !number(jp, "min", p.min, error) || !number(jp, "max", p.max, error))
+			return refuse("parameter", at, error);
+		if (p.name.empty() || std::any_of(parameters.begin(), parameters.end(), [&](const Parameter& q) { return q.name == p.name; })) {
+			error = "each parameter needs a name of its own";
+			return refuse("parameter", at, error);
+		}
+		if (!parse(type, p.kind)) {
+			error = "\"type\" is number or color";
+			return refuse("parameter", at, error);
+		}
+		if (!(p.max > p.min)) {
+			error = "\"max\" is above \"min\"";
+			return refuse("parameter", at, error);
+		}
+		p.value = p.max;
+		if (!number(jp, "value", p.value, error)) return refuse("parameter", at, error);
+		p.value = std::clamp(p.value, p.min, p.max);
+		if (present(jp, "color")) {
+			const json& c = jp["color"];
+			if (!c.is_array() || c.size() < 3 || !c[0].is_number() || !c[1].is_number() || !c[2].is_number()) {
+				error = "\"color\" is [r, g, b]";
+				return refuse("parameter", at, error);
+			}
+			for (int i = 0; i < 3; ++i) p.color[i] = std::clamp(c[size_t(i)].get<float>(), 0.f, 16.f);
+		}
+		if (present(jp, "links") && !jp["links"].is_array()) {
+			error = "\"links\" is a list of { track, property, mode?, from?, to? }";
+			return refuse("parameter", at, error);
+		}
+		for (const json& jl : jp.value("links", json::array())) {
+			if (!jl.is_object() || !(present(jl, "track") || present(jl, "trackId")) || !present(jl, "property")) {
+				error = "a link is { track, property, mode?, from?, to? }";
+				return refuse("parameter", at, error);
+			}
+			ParameterLink l;
+			if (present(jl, "trackId")) {
+				const json& id = jl["trackId"];
+				if (!id.is_number_unsigned() || !effect.find(id.get<uint32_t>())) {
+					error = "no track with id " + id.dump();
+					return refuse("parameter", at, error);
+				}
+				l.track = id.get<uint32_t>();
+			} else {
+				const Track* t = inspect::findTrack(effect, jl["track"], error);
+				if (!t) return refuse("parameter", at, error);
+				l.track = t->id;
+			}
+			std::string mode = toString(p.kind == ParameterKind::Color ? LinkMode::Replace : LinkMode::Multiply);
+			if (!string(jl, "property", l.property, error) || !string(jl, "mode", mode, error)
+				|| !number(jl, "from", l.from, error) || !number(jl, "to", l.to, error))
+				return refuse("parameter", at, error);
+			if (!parse(mode, l.mode)) {
+				error = "\"mode\" is multiply, replace or add";
+				return refuse("parameter", at, error);
+			}
+			Property found;
+			if (!findLinked(effect, p, l, found, &error)) return refuse("parameter", at, error);
+			p.links.push_back(std::move(l));
+		}
+		parameters.push_back(std::move(p));
+	}
+	effect.parameters = std::move(parameters);
+	effect.settle();
 	return true;
 }
 

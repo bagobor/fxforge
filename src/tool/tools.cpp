@@ -153,13 +153,13 @@ std::vector<Tool> build()
 	list.push_back({ "edit_tracks",
 		"Adds, removes, copies and reorders tracks, then saves. Operations run in order: "
 		"{op: \"add\", type, simulation?, name?, start?, end?}, {op: \"remove\", track}, {op: \"duplicate\", track, name?}, "
-		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider, decal. A new track gets working "
+		"{op: \"move\", track, to}. Types: particles, mesh, sound, events, force, collider, decal, ribbon, light. A new track gets working "
 		"defaults, except that a mesh track needs mesh.model and a sound track sound.file: set its properties next. "
 		"Returns the tracks and any problems.",
 		schemaOf(object({ kPathProperty, kSaveAsProperty,
 			R"("ops": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
 				"op": { "type": "string", "enum": ["add", "remove", "duplicate", "move"] },
-				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider", "decal"] },
+				"type": { "type": "string", "enum": ["particles", "mesh", "sound", "events", "force", "collider", "decal", "ribbon", "light"] },
 				"simulation": { "type": "string", "enum": ["free", "dynamic", "fluid"],
 					"description": "For add, particles only: dynamic ones collide with each other, fluid ones flow. They need a collider to land on." },
 				"track": { "type": ["integer", "string"] },
@@ -226,6 +226,35 @@ std::vector<Tool> build()
 				throw ToolError(error);
 			const std::string saved = save(e, args);
 			return json{ { "saved", saved }, { "stages", inspect::describeEffect(e)["stages"] }, { "problems", problemsOf(e, saved) } };
+		} });
+
+	list.push_back({ "edit_parameters",
+		"Replaces the effect's parameters and saves. A parameter is an input the game sets while the effect plays, such "
+		"as power or a team colour; its links say which track properties it acts on. A number's place between min and "
+		"max gives from..to, which multiplies (the default), replaces or adds to the property. A color replaces or "
+		"multiplies a colour. render_frame, render_sheet and render_video take \"parameters\" to try values.",
+		schemaOf(object({ kPathProperty, kSaveAsProperty,
+			R"("parameters": { "type": "array", "items": { "type": "object", "properties": {
+				"name": { "type": "string" }, "type": { "type": "string", "enum": ["number", "color"] },
+				"value": { "type": "number", "description": "The value until the game sets one (default max)." },
+				"min": { "type": "number" }, "max": { "type": "number" },
+				"color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+				"links": { "type": "array", "items": { "type": "object", "properties": {
+					"track": { "type": ["integer", "string"], "description": "Index, \"#id\" or name." },
+					"property": { "type": "string", "description": "Property id, e.g. emitter.rate or track.tint." },
+					"mode": { "type": "string", "enum": ["multiply", "replace", "add"] },
+					"from": { "type": "number", "description": "What min gives (default 0)." },
+					"to": { "type": "number", "description": "What max gives (default 1)." } }, "required": ["track", "property"] } } },
+				"required": ["name"] } })" }).c_str(),
+			{ "path", "parameters" }), false,
+		[](const json& args, const Context&) {
+			std::string path;
+			Effect e = load(args, &path);
+			std::string error;
+			if (!edit::setParameters(e, args.value("parameters", json()), error))
+				throw ToolError(error);
+			const std::string saved = save(e, args);
+			return json{ { "saved", saved }, { "parameters", inspect::describeEffect(e).value("parameters", json::array()) }, { "problems", problemsOf(e, saved) } };
 		} });
 
 	list.push_back({ "edit_events",

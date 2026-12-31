@@ -46,6 +46,18 @@ struct ParticleVisual {
 	float erosion = 0.f;	///< 0 whole .. 1 dissolved
 };
 
+/// Where a particle came from, for a ribbon behind it. In effect space.
+struct ParticleTrail {
+	uint32_t id = 0;
+	float age = 0.f;		///< the particle's, 0 at birth and 1 at death
+	float sizeScale = 1.f;
+	glm::vec3 head{ 0.f };	///< where it is, or was at its death
+	int64_t headStep = 0;	///< the step it was there
+	std::vector<std::pair<int64_t, glm::vec3>> points;	///< earlier places by step, the oldest first
+};
+/// The most particles that leave a trail at once: the first ones born.
+inline constexpr size_t kMaxTrails = 4096;
+
 // ---- what acts on particles from outside the emitter -----------------------
 
 /// A force track at one moment, in effect space.
@@ -199,6 +211,12 @@ public:
 	/// Past `maxParticles` the ones closest to dying are dropped.
 	void absorb(ParticleSystem& other, int maxParticles);
 
+	/// Remembers the last `seconds` of every free particle's way, from the next
+	/// reset on; 0 = none. A trail outlives its particle until the end of it
+	/// has caught up.
+	void setTrail(float seconds) { m_trail = seconds; }
+	const std::vector<ParticleTrail>& trails() const { return m_trails; }
+
 	const std::vector<Particle>& particles() const { return m_particles; }
 	uint32_t nextId() const { return m_nextId; }
 	float time() const { return m_time; }
@@ -220,7 +238,11 @@ private:
 	void step(const EmitterParams& p, const glm::mat4& emitter, const SimEnvironment* env, float emission);
 	void emit(const EmitterParams& p, const Now& now, const glm::mat4& emitter, const glm::vec3& emitterVel, float frac);
 
+	void recordTrails(const EmitterParams& p, const glm::mat4& emitter);
+
 	std::vector<Particle> m_particles;
+	std::vector<ParticleTrail> m_trails;	///< by id
+	float m_trail = 0.f;
 	std::shared_ptr<const EmitSurface> m_surface;
 	Random m_rng;
 	float m_time = 0.f;

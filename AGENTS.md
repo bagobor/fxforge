@@ -6,7 +6,7 @@ Notes for AI agents (and scripts) working in this repository. People should star
 ## What is here
 
 FX Forge is a game effects editor in C++20. An effect is a `.fxeffect` JSON file: tracks
-(particles, meshes, sounds, events, forces, colliders, decals) on one timeline, optionally split into
+(particles, meshes, sounds, events, forces, colliders, decals, ribbons, lights) on one timeline, optionally split into
 stages. Three programs are built:
 
 | Program | What it is for | Needs |
@@ -92,10 +92,12 @@ build/fxtool cost my.fxeffect particles 2000 fill 12
 - With the MCP server connected (`.mcp.json` points at `./build/fxtool mcp`), the same tools
   are `describe_effect`, `get_properties`, `set_properties`, `render_sheet` and so on;
   `render_frame`, `render_sheet`, `compare_effects` and `render_variants` return the picture itself.
+- `edit_parameters` sets the inputs that a game can change in play, and which properties they act
+  on. `fxplay --set NAME=VALUE`, and `parameters` in the render tools, try values.
 - A video for a person to watch: `build/fxplay my.fxeffect --headless --record out.mov`.
 - For an effect open in an editor window, use `editor_sessions`, `editor_state`, `editor_view`,
   `editor_capture`, `editor_apply` and `editor_action` (README, "Working in an open editor").
-  `editor_apply` also adds, copies, moves and removes tracks and sets stages and events.
+  `editor_apply` also adds, copies, moves and removes tracks and sets stages, events and parameters.
   A file tool on that effect changes the file alone. To try them with no window, keep
   `build/fxforge my.fxeffect --headless --listen` running in the background.
 - Exit codes everywhere: 0 done, 1 failed, 2 bad arguments.

@@ -1,5 +1,7 @@
 #include "editor/inspector.h"
 
+#include "core/parameters.h"
+
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -67,6 +69,7 @@ const char* fileKind(const Property& p)
 
 /// The last line of a file menu: any file on the disk, in the system's dialog.
 const char* const kBrowse = "Browse...";
+const char* const kKeyLines[] = { "Key value here", "Remove key here", "Clear all keys" };
 
 } // namespace
 
@@ -112,7 +115,8 @@ void Inspector::draw(Painter& p, const Box& area)
 	for (const Property& prop : doc.props)
 		m_contentHeight += prop.kind == PropKind::Section ? kRow + 6.f : kRow;
 	const bool eventTrack = doc.track() && doc.track()->type() == TrackType::Events;
-	if (eventTrack) m_contentHeight += kRow + 12.f;
+	const bool effectView = !doc.track();
+	if (eventTrack || effectView) m_contentHeight += kRow + 12.f;
 	m_scroll = std::clamp(m_scroll, 0.f, std::max(0.f, m_contentHeight - body.h() + 12.f));
 
 	p.pushClip(body);
@@ -124,11 +128,11 @@ void Inspector::draw(Painter& p, const Box& area)
 			drawRow(p, prop, row);
 		y += h;
 	}
-	if (eventTrack) {
+	if (eventTrack || effectView) {
 		const Box b{ body.x0 + 10.f, y + 6.f, body.x1 - 10.f, y + 6.f + kRow };
 		p.roundRect(b, theme::field, theme::radius, theme::border);
-		p.text(b, "+ Add event at the playhead", theme::text, Align::Center, true);
-		m_hits.push_back({ b, What::AddEvent, "", 0 });
+		p.text(b, eventTrack ? "+ Add event at the playhead" : "+ Add parameter", theme::text, Align::Center, true);
+		m_hits.push_back({ b, eventTrack ? What::AddEvent : What::AddParameter, "", 0 });
 	}
 	p.popClip();
 
@@ -159,6 +163,10 @@ void Inspector::drawRow(Painter& p, const Property& prop, const Box& row)
 		p.rect(row, theme::withAlpha(theme::select, 0.3f));
 
 	const Box label{ row.x0 + 10.f, row.y0, row.x0 + kLabelWidth, row.y1 };
+	// a dot marks what a parameter acts on; the row's menu names it
+	if (doc.track() && std::any_of(doc.effect.parameters.begin(), doc.effect.parameters.end(),
+			[&](const Parameter& q) { return linkTo(q, doc.sel.track, prop.id) != nullptr; }))
+		p.roundRect({ row.x0 + 3.f, row.y0 + 9.f, row.x0 + 7.f, row.y0 + 13.f }, theme::accent, 2.f);
 	p.text(label, prop.label, prop.readOnly ? theme::dim : (selected ? theme::text : theme::withAlpha(theme::text, 0.8f)));
 	m_hits.push_back({ label, What::Label, prop.id, 0 });
 
@@ -338,6 +346,61 @@ void Inspector::commitEdit()
 	doc.refresh();	// event times re-sort nothing, but ids stay; cheap
 }
 
+void Inspector::showRowMenu(const Property& prop)
+{
+	Document& doc = m_app.doc();
+	std::vector<std::string> items;
+	m_menuProp = prop.id;
+	m_parameterChoices.clear();
+	if (isCurve(prop)) {
+		doc.sel.prop = prop.id;
+		items = { kKeyLines[0], kKeyLines[1], kKeyLines[2] };
+	}
+	auto offer = [&](std::string line, ParameterChoice choice) {
+		items.push_back(std::move(line));
+		m_parameterChoices.push_back(choice);
+	};
+	const std::vector<Parameter>& parameters = doc.effect.parameters;
+	if (doc.track()) {
+		bool any = false;
+		for (size_t i = 0; i < parameters.size(); ++i) {
+			if (!linkable(prop, parameters[i].kind)) continue;
+			const bool on = linkTo(parameters[i], doc.sel.track, prop.id);
+			offer((on ? "Unlink from " : "Link to ") + parameters[i].name, { on ? ParameterChoice::Unlink : ParameterChoice::Link, int(i) });
+			any = any || on;
+		}
+		if (!any && (linkable(prop, ParameterKind::Number) || linkable(prop, ParameterKind::Color)))
+			offer("Link to a new parameter", { ParameterChoice::Link, -1 });
+	} else if (prop.id.starts_with("param")) {
+		const int i = std::atoi(prop.id.c_str() + 5);
+		if (i < int(parameters.size())) offer("Delete " + parameters[size_t(i)].name, { ParameterChoice::Delete, i });
+	}
+	if (!items.empty()) m_app.showMenu("inspector.row", items);
+}
+
+void Inspector::changeParameter(const ParameterChoice& choice, const std::string& property)
+{
+	Document& doc = m_app.doc();
+	const uint32_t track = doc.sel.track;
+	int at = choice.parameter;
+	std::string error;
+	const auto name = [&] { return at >= 0 && at < int(doc.effect.parameters.size()) ? doc.effect.parameters[size_t(at)].name : std::string(); };
+	switch (choice.what) {
+	case ParameterChoice::Link:
+		doc.apply("Link " + property, [&](Effect& e, std::string&) {
+			at = linkParameter(e, at, track, property);
+			return at >= 0;
+		}, error);
+		if (at >= 0) m_app.status("Linked to " + name() + ": set it in the effect settings");
+		break;
+	case ParameterChoice::Unlink:
+		m_app.status("Unlinked from " + name());
+		doc.apply("Unlink " + property, [&](Effect& e, std::string&) { unlinkParameter(e, at, track, property); return true; }, error);
+		break;
+	case ParameterChoice::Delete: m_app.command("delete-parameter", { std::to_string(at) }); break;
+	}
+}
+
 void Inspector::mouseDown(const MouseEvent& e)
 {
 	Document& doc = m_app.doc();
@@ -365,15 +428,15 @@ void Inspector::mouseDown(const MouseEvent& e)
 		m_app.command("addevent");
 		return;
 	}
+	if (hit->what == What::AddParameter) {
+		m_app.command("add-parameter");
+		return;
+	}
 	const Property* prop = find(hit->prop);
 	if (!prop)
 		return;
 	if (e.button == 1) {
-		if (isCurve(*prop)) {
-			doc.sel.prop = prop->id;
-			m_menuProp = prop->id;
-			m_app.showMenu("inspector.curve", { "Key value here", "Remove key here", "Clear all keys" });
-		}
+		showRowMenu(*prop);
 		return;
 	}
 	const float t = time(*prop);
@@ -545,8 +608,14 @@ void Inspector::menu(const std::string& id, int index)
 		}
 		const bool none = m_menuChoices[size_t(index)] == "-" && (prop->id == "mesh.clipB" || optionalFile(*prop));
 		setText(*prop, none ? std::string() : m_menuChoices[size_t(index)]);
-	} else if (id == "inspector.curve") {
+	} else if (id == "inspector.row") {
 		const float t = time(*prop);
+		const int lines = isCurve(*prop) ? int(std::size(kKeyLines)) : 0;
+		if (index >= lines) {
+			if (index - lines < int(m_parameterChoices.size()))
+				changeParameter(m_parameterChoices[size_t(index - lines)], std::string(m_menuProp));
+			return;
+		}
 		if (index == 0) doc.sel.key = int(addKey(*prop, t));
 		else if (index == 1) {
 			if (const int k = keyAt(*prop, t); k >= 0) removeKey(*prop, size_t(k));

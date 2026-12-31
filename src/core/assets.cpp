@@ -204,7 +204,7 @@ namespace {
 
 const std::vector<std::string>& builtinParticleTextureNames()
 {
-	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs", "flames", "tongues", "billow", "glow", "scorch" };
+	static const std::vector<std::string> names = { "dot", "spark", "smoke", "ring", "star", "shard", "puffs", "flames", "tongues", "billow", "glow", "scorch", "streak", "strands" };
 	return names;
 }
 
@@ -275,6 +275,17 @@ ModelImage builtinParticleTexture(const std::string& name)
 				// a hard-edged splinter, for cutout and lit sprites
 				const float d = std::abs(u) * 2.6f + std::abs(v + 0.25f * u) * 1.1f;
 				a = 1.f - smoothstep(0.92f, 1.f, d);
+			} else if (name == "streak") {
+				// a band along the picture, for a ribbon: a bright core, soft
+				// edges, the same all the way
+				a = 0.55f * std::exp(-v * v * 40.f) + 0.45f * std::pow(std::max(0.f, 1.f - v * v), 2.f);
+			} else if (name == "strands") {
+				// the same band combed into threads; it repeats along itself
+				const float turn = u * 3.14159265f;
+				float n = 0.f, amp = 0.6f, across = 5.f;
+				for (int o = 0; o < 3; ++o, amp *= 0.55f, across *= 2.1f)
+					n += amp * valueNoise(20.f + std::cos(turn) * 0.8f + float(o) * 9.f, 20.f + v * across + std::sin(turn) * 0.8f);
+				a = smoothstep(0.32f, 0.95f, n) * 1.25f * std::pow(std::max(0.f, 1.f - v * v), 1.5f);
 			} else if (name == "star") {
 				const float ang = std::atan2(v, u);
 				const float arms = std::pow(std::abs(std::cos(ang * 2.f)), 12.f);

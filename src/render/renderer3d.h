@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -73,6 +74,7 @@ struct Renderer3DFrame {
 	/// Half the size of a ground square at y = 0 that writes depth only
 	/// (another renderer's ground); 0 for none.
 	float groundDepth = 0.f;
+	glm::vec3 groundColor{ 0.f };	///< that ground's linear colour, for the effect's lights on it
 	VkExtent2D extent{};	///< of the rectangle record() gets, for a liquid's own targets
 	glm::vec3 background{ 0.f };	///< display colour, for what a liquid mirrors
 };
@@ -162,6 +164,8 @@ private:
 		const ModelPrimitive* prim;
 		glm::mat4 world;
 		glm::vec4 color, emissive;
+		glm::vec4 base, tint;	///< the material's colour and the track's, which make up `color`
+		bool doubleSided;
 		int jointOffset;
 		int jointCount;
 		BlendMode blend;
@@ -198,6 +202,7 @@ private:
 		uint32_t partFirst, partCount;	///< into m_particleParts
 		bool solid;			///< Alpha mesh particles at full alpha: their solid parts write depth
 		bool castsShadow;
+		bool ribbon;		///< strips from point to point, `count` of them
 		bool surface;		///< part of the liquid that m_fluid draws
 		float smoothing;
 	};
@@ -250,7 +255,9 @@ private:
 	VkPipeline m_meshOpaque = VK_NULL_HANDLE;
 	VkPipeline m_meshPipe[kBlendModeCount]{};
 	VkPipeline m_particlePipe[kBlendModeCount]{};
+	VkPipeline m_ribbonPipe[kBlendModeCount]{};
 	VkPipeline m_decalPipe[kBlendModeCount]{};
+	VkPipeline m_lightPipe = VK_NULL_HANDLE;
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
@@ -283,6 +290,9 @@ private:
 	/// The liquid is drawn in the place of this particle draw, the first of
 	/// its tracks; the others of its tracks draw nothing.
 	size_t m_surfaceAt = kNoSurface;
+	bool m_lightsShown = false;
+	std::optional<glm::mat4> m_litGround;	///< places the ground square where the lights reach
+	glm::vec3 m_groundColor{ 0.f };
 	uint32_t m_lineCount = 0;
 	uint32_t m_groundCount = 0;	///< depth-only ground vertices, after the lines
 	uint32_t m_frame = 0;

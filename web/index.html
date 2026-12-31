@@ -107,6 +107,33 @@
 		color: var(--accent);
 		border-color: rgba(255, 138, 61, 0.4);
 	}
+	#parameters {
+		flex-wrap: wrap;
+		gap: 8px 18px;
+	}
+	#parameters[hidden] {
+		display: none;
+	}
+	#parameters label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--dim);
+	}
+	#parameters input {
+		accent-color: var(--accent);
+	}
+	#parameters input[type="range"] {
+		width: 130px;
+	}
+	#parameters input[type="color"] {
+		width: 34px;
+		height: 22px;
+		padding: 0;
+		border: 1px solid var(--line);
+		border-radius: 4px;
+		background: none;
+	}
 	button:hover, select:hover, a.button:hover {
 		background: rgba(255, 255, 255, 0.1);
 	}
@@ -221,6 +248,8 @@
 			<option value="flame">Flame</option>
 			<option value="smoke">Smoke</option>
 			<option value="surface_decals">Surface decals</option>
+			<option value="charged_strike">Charged strike</option>
+			<option value="sword_dance">Sword dance</option>
 		</select>
 		<button id="play" title="Play or pause (Space)">Pause</button>
 		<button id="restart" title="From the start (R)">Restart</button>
@@ -235,6 +264,7 @@
 		<div id="track" style="flex: 1" title="Click or drag to scrub"><div id="fill"></div></div>
 		<span id="time">0.00 / 0.00 s</span>
 	</div>
+	<div class="row" id="parameters" hidden></div>
 	<div id="hint">Drag to orbit, right-drag to pan, scroll to zoom.</div>
 </div>
 
@@ -275,6 +305,40 @@
 		const stage = state.stage >= 0 && state.stages.length > 1 ? ' · ' + state.stages[state.stage].name : '';
 		$('info').textContent = state.name + stage + ' · ' + state.particles + ' particles · ' + state.renderer;
 		setMarks(d);
+		setParameters();
+	}
+
+	// a slider or a colour for each input a game can set on the effect; the
+	// row is built once per effect, so a drag is not cut off
+	let shown = '';
+	const hex = (c) => '#' + c.map((v) => Math.round(Math.min(Math.max(v, 0), 1) * 255).toString(16).padStart(2, '0')).join('');
+	function setParameters() {
+		if (shown === state.effect) return;
+		shown = state.effect;
+		const row = $('parameters');
+		row.hidden = state.parameters.length === 0;
+		row.replaceChildren(...state.parameters.map((p) => {
+			const label = document.createElement('label');
+			const input = document.createElement('input');
+			label.textContent = p.name;
+			if (p.type === 'number') {
+				Object.assign(input, { type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 200 });
+				input.value = p.value;
+				input.addEventListener('input', () => Module.ccall('fxweb_number', null, ['string', 'number'], [p.name, +input.value]));
+			} else {
+				input.type = 'color';
+				input.value = hex(p.color);
+				// a colour may be brighter than the picker's white: keep that
+				const gain = Math.max(1, ...p.color);
+				input.addEventListener('input', () => {
+					const rgb = [1, 3, 5].map((i) => gain * parseInt(input.value.slice(i, i + 2), 16) / 255);
+					Module.ccall('fxweb_color', null, ['string', 'number', 'number', 'number'], [p.name, ...rgb]);
+				});
+				if (gain > 1) input.value = hex(p.color.map((v) => v / gain));
+			}
+			label.append(input);
+			return label;
+		}));
 	}
 
 	// a tick on the time bar where each stage after the first starts

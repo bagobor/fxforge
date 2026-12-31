@@ -30,12 +30,15 @@ library the editor uses.
 ## Effect model
 
 ```
-Effect { name, duration, loop, loopCrossfade, tracks[], stages[] }
+Effect { name, duration, loop, loopCrossfade, tracks[], stages[], parameters[] }
+Parameter { name, type (number | color), value, min, max | color,
+         links: [{ track, property, mode (multiply | replace | add), from, to }] }
 Stage  { name, start, loop, crossfade }
 Track  { id, name, enabled, solo, start, end, fadeIn, fadeOut,
          weight: Curve<float>, tint: Curve<vec4>, blend: BlendMode,
          transform: { position, rotation (Euler degrees), scale : Curve<vec3> },
-         data: variant<Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal> }
+         data: variant<Particles, BakedParticles, Mesh, Sound, Events, Force, Collider, Decal,
+                       Ribbon, Light> }
 ```
 
 Every curve is a list of keys (time, value, interpolation: step / linear / smooth). A curve with no
@@ -112,9 +115,30 @@ The file stores them as an optional `stages` array, so effects without stages ar
   is a mesh in the render list, which the planner leaves out of the receivers, or decals would land on
   the ground twice.
 
+- **Ribbon** — a band along the last seconds of a path: the track's own, a blade's (the band lies along
+  the track's X axis) or each particle's of a free emitter. A track's own path is read from its keys at
+  fixed steps, and a particle track keeps the path of each particle while a ribbon follows it, so
+  a seek gives the ribbon that playing gives. The player reports ribbons as a particle batch with `ribbon`
+  set: each "particle" is a point of a path, and the renderers draw one strip from each point to
+  the next by binding the instances twice, one point apart.
+- **Light** — a point light or a spot. The player reports the 16 brightest as `LightDraw`s and
+  `lightBlock` packs them for the shaders' camera block. `shade` and `shadeSurface` add them to
+  meshes, decals and lit particles. vsd-render draws its meshes and the ground with its own lights, so
+  over its picture the light pass draws the same triangles again and blends in what the effect's lights
+  add with a screen blend. The browser's `bodyFS` uses the same formula in one pass.
+
 Force and collider tracks draw nothing. While their clip plays they act on the particles of every
 particle track, whatever is soloed. An emitter chooses how much it feels the forces (`forceScale`),
 whether it collides, and its collision radius.
+
+### Parameters
+
+A parameter link names a property by the ids of the reflection table in `properties.cpp`, so any
+number or colour a tool can set can be linked, as long as `linkable` allows it. The player keeps a copy of
+the effect (`LiveEffect`), applies the links to that copy when a value changes and plays the
+copy; the document never changes. A changed emitter is not a changed simulation: particles in the air keep
+their state and the next step uses the new values. While the player is paused, or after a seek, the
+simulation runs again from the track's start, so a still picture shows the values from the beginning.
 
 ## Runtime
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <numeric>
 #include <cmath>
+#include <iterator>
 
 namespace fx {
 
@@ -265,6 +266,7 @@ void ParticleSystem::reset(uint32_t seed, uint32_t firstId)
 	m_freeSlots.clear();
 	m_slots = 0;
 	m_particles.clear();
+	m_trails.clear();
 	m_rng.reseed(seed);
 	m_time = 0.f;
 	m_emitCarry = 0.f;
@@ -538,10 +540,61 @@ void ParticleSystem::step(const EmitterParams& p, const glm::mat4& emitter, cons
 	m_lastXform = emitter;
 	++m_steps;
 	m_time = float(m_steps) * dt - m_shift;
+	if (m_trail > 0.f && !p.solved()) recordTrails(p, emitter);
+}
+
+void ParticleSystem::recordTrails(const EmitterParams& p, const glm::mat4& emitter)
+{
+	const int64_t now = int64_t(m_steps);
+	const int64_t length = std::max<int64_t>(1, int64_t(std::ceil(m_trail / kParticleStep)));
+	// About 24 points a trail, on the same steps for all of them so that a
+	// point stays where it is until the trail's end has passed it.
+	const int64_t every = std::max<int64_t>(1, (length + 23) / 24);
+	auto byId = [](const ParticleTrail& a, uint32_t id) { return a.id < id; };
+	const size_t known = m_trails.size();
+	for (const Particle& pt : m_particles) {
+		const auto end = m_trails.begin() + std::ptrdiff_t(known);
+		auto it = std::lower_bound(m_trails.begin(), end, pt.id, byId);
+		ParticleTrail* trail = it != end && it->id == pt.id ? &*it : nullptr;
+		if (!trail) {
+			if (m_trails.size() >= kMaxTrails || pt.age > kParticleStep) continue;
+			trail = &m_trails.emplace_back();
+			trail->id = pt.id;
+		} else if (trail->headStep % every == 0 || trail->points.empty()) {
+			trail->points.emplace_back(trail->headStep, trail->head);
+		}
+		trail->age = std::clamp(pt.age / pt.life, 0.f, 1.f);
+		trail->sizeScale = pt.sizeScale;
+		trail->head = p.inEffectSpace() ? pt.pos : point(emitter, pt.pos);
+		trail->headStep = now;
+	}
+	std::sort(m_trails.begin() + std::ptrdiff_t(known), m_trails.end(),
+		[](const ParticleTrail& a, const ParticleTrail& b) { return a.id < b.id; });
+	std::inplace_merge(m_trails.begin(), m_trails.begin() + std::ptrdiff_t(known), m_trails.end(),
+		[](const ParticleTrail& a, const ParticleTrail& b) { return a.id < b.id; });
+	std::erase_if(m_trails, [&](ParticleTrail& trail) {
+		if (trail.headStep < now) trail.age = 1.f;	// it died
+		// one point past the end stays, for the end to lie between
+		size_t gone = 0;
+		while (gone + 1 < trail.points.size() && now - trail.points[gone + 1].first >= length) ++gone;
+		trail.points.erase(trail.points.begin(), trail.points.begin() + std::ptrdiff_t(gone));
+		return now - trail.headStep >= length;
+	});
 }
 
 void ParticleSystem::absorb(ParticleSystem& other, int maxParticles)
 {
+	// the two count their steps apart
+	const int64_t later = int64_t(m_steps) - int64_t(other.m_steps);
+	for (ParticleTrail& trail : other.m_trails) {
+		trail.headStep += later;
+		for (auto& [step, pos] : trail.points) step += later;
+	}
+	const auto middle = std::ptrdiff_t(m_trails.size());
+	m_trails.insert(m_trails.end(), std::make_move_iterator(other.m_trails.begin()), std::make_move_iterator(other.m_trails.end()));
+	other.m_trails.clear();
+	std::inplace_merge(m_trails.begin(), m_trails.begin() + middle, m_trails.end(),
+		[](const ParticleTrail& a, const ParticleTrail& b) { return a.id < b.id; });
 	m_particles.insert(m_particles.end(), other.m_particles.begin(), other.m_particles.end());
 	m_nextId = std::max(m_nextId, other.m_nextId);
 	other.m_particles.clear();

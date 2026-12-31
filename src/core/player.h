@@ -6,6 +6,7 @@
 #include "core/assets.h"
 #include "core/audio.h"
 #include "core/effect.h"
+#include "core/parameters.h"
 #include "core/particle_solver.h"
 #include "core/particles.h"
 
@@ -64,9 +65,25 @@ struct ParticleBatch {
 	/// draw the sprites the rest of this describes.
 	bool surface = false;
 	float smoothing = 0.f;	///< of the surface, 0..1
+	/// The "particles" are points along ribbons, each ribbon's from its head
+	/// to its end: `size` is the width there, `rotation` the place in the
+	/// texture's width, `vel` the way the path goes, or with `blade` the way
+	/// across the band. `frame` is 1 on a ribbon's last point, else 0.
+	bool ribbon = false;
+	bool blade = false;
 	size_t first = 0, count = 0;	///< into RenderList::particles
 	/// Set when the renderer has the particles; `count` is then 0.
 	std::shared_ptr<const StreamedParticles> streamed;
+};
+
+/// A point of a ribbon's path, in effect space.
+struct RibbonPoint {
+	glm::vec3 pos{ 0.f };
+	float age = 0.f;			///< seconds since the head was here
+	glm::vec3 side{ 0.f };		///< across a blade; its length scales the width
+	glm::vec4 color{ 1.f };
+	float size = 1.f;
+	bool start = false;			///< a ribbon's head
 };
 
 /// One decal to project.
@@ -91,6 +108,26 @@ struct DecalDraw {
 	float glow = 0.f;		///< strength of the glow map now, without the envelope
 };
 
+/// One light on the scene now.
+struct LightDraw {
+	uint32_t trackId = 0;
+	glm::vec3 pos{ 0.f };
+	float range = 1.f;
+	glm::vec3 color{ 0.f };		///< brightness at the lamp, envelope and flicker included; half of it `scale` away
+	float scale = 1.f;			///< the length of an effect's metre in the world
+	bool spot = false;
+	glm::vec3 dir{ 0.f, -1.f, 0.f };	///< a spot's, unit length
+	float cosOuter = 0.f, cosInner = 1.f;	///< a spot fades between these
+};
+
+/// The lights as fx.slang's camera block takes them.
+struct LightBlock {
+	glm::vec4 count{ 0.f };	///< x
+	/// Position and range; colour and cosInner; direction, `scale` long, and cosOuter.
+	glm::vec4 lights[kMaxLights][3]{};
+};
+LightBlock lightBlock(const std::vector<LightDraw>& lights);
+
 /// Everything to draw for an effect at one time, in the order of its tracks.
 struct RenderList {
 	std::vector<MeshDraw> meshes;
@@ -98,6 +135,7 @@ struct RenderList {
 	std::vector<ParticleVisual> particles;
 	std::vector<ParticleBatch> batches;
 	std::vector<DecalDraw> decals;
+	std::vector<LightDraw> lights;	///< the brightest first, kMaxLights at most
 
 	void clear()
 	{
@@ -106,6 +144,7 @@ struct RenderList {
 		particles.clear();
 		batches.clear();
 		decals.clear();
+		lights.clear();
 	}
 };
 
@@ -202,6 +241,20 @@ public:
 	void undrive(const std::string& track);
 	bool driven(const std::string& track) const;
 
+	/// Sets one of the effect's parameters from now on: a number, kept within
+	/// its range, or a colour. Particles in the air carry on, and take what a
+	/// parameter does to their force, size and colour at once; while paused a
+	/// change shows as if it had been there from the start. False when the
+	/// effect has no such parameter. reset() and bind() drop what was set.
+	bool setParameter(const std::string& name, float value);
+	bool setParameter(const std::string& name, const glm::vec3& color);
+	/// Back to the values saved in the effect: one, or all.
+	void clearParameter(const std::string& name) { m_live.clear(name); }
+	void clearParameters() { m_live.clear(); }
+	/// The value playing now; 0 or black when there is no such parameter.
+	float parameter(const std::string& name) const;
+	glm::vec3 parameterColor(const std::string& name) const;
+
 	/// Every mesh node the effect's enabled mesh tracks can draw, whether or
 	/// not they play now: what a renderer can get ready before a track
 	/// starts. One MeshDraw per track, fully opaque, every node at the
@@ -223,6 +276,13 @@ private:
 	void addParticles(RenderList& out, const Track& t, const std::vector<ParticleVisual>& particles,
 		const EmitterParams& look, const std::string& texture, float stretch, const glm::vec4& tint, const glm::vec3& up,
 		std::shared_ptr<const StreamedParticles> streamed = {});
+	/// The way a ribbon's own track came to its place at the effect time `at`;
+	/// `fadingIn`: in the lap that a loop crossfade fades in.
+	void ownPath(const Track& t, const RibbonTrackData& r, float at, bool fadingIn, std::vector<RibbonPoint>& out) const;
+	/// Puts the ribbons through `points` into the list, as the next points of
+	/// its last batch or of the one that will hold them.
+	void addRibbons(RenderList& out, const RibbonTrackData& r, const std::vector<RibbonPoint>& points, float local,
+		const glm::mat4& world, uint32_t id) const;
 	void fireEvents(float from, float to);
 	void fireLap(float from, float to);
 	/// Moves the time; sounds restart where it puts them, except those
@@ -248,9 +308,13 @@ private:
 		glm::mat4 from{ 1.f }, to{ 1.f };
 		std::string name;	///< the name it was driven by
 		bool jump = true;	///< new or seeked: no trail into the next stretch
+		/// A ribbon's way here: where it was at each collect, by m_playClock.
+		std::vector<std::pair<double, glm::mat4>> past;
 	};
 	std::map<uint32_t, Drive> m_drives;
 	float m_sinceCollect = 0.f;	///< seconds advanced since the last collect
+	double m_playClock = 0.0;	///< seconds advanced in all, up to the last collect
+	int m_laps = 0;	///< times playback went round the effect without a crossfade since a seek
 
 	const Effect* m_effect = nullptr;
 	AssetCache* m_assets = nullptr;
@@ -263,6 +327,9 @@ private:
 	std::map<uint32_t, std::unique_ptr<TrackState>> m_states;
 	std::map<uint32_t, std::string> m_problems;
 	std::vector<Track> m_affectors;	///< the force and collider tracks the simulations ran with
+	LiveEffect m_live;
+	/// The force and collider tracks as the parameters had them at the last collect.
+	std::vector<Track> m_liveAffectors;
 	SimEnvironment m_env;
 	/// Recent playback jumps (a looping stage going round, nextStage), which
 	/// particle simulations replay so their particles carry on. An overlapped

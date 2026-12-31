@@ -41,6 +41,8 @@ const char* typeLetter(TrackType t)
 	case TrackType::Force: return "F";
 	case TrackType::Collider: return "C";
 	case TrackType::Decal: return "D";
+	case TrackType::Ribbon: return "R";
+	case TrackType::Light: return "L";
 	}
 	return "?";
 }

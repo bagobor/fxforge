@@ -88,6 +88,18 @@ const sfx::wgpu::VertexAttribute kSpriteAttributes[] = {
 	{ "PARTICLE", 2, 0, offsetof(ParticleInstance, velRot), Format::Float32x4 },
 	{ "PARTICLE", 3, 0, offsetof(ParticleInstance, extra), Format::Float32x4 },
 };
+/// A ribbon's points are particles; the second buffer is one point on.
+const sfx::wgpu::VertexBuffer kRibbonBuffers[] = { { sizeof(ParticleInstance), kPerInstance }, { sizeof(ParticleInstance), kPerInstance } };
+const sfx::wgpu::VertexAttribute kRibbonAttributes[] = {
+	{ "PARTICLE", 0, 0, offsetof(ParticleInstance, posSize), Format::Float32x4 },
+	{ "PARTICLE", 1, 0, offsetof(ParticleInstance, color), Format::Float32x4 },
+	{ "PARTICLE", 2, 0, offsetof(ParticleInstance, velRot), Format::Float32x4 },
+	{ "PARTICLE", 3, 0, offsetof(ParticleInstance, extra), Format::Float32x4 },
+	{ "NEXT", 0, 1, offsetof(ParticleInstance, posSize), Format::Float32x4 },
+	{ "NEXT", 1, 1, offsetof(ParticleInstance, color), Format::Float32x4 },
+	{ "NEXT", 2, 1, offsetof(ParticleInstance, velRot), Format::Float32x4 },
+	{ "NEXT", 3, 1, offsetof(ParticleInstance, extra), Format::Float32x4 },
+};
 /// A model's, and the particles'. A pass takes the ones it reads.
 const sfx::wgpu::VertexBuffer kMeshBuffers[] = { { sizeof(fx::ModelVertex) }, { sizeof(ParticleInstance), kPerInstance } };
 const sfx::wgpu::VertexAttribute kMeshAttributes[] = {
@@ -118,7 +130,7 @@ const sfx::wgpu::VertexAttribute kDecalAttributes[] = {
 
 /// The passes of fx_web.slang: the shaders a SceneDraw asks for, in
 /// SceneDraw::Shader's order, and what the renderer draws besides.
-enum PassId : uint8_t { Mesh, Body, Decal, Sprites, MeshParticles, Solid, Line, Fill, kPassCount };
+enum PassId : uint8_t { Mesh, Body, Decal, Sprites, Ribbons, MeshParticles, Solid, Line, Fill, kPassCount };
 static_assert(int(SceneDraw::Shader::MeshParticles) == MeshParticles);
 
 struct PassInfo {
@@ -132,6 +144,7 @@ const PassInfo kPasses[kPassCount] = {
 	{ "body", kMeshBuffers, kMeshAttributes, true },
 	{ "decal", kDecalBuffers, kDecalAttributes, true },
 	{ "particle", kSpriteBuffers, kSpriteAttributes, true },
+	{ "ribbon", kRibbonBuffers, kRibbonAttributes, true },
 	{ "particleMesh", kMeshBuffers, kMeshAttributes, true },
 	{ "solid", kMeshBuffers, kMeshAttributes, true },
 	{ "line", kLineBuffers, kLineAttributes, false },
@@ -161,7 +174,7 @@ struct SceneRenderer::Impl {
 	struct Draw {
 		wgpu::RenderPipeline pipeline;
 		PassId pass;
-		Model* model;	///< null for sprites
+		Model* model;	///< null for sprites and ribbons
 		const wgpu::BindGroup* texture;
 		const wgpu::BindGroup* maps;	///< decals: the surface maps
 		uint32_t push;	///< byte offset of its push slot
@@ -175,7 +188,7 @@ struct SceneRenderer::Impl {
 	std::array<Pass, kPassCount> passes;
 	wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid, fill;
 	wgpu::RenderPipeline solid;	///< a mesh's depth, in FluidRenderer's measuring pass
-	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, decalPipe, particlePipe, particleMeshPipe;
+	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, decalPipe, particlePipe, ribbonPipe, particleMeshPipe;
 	wgpu::Sampler sampler;
 	std::unique_ptr<Texture> white;
 
@@ -299,6 +312,7 @@ bool SceneRenderer::Impl::build(std::string& error)
 		// decals lie on what is there: they never write depth, cutout ones included
 		decalPipe[size_t(b)] = pipeline(Decal, b, false);
 		particlePipe[size_t(b)] = pipeline(Sprites, b, dw);
+		ribbonPipe[size_t(b)] = pipeline(Ribbons, b, dw);
 		particleMeshPipe[size_t(b)] = pipeline(MeshParticles, b, dw);
 	}
 	particleMeshSolid = pipeline(MeshParticles, int(BlendMode::Alpha), true);
@@ -421,6 +435,7 @@ const wgpu::RenderPipeline& SceneRenderer::Impl::pipelineFor(const SceneDraw& d)
 	case SceneDraw::Shader::Mesh: return d.blend < 0 ? meshOpaque : meshPipe[size_t(d.blend)];
 	case SceneDraw::Shader::Decal: return decalPipe[size_t(d.blend)];
 	case SceneDraw::Shader::Sprites: return particlePipe[size_t(d.blend)];
+	case SceneDraw::Shader::Ribbons: return ribbonPipe[size_t(d.blend)];
 	case SceneDraw::Shader::MeshParticles:
 		return d.depthWrite && BlendMode(d.blend) == BlendMode::Alpha ? particleMeshSolid : particleMeshPipe[size_t(d.blend)];
 	}
@@ -499,7 +514,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		d.firstInstance = s.firstInstance;
 		d.instances = s.instances;
 		d.hidesLiquid = hidesLiquid(s);
-		if (s.shader == SceneDraw::Shader::Sprites) {
+		if (s.shader == SceneDraw::Shader::Sprites || s.shader == SceneDraw::Shader::Ribbons) {
 			d.model = nullptr;
 			d.texture = &r.particleTexture(*s.texture, assets)->group;
 		} else {
@@ -649,9 +664,13 @@ void SceneRenderer::record()
 			bound.texture = d.texture;
 		}
 		if (d.maps) pass.SetBindGroup(kDecalMapGroup, *d.maps);
-		if (d.pass == Sprites) {
+		if (d.pass == Sprites || d.pass == Ribbons) {
 			pass.SetVertexBuffer(0, r.instances);
 			bound.model = nullptr;
+			if (d.pass == Ribbons) {
+				pass.SetVertexBuffer(1, r.instances, sizeof(ParticleInstance));
+				bound.perInstance = nullptr;
+			}
 			pass.Draw(6, d.instances, 0, d.firstInstance);
 			++m_drawCalls;
 			continue;
