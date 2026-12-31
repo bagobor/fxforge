@@ -453,7 +453,8 @@ void addStudyTools(std::vector<Tool>& list)
 		"calls, triangles, texture and model memory, fill (the area its sprites cover, 1 = the picture once) and overdraw "
 		"(most sprites over each other), each with mean, p95, max and the time of the largest, and the share of each "
 		"track. GPU numbers leave out the scene around the effect and hold for this machine only; gpuRelative divides "
-		"them by the empty scene's time (sceneGpuMs) and changes least between runs, so compare versions by it. Counts "
+		"them by the empty scene's time (sceneGpuMs) and changes least between runs, so compare versions by it. When "
+		"the effect glows, glowGpuMs is the part of gpuMs its glow takes. Counts "
 		"and fill are the same on every machine. With a budget the answer says what is over it.",
 		schemaOf(object({ kPathProperty,
 			R"("budget": { "type": "object", "description": "Limits. Times go by the 95th percentile, the rest by the largest.", "additionalProperties": false, "properties": {

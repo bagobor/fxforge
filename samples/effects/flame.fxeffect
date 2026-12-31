@@ -9,6 +9,11 @@
     0.026,
     0.03
   ],
+  "glow": {
+    "strength": 3.0,
+    "threshold": 0.8,
+    "radius": 0.5
+  },
   "tracks": [
     {
       "id": 1,

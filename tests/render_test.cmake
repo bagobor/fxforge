@@ -298,3 +298,32 @@ execute_process(COMMAND "${FXTOOL}" cost "${effect}" drawCalls 0 RESULT_VARIABLE
 if(NOT code EQUAL 1 OR NOT out MATCHES "OVER")
 	message(FATAL_ERROR "a cost over its limit exits with ${code}:\n${out}\n${err}")
 endif()
+
+# With a glow the picture is one of floats, which a subtract track could take
+# below black: the light drawn over it would then be missing. A glow too weak
+# to see changes nothing. The marks are a decal pair and a mesh pair.
+foreach(renderer vsd classic)
+	foreach(strength 0 0.001)
+		set(marks "")
+		set(id 1)
+		foreach(blend subtract additive)
+			string(APPEND marks ",{\"id\": ${id}, \"name\": \"${blend} mark\", \"type\": \"decal\", \"start\": 0, \"end\": 1, \"blend\": \"${blend}\",
+				\"transform\": {\"position\": [-1.2, 0, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1]},
+				\"tint\": [0.6, 0.5, 0.4, 1], \"data\": {\"texture\": \"dot\", \"size\": [2, 1, 2]}}")
+			math(EXPR id "${id} + 1")
+			string(APPEND marks ",{\"id\": ${id}, \"name\": \"${blend} orb\", \"type\": \"mesh\", \"start\": 0, \"end\": 1, \"blend\": \"${blend}\",
+				\"transform\": {\"position\": [1.2, 0.6, 0], \"rotation\": [0, 0, 0], \"scale\": [1, 1, 1]},
+				\"tint\": [0.6, 0.5, 0.4, 1], \"data\": {\"model\": \"${SOURCE_DIR}/samples/models/orb.glb\"}}")
+			math(EXPR id "${id} + 1")
+		endforeach()
+		string(SUBSTRING "${marks}" 1 -1 marks)
+		file(WRITE "${WORK_DIR}/dark_${strength}.fxeffect" "{\"format\": \"fxforge.effect\", \"version\": 1, \"duration\": 1, \"nextId\": 5,
+			\"glow\": {\"strength\": ${strength}, \"threshold\": 0.9, \"radius\": 0.3}, \"tracks\": [${marks}]}")
+		run("${FXPLAY}" "${WORK_DIR}/dark_${strength}.fxeffect" --headless --renderer ${renderer} --width 320 --height 180
+			--camera "0 0.3 0 5 20 35" --time 0.5 --screenshot "${WORK_DIR}/dark_${strength}.png")
+	endforeach()
+	run("${IMAGE_DIFF}" "${WORK_DIR}/dark_0.png" "${WORK_DIR}/dark_0.001.png")
+	if(out GREATER 40)
+		message(FATAL_ERROR "${renderer}: a glow makes what follows a subtract track darker: ${out} pixels differ")
+	endif()
+endforeach()

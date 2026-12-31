@@ -120,20 +120,7 @@ void Gpu::configure(uint32_t width, uint32_t height)
 	config.presentMode = wgpu::PresentMode::Fifo;
 	m_surface.Configure(&config);
 
-	auto target = [&](wgpu::TextureFormat format, const char* label, wgpu::Texture& tex, wgpu::TextureView& view) {
-		wgpu::TextureDescriptor td{};
-		td.label = label;
-		td.size = { width, height, 1 };
-		td.format = format;
-		td.usage = wgpu::TextureUsage::RenderAttachment;
-		td.sampleCount = kSamples;
-		tex = m_device.CreateTexture(&td);
-		view = tex.CreateView();
-	};
-	target(m_format, "msaa colour", m_color, m_colorView);
-	target(kDepthFormat, "msaa depth", m_depth, m_depthView);
-	m_backdrop = nullptr;
-	m_backdropView = nullptr;
+	m_frame.resize(m_device, m_format, { width, height });
 }
 
 bool Gpu::beginFrame(uint32_t width, uint32_t height, glm::vec3 clear)
@@ -145,27 +132,62 @@ bool Gpu::beginFrame(uint32_t width, uint32_t height, glm::vec3 clear)
 	if (st.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
 		st.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal)
 		return false;
-	m_canvas = st.texture.CreateView();
 	m_encoder = m_device.CreateCommandEncoder();
-	m_clear = clear;
-	m_split = false;
+	m_frame.begin(m_encoder, st.texture.CreateView(), clear);
 	return true;
 }
 
-void Gpu::openPass(bool first)
+void Gpu::endFrame()
+{
+	if (!m_encoder) return;
+	m_frame.end();
+	const wgpu::CommandBuffer commands = m_encoder.Finish();
+	m_queue.Submit(1, &commands);
+	m_encoder = nullptr;
+}
+
+void PassTarget::resize(const wgpu::Device& device, wgpu::TextureFormat format, glm::uvec2 size)
+{
+	if (m_color && format == m_format && size == m_size) return;
+	m_device = device;
+	m_format = format;
+	m_size = size;
+	auto target = [&](wgpu::TextureFormat f, const char* label) {
+		wgpu::TextureDescriptor td{};
+		td.label = label;
+		td.size = { size.x, size.y, 1 };
+		td.format = f;
+		td.usage = wgpu::TextureUsage::RenderAttachment;
+		td.sampleCount = kSamples;
+		return m_device.CreateTexture(&td).CreateView();
+	};
+	m_color = target(format, "msaa colour");
+	m_depth = target(kDepthFormat, "msaa depth");
+	m_backdropView = nullptr;
+}
+
+void PassTarget::begin(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& resolve, glm::vec3 clear)
+{
+	m_encoder = encoder;
+	m_resolve = resolve;
+	m_clear = clear;
+	m_split = false;
+}
+
+void PassTarget::open(bool first)
 {
 	// a pass that is split keeps its samples for the second half; else they
 	// are gone after the resolve, which phones do without touching memory
 	const wgpu::StoreOp keep = m_split ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
 	const wgpu::LoadOp load = first ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
 	wgpu::RenderPassColorAttachment color{};
-	color.view = m_colorView;
-	color.resolveTarget = m_split ? m_backdropView : m_canvas;
+	color.view = m_color;
+	color.resolveTarget = m_split ? m_backdropView : m_resolve;
 	color.loadOp = load;
 	color.storeOp = keep;
 	color.clearValue = { m_clear.r, m_clear.g, m_clear.b, 1.0 };
 	wgpu::RenderPassDepthStencilAttachment depth{};
-	depth.view = m_depthView;
+	depth.view = m_depth;
 	depth.depthLoadOp = load;
 	depth.depthStoreOp = keep;
 	depth.depthClearValue = 1.f;
@@ -176,45 +198,41 @@ void Gpu::openPass(bool first)
 	m_pass = m_encoder.BeginRenderPass(&rp);
 }
 
-const wgpu::RenderPassEncoder& Gpu::pass()
+const wgpu::RenderPassEncoder& PassTarget::pass()
 {
-	if (!m_pass && m_encoder) openPass(true);
+	if (!m_pass && m_encoder) open(true);
 	return m_pass;
 }
 
-void Gpu::keepBackdrop()
+void PassTarget::keepBackdrop()
 {
-	if (!m_backdrop) {
+	if (!m_backdropView) {
 		wgpu::TextureDescriptor td{};
 		td.label = "backdrop";
-		td.size = { m_width, m_height, 1 };
+		td.size = { m_size.x, m_size.y, 1 };
 		td.format = m_format;
 		td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
-		m_backdrop = m_device.CreateTexture(&td);
-		m_backdropView = m_backdrop.CreateView();
+		m_backdropView = m_device.CreateTexture(&td).CreateView();
 	}
 	m_split = true;
 }
 
-void Gpu::takeBackdrop()
+void PassTarget::takeBackdrop()
 {
 	if (!m_split) return;
 	pass().End();
 	m_split = false;
-	openPass(false);
+	open(false);
 }
 
-void Gpu::endFrame()
+void PassTarget::end()
 {
-	if (!m_encoder) return;
 	pass();
-	takeBackdrop();	// if nobody did: only the second half reaches the canvas
+	takeBackdrop();	// if nobody did: only the second half reaches the picture
 	m_pass.End();
 	m_pass = nullptr;
-	m_canvas = nullptr;
-	const wgpu::CommandBuffer commands = m_encoder.Finish();
-	m_queue.Submit(1, &commands);
 	m_encoder = nullptr;
+	m_resolve = nullptr;
 }
 
 } // namespace fx::web

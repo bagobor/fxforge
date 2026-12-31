@@ -591,6 +591,7 @@ namespace {
 			RibbonPoint p;
 			if (r.particleColor) p.color = em.colorOverLife.eval(trail.age);
 			if (r.particleSize) p.size = std::max(0.f, em.sizeOverLife.eval(trail.age) * trail.sizeScale);
+			p.id = trail.id;
 			p.pos = trail.head;
 			p.age = float(now - trail.headStep) * kParticleStep;
 			p.start = true;
@@ -708,7 +709,7 @@ void EffectPlayer::addRibbons(RenderList& out, const RibbonTrackData& r, const s
 			const float along = std::clamp(p.age / r.trail, 0.f, 1.f);
 			if (i > from) way += glm::distance(points[i - 1].pos, p.pos);
 			ParticleVisual v;
-			v.id = id + uint32_t(from);
+			v.id = p.id ? p.id : id + uint32_t(from);
 			v.pos = transformPoint(world, p.pos);
 			v.color = p.color * r.colorOverTrail.eval(along);
 			const float scale = p.side == glm::vec3(0.f) ? 1.f : glm::length(p.side);

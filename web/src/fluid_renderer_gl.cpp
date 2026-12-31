@@ -62,6 +62,7 @@ struct GlFluidRenderer::Impl {
 	GLuint solidFbo = 0, tileFbo = 0, sumFbo = 0, depthFbo = 0, mapFbo[2]{}, softenFbo[2]{};
 	// the picture behind the liquid, as big as the frame
 	GLuint backdrop = 0, backdropFbo = 0;
+	bool backdropFloats = false;	///< its format is the target's
 	glm::uvec2 backdropSize{ 0 }, frameSize{ 0 }, corner{ 0 };
 
 	~Impl()
@@ -197,13 +198,14 @@ bool GlFluidRenderer::Impl::createTargets(glm::uvec2 wanted)
 /// The frame so far, resolved: the scene's part of it.
 void GlFluidRenderer::Impl::takeBackdrop()
 {
-	if (backdropSize != frameSize) {
+	if (backdropSize != frameSize || backdropFloats != gl->floatTarget()) {
 		backdropSize = frameSize;
+		backdropFloats = gl->floatTarget();
 		if (!backdropFbo) glGenFramebuffers(1, &backdropFbo);
 		glDeleteTextures(1, &backdrop);
 		glGenTextures(1, &backdrop);
 		bindTexture(Backdrop, backdrop);
-		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, GLsizei(frameSize.x), GLsizei(frameSize.y));
+		glTexStorage2D(GL_TEXTURE_2D, 1, backdropFloats ? GL_RGBA16F : GL_RGBA8, GLsizei(frameSize.x), GLsizei(frameSize.y));
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

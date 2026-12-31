@@ -2,12 +2,14 @@
 
 #include "fluid_renderer.h"
 #include "fx_web_sfxpkg.h"
+#include "glow_renderer.h"
 
 #include <sfx/wgpu.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <functional>
 #include <optional>
 
 namespace fx::web {
@@ -26,13 +28,20 @@ bool writesDepth(BlendMode blend)
 	return blend == BlendMode::Cutout;
 }
 
-/// Colour blending for -1 (opaque) or a BlendMode, as Renderer3D's blendTarget().
+constexpr int kKeepHigher = fx::kBlendModeCount;	///< the higher of the two, for the floor pass
+
+/// Colour blending for -1 (opaque), a BlendMode or kKeepHigher, as Renderer3D's blendTarget().
 sfx::BlendTarget blendTarget(int blend)
 {
 	using F = sfx::BlendFactor;
 	sfx::BlendTarget t;
 	if (blend < 0 || BlendMode(blend) == BlendMode::Cutout) return t;
 	t.enable = 1;
+	if (blend == kKeepHigher) {
+		t.srcColor = t.dstColor = t.srcAlpha = t.dstAlpha = F::One;
+		t.colorOp = t.alphaOp = sfx::BlendOp::Max;
+		return t;
+	}
 	t.srcAlpha = F::One;
 	t.dstAlpha = F::OneMinusSrcAlpha;
 	switch (BlendMode(blend)) {
@@ -130,7 +139,7 @@ const sfx::wgpu::VertexAttribute kDecalAttributes[] = {
 
 /// The passes of fx_web.slang: the shaders a SceneDraw asks for, in
 /// SceneDraw::Shader's order, and what the renderer draws besides.
-enum PassId : uint8_t { Mesh, Body, Decal, Sprites, Ribbons, MeshParticles, Solid, Line, Fill, kPassCount };
+enum PassId : uint8_t { Mesh, Body, Decal, Sprites, Ribbons, MeshParticles, Solid, Line, Fill, Floor, kPassCount };
 static_assert(int(SceneDraw::Shader::MeshParticles) == MeshParticles);
 
 struct PassInfo {
@@ -149,6 +158,7 @@ const PassInfo kPasses[kPassCount] = {
 	{ "solid", kMeshBuffers, kMeshAttributes, true },
 	{ "line", kLineBuffers, kLineAttributes, false },
 	{ "fill", {}, {}, false },
+	{ "floor", {}, {}, false },
 };
 /// The groups a draw sets itself. The others hold the same for all of a pass.
 constexpr uint32_t kTextureGroup = 1, kDecalMapGroup = 2;
@@ -181,14 +191,22 @@ struct SceneRenderer::Impl {
 		uint32_t first, count;	///< index range (meshes), vertices (sprites)
 		int32_t baseVertex;
 		uint32_t firstInstance, instances;
-		bool hidesLiquid;
+		bool hidesLiquid, subtracts;
 	};
 	Gpu* gpu = nullptr;
 	std::optional<sfx::wgpu::Effect> effect;
 	std::array<Pass, kPassCount> passes;
-	wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid, fill;
+	/// What draws the scene into one kind of target.
+	struct Pipelines {
+		wgpu::RenderPipeline line, meshOpaque, body, particleMeshSolid;
+		std::array<wgpu::RenderPipeline, fx::kBlendModeCount> mesh, decal, particle, ribbon, particleMesh;
+	};
+	Pipelines onCanvas;
+	std::optional<Pipelines> onFloats;	///< made by the first effect that glows
+	const Pipelines* use = &onCanvas;	///< this frame's
+	wgpu::RenderPipeline fill;
+	wgpu::RenderPipeline floor;	///< raises what is below 0 to 0, in a target of floats
 	wgpu::RenderPipeline solid;	///< a mesh's depth, in FluidRenderer's measuring pass
-	std::array<wgpu::RenderPipeline, fx::kBlendModeCount> meshPipe, decalPipe, particlePipe, ribbonPipe, particleMeshPipe;
 	wgpu::Sampler sampler;
 	std::unique_ptr<Texture> white;
 
@@ -202,12 +220,15 @@ struct SceneRenderer::Impl {
 	uint64_t assetGeneration = 0;
 	ScenePlanner planner;
 	FluidRenderer fluid;
+	GlowRenderer glow;
+	PassTarget floats;	///< the scene's, when it glows
 
 	// the editor's viewport: a rect of the pass, filled with the background
 	uint32_t fillPush = 0;	///< the slot with its colour
 	bool inRect = false;
-	glm::uvec2 corner{ 0 }, size{ 0 };	///< the scene's part of the pass
-	glm::uvec2 passSize{ 0 };
+	glm::uvec2 corner{ 0 }, size{ 0 };	///< the scene's part of the frame
+	glm::uvec2 frameSize{ 0 };
+	bool glowing = false;	///< prepare() has drawn the scene, and its picture goes there
 
 	// this frame
 	ScenePlan plan;
@@ -218,7 +239,8 @@ struct SceneRenderer::Impl {
 	size_t surfaceDrawIndex = 0;	///< the liquid goes in before draws[surfaceDrawIndex]
 
 	bool build(std::string& error);
-	wgpu::RenderPipeline pipeline(PassId pass, int blend, bool depthWrite);
+	wgpu::RenderPipeline pipeline(PassId pass, int blend, bool depthWrite, wgpu::TextureFormat format);
+	Pipelines pipelines(wgpu::TextureFormat format);
 	void makeGroups();
 	void usePass(const wgpu::RenderPassEncoder& pass, PassId id) const;
 	void usePush(const wgpu::RenderPassEncoder& pass, PassId id, uint32_t offset) const;
@@ -229,7 +251,13 @@ struct SceneRenderer::Impl {
 	const wgpu::BindGroup& mapsOf(const fx::DecalDraw& d, fx::AssetCache& assets);
 	Model* model(const std::shared_ptr<const fx::Model>& m);
 	const wgpu::RenderPipeline& pipelineFor(const SceneDraw& d) const;
-	void measureLiquid();
+	void measureLiquid(PassTarget& target, glm::uvec2 at);
+	/// The scene in the target's pass, whose viewport is the scene's: how
+	/// many draws. `again` sets that up after the pass was split.
+	size_t drawScene(PassTarget& target, const std::function<void(const wgpu::RenderPassEncoder&)>& again);
+	/// Sets the frame's viewport and scissor to the scene's part of it.
+	void enterRect(const wgpu::RenderPassEncoder& pass) const;
+	void leaveRect(const wgpu::RenderPassEncoder& pass) const;
 };
 
 wgpu::Buffer SceneRenderer::Impl::buffer(size_t bytes, wgpu::BufferUsage usage, const char* label)
@@ -248,25 +276,43 @@ void SceneRenderer::Impl::ensure(wgpu::Buffer& buf, size_t& capacity, size_t byt
 	buf = buffer(capacity, usage, label);
 }
 
-wgpu::RenderPipeline SceneRenderer::Impl::pipeline(PassId id, int blend, bool depthWrite)
+wgpu::RenderPipeline SceneRenderer::Impl::pipeline(PassId id, int blend, bool depthWrite, wgpu::TextureFormat format)
 {
 	const PassInfo& info = kPasses[id];
 	sfx::StateOverride state;
 	state.targets[0] = blendTarget(blend);
 	state.depthWrite = depthWrite;
 	sfx::wgpu::PipelineDesc d;
-	const wgpu::TextureFormat canvas[] = { gpu->format() };
 	const wgpu::TextureFormat sums[] = { FluidRenderer::kSumFormat, FluidRenderer::kSumFormat };
 	static_assert(std::size(sums) == FluidRenderer::kSumTargets);
 	const bool measuring = id == Solid;
 	if (measuring) d.colorFormats = sums;
-	else d.colorFormats = canvas;
-	d.depthFormat = Gpu::kDepthFormat;
-	d.samples = measuring ? 1 : Gpu::kSamples;
+	else d.colorFormats = { &format, 1 };
+	d.depthFormat = PassTarget::kDepthFormat;
+	d.samples = measuring ? 1 : PassTarget::kSamples;
 	d.vertexBuffers = info.buffers;
 	d.vertexAttributes = info.attributes;
 	d.override = &state;
 	return effect->renderPipeline(*passes[id].rec, d);
+}
+
+SceneRenderer::Impl::Pipelines SceneRenderer::Impl::pipelines(wgpu::TextureFormat format)
+{
+	Pipelines p;
+	p.line = pipeline(Line, int(BlendMode::Alpha), false, format);
+	p.meshOpaque = pipeline(Mesh, -1, true, format);
+	p.body = pipeline(Body, -1, true, format);
+	for (int b = 0; b < fx::kBlendModeCount; ++b) {
+		const bool dw = writesDepth(BlendMode(b));
+		p.mesh[size_t(b)] = pipeline(Mesh, b, dw, format);
+		// decals lie on what is there: they never write depth, cutout ones included
+		p.decal[size_t(b)] = pipeline(Decal, b, false, format);
+		p.particle[size_t(b)] = pipeline(Sprites, b, dw, format);
+		p.ribbon[size_t(b)] = pipeline(Ribbons, b, dw, format);
+		p.particleMesh[size_t(b)] = pipeline(MeshParticles, b, dw, format);
+	}
+	p.particleMeshSolid = pipeline(MeshParticles, int(BlendMode::Alpha), true, format);
+	return p;
 }
 
 bool SceneRenderer::Impl::build(std::string& error)
@@ -301,21 +347,9 @@ bool SceneRenderer::Impl::build(std::string& error)
 	px.rgba = { 255, 255, 255, 255 };
 	white = texture(px, false);
 
-	line = pipeline(Line, int(BlendMode::Alpha), false);
-	meshOpaque = pipeline(Mesh, -1, true);
-	body = pipeline(Body, -1, true);
-	solid = pipeline(Solid, -1, true);
-	fill = pipeline(Fill, -1, false);
-	for (int b = 0; b < fx::kBlendModeCount; ++b) {
-		const bool dw = writesDepth(BlendMode(b));
-		meshPipe[size_t(b)] = pipeline(Mesh, b, dw);
-		// decals lie on what is there: they never write depth, cutout ones included
-		decalPipe[size_t(b)] = pipeline(Decal, b, false);
-		particlePipe[size_t(b)] = pipeline(Sprites, b, dw);
-		ribbonPipe[size_t(b)] = pipeline(Ribbons, b, dw);
-		particleMeshPipe[size_t(b)] = pipeline(MeshParticles, b, dw);
-	}
-	particleMeshSolid = pipeline(MeshParticles, int(BlendMode::Alpha), true);
+	onCanvas = pipelines(gpu->format());
+	solid = pipeline(Solid, -1, true, gpu->format());
+	fill = pipeline(Fill, -1, false, gpu->format());
 
 	camera = buffer(sizeof(CameraUBO), wgpu::BufferUsage::Uniform, "camera");
 	if (effect->error().empty()) return true;
@@ -431,15 +465,15 @@ SceneRenderer::Impl::Model* SceneRenderer::Impl::model(const std::shared_ptr<con
 const wgpu::RenderPipeline& SceneRenderer::Impl::pipelineFor(const SceneDraw& d) const
 {
 	switch (d.shader) {
-	case SceneDraw::Shader::Body: return body;
-	case SceneDraw::Shader::Mesh: return d.blend < 0 ? meshOpaque : meshPipe[size_t(d.blend)];
-	case SceneDraw::Shader::Decal: return decalPipe[size_t(d.blend)];
-	case SceneDraw::Shader::Sprites: return particlePipe[size_t(d.blend)];
-	case SceneDraw::Shader::Ribbons: return ribbonPipe[size_t(d.blend)];
+	case SceneDraw::Shader::Body: return use->body;
+	case SceneDraw::Shader::Mesh: return d.blend < 0 ? use->meshOpaque : use->mesh[size_t(d.blend)];
+	case SceneDraw::Shader::Decal: return use->decal[size_t(d.blend)];
+	case SceneDraw::Shader::Sprites: return use->particle[size_t(d.blend)];
+	case SceneDraw::Shader::Ribbons: return use->ribbon[size_t(d.blend)];
 	case SceneDraw::Shader::MeshParticles:
-		return d.depthWrite && BlendMode(d.blend) == BlendMode::Alpha ? particleMeshSolid : particleMeshPipe[size_t(d.blend)];
+		return d.depthWrite && BlendMode(d.blend) == BlendMode::Alpha ? use->particleMeshSolid : use->particleMesh[size_t(d.blend)];
 	}
-	return meshOpaque;
+	return use->meshOpaque;
 }
 
 SceneRenderer::SceneRenderer() : m_impl(std::make_unique<Impl>()) {}
@@ -455,20 +489,29 @@ bool SceneRenderer::init(Gpu& gpu, std::string& error)
 	return m_impl->build(error);
 }
 
-void SceneRenderer::prepare(const SceneFrame& frame)
+void SceneRenderer::prepare(const SceneFrame& asked)
 {
 	Impl& r = *m_impl;
+	SceneFrame frame = asked;
 	const fx::RenderList& list = *frame.list;
 	fx::AssetCache& assets = *frame.assets;
 	const wgpu::Queue& queue = r.gpu->queue();
 	r.draws.clear();
 	r.pushData.clear();
 	m_drawCalls = 0;
-	r.passSize = { frame.width, frame.height };
+	r.frameSize = { frame.width, frame.height };
 	r.inRect = frame.hasRect();
-	r.corner = r.inRect ? glm::min(glm::uvec2(glm::max(glm::ivec2(frame.rect), 0)), r.passSize) : glm::uvec2(0);
-	r.size = r.passSize - r.corner;
+	r.corner = r.inRect ? glm::min(glm::uvec2(glm::max(glm::ivec2(frame.rect), 0)), r.frameSize) : glm::uvec2(0);
+	r.size = r.frameSize - r.corner;
 	if (r.inRect) r.size = glm::min(r.size, glm::uvec2(frame.rect.z, frame.rect.w));
+	const bool room = r.size.x && r.size.y;
+	r.glowing = room && frame.glow.on() && r.glow.ready(*r.gpu, r.size);
+	if (!r.glowing) frame.glow = {};
+	if (r.glowing && !r.onFloats) {
+		r.onFloats = r.pipelines(GlowRenderer::kFormat);
+		r.floor = r.pipeline(Floor, kKeepHigher, false, GlowRenderer::kFormat);
+	}
+	r.use = r.glowing ? &*r.onFloats : &r.onCanvas;
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
@@ -514,6 +557,7 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 		d.firstInstance = s.firstInstance;
 		d.instances = s.instances;
 		d.hidesLiquid = hidesLiquid(s);
+		d.subtracts = s.blend == int(BlendMode::Subtract);
 		if (s.shader == SceneDraw::Shader::Sprites || s.shader == SceneDraw::Shader::Ribbons) {
 			d.model = nullptr;
 			d.texture = &r.particleTexture(*s.texture, assets)->group;
@@ -563,13 +607,27 @@ void SceneRenderer::prepare(const SceneFrame& frame)
 	}
 	queue.WriteBuffer(r.pushes, 0, r.pushData.data(), r.pushData.size());
 	if (r.groupsStale) r.makeGroups();
-	if (!plan.surface.empty() && r.size.x && r.size.y) r.measureLiquid();
+	if (!r.glowing) {
+		if (!plan.surface.empty() && room) r.measureLiquid(r.gpu->frame(), r.corner);
+		return;
+	}
+	// the whole scene in a picture of its own: record() has only to show it
+	r.floats.resize(r.gpu->device(), GlowRenderer::kFormat, r.size);
+	const wgpu::CommandEncoder encoder = r.gpu->device().CreateCommandEncoder();
+	r.floats.begin(encoder, r.glow.scene(), frame.background);
+	if (!plan.surface.empty()) r.measureLiquid(r.floats, glm::uvec2(0));
+	m_drawCalls = r.drawScene(r.floats, {});
+	r.floats.end();
+	r.glow.spread(encoder, frame.glow, r.corner);
+	const wgpu::CommandBuffer commands = encoder.Finish();
+	queue.Submit(1, &commands);
 }
 
-void SceneRenderer::Impl::measureLiquid()
+/// `at`: the scene's corner in the target.
+void SceneRenderer::Impl::measureLiquid(PassTarget& target, glm::uvec2 at)
 {
-	gpu->keepBackdrop();
-	fluid.measure(*gpu, plan, corner, size, instances, [&](const wgpu::RenderPassEncoder& pass) {
+	target.keepBackdrop();
+	fluid.measure(*gpu, plan, at, size, target.size(), instances, [&](const wgpu::RenderPassEncoder& pass) {
 		pass.SetPipeline(solid);
 		usePass(pass, Solid);
 		for (const Draw& d : draws) {
@@ -583,80 +641,107 @@ void SceneRenderer::Impl::measureLiquid()
 	});
 }
 
+void SceneRenderer::Impl::enterRect(const wgpu::RenderPassEncoder& pass) const
+{
+	pass.SetViewport(float(corner.x), float(corner.y), float(size.x), float(size.y), 0.f, 1.f);
+	pass.SetScissorRect(corner.x, corner.y, size.x, size.y);
+}
+
+void SceneRenderer::Impl::leaveRect(const wgpu::RenderPassEncoder& pass) const
+{
+	pass.SetViewport(0.f, 0.f, float(frameSize.x), float(frameSize.y), 0.f, 1.f);
+	pass.SetScissorRect(0, 0, frameSize.x, frameSize.y);
+}
+
 void SceneRenderer::record()
 {
 	Impl& r = *m_impl;
 	if (r.groupsStale || !r.size.x || !r.size.y) return;
-	// the frame's pass: another one behind the same reference after takeBackdrop()
-	const wgpu::RenderPassEncoder& pass = r.gpu->pass();
+	PassTarget& frame = r.gpu->frame();
 	// a viewport rect: draw only there, over the background, then give the
 	// rest of the pass back whole
-	auto enterRect = [&] {
-		pass.SetViewport(float(r.corner.x), float(r.corner.y), float(r.size.x), float(r.size.y), 0.f, 1.f);
-		pass.SetScissorRect(r.corner.x, r.corner.y, r.size.x, r.size.y);
-	};
-	if (r.inRect) {
-		enterRect();
-		pass.SetPipeline(r.fill);
-		r.usePass(pass, Fill);
-		r.usePush(pass, Fill, r.fillPush);
-		pass.Draw(3);
-	}
-	struct Restore {
-		const wgpu::RenderPassEncoder& pass;
-		glm::uvec2 size;
-		bool on;
-		~Restore()
-		{
-			if (!on) return;
-			pass.SetViewport(0.f, 0.f, float(size.x), float(size.y), 0.f, 1.f);
-			pass.SetScissorRect(0, 0, size.x, size.y);
+	if (r.inRect) r.enterRect(frame.pass());
+	if (r.glowing) {
+		r.glow.draw(frame.pass());
+	} else {
+		if (r.inRect) {
+			const wgpu::RenderPassEncoder& pass = frame.pass();
+			pass.SetPipeline(r.fill);
+			r.usePass(pass, Fill);
+			r.usePush(pass, Fill, r.fillPush);
+			pass.Draw(3);
 		}
-	} restore{ pass, r.passSize, r.inRect };
+		m_drawCalls = r.drawScene(frame, [&](const wgpu::RenderPassEncoder& pass) {
+			if (r.inRect) r.enterRect(pass);
+		});
+	}
+	if (r.inRect) r.leaveRect(frame.pass());
+}
+
+size_t SceneRenderer::Impl::drawScene(PassTarget& target, const std::function<void(const wgpu::RenderPassEncoder&)>& again)
+{
+	// another one behind the same reference after takeBackdrop()
+	const wgpu::RenderPassEncoder& pass = target.pass();
+	size_t drawCalls = 0;
 	// what is bound, so that a draw sets only what differs
 	struct Bound {
 		WGPURenderPipeline pipeline = nullptr;
 		PassId pass = kPassCount;
-		const Impl::Model* model = nullptr;
+		const Model* model = nullptr;
 		const wgpu::BindGroup* texture = nullptr;
 		const wgpu::Buffer* perInstance = nullptr;	///< the second vertex buffer
 		uint32_t push = UINT32_MAX;
 	} bound;
 
+	// A target of floats keeps what a subtract draw takes below 0, where the
+	// canvas stops: raise that before the next draw of another kind.
+	bool belowZero = false;
+	auto keepAboveZero = [&](bool subtracts) {
+		if (belowZero && !subtracts) {
+			pass.SetPipeline(floor);
+			pass.Draw(3);
+			++drawCalls;
+			bound = {};
+		}
+		belowZero = glowing && subtracts;
+	};
 	auto drawLines = [&] {
-		if (!r.lineCount) return;
-		pass.SetPipeline(r.line);
-		r.usePass(pass, Line);
-		pass.SetVertexBuffer(0, r.lines, 0, r.lineCount * sizeof(fx::LineVertex));
-		pass.Draw(r.lineCount);
-		++m_drawCalls;
+		if (!lineCount) return;
+		keepAboveZero(false);
+		pass.SetPipeline(use->line);
+		usePass(pass, Line);
+		pass.SetVertexBuffer(0, lines, 0, lineCount * sizeof(fx::LineVertex));
+		pass.Draw(lineCount);
+		++drawCalls;
 		bound = {};
 	};
 	auto drawSurface = [&] {
-		if (r.plan.surface.empty()) return;
-		r.gpu->takeBackdrop();
-		if (r.inRect) enterRect();
-		r.fluid.draw(pass);
-		++m_drawCalls;
+		if (plan.surface.empty()) return;
+		keepAboveZero(false);
+		target.takeBackdrop();
+		if (again) again(pass);
+		fluid.draw(target);
+		++drawCalls;
 		bound = {};
 	};
 
-	for (size_t i = 0; i < r.draws.size(); ++i) {
-		if (i == r.lineDrawIndex) drawLines();
-		if (i == r.surfaceDrawIndex) drawSurface();
-		const Impl::Draw& d = r.draws[i];
+	for (size_t i = 0; i < draws.size(); ++i) {
+		if (i == lineDrawIndex) drawLines();
+		if (i == surfaceDrawIndex) drawSurface();
+		const Draw& d = draws[i];
 		if (!d.instances) continue;
+		keepAboveZero(d.subtracts);
 		if (bound.pipeline != d.pipeline.Get()) {
 			pass.SetPipeline(d.pipeline);
 			bound.pipeline = d.pipeline.Get();
 		}
 		if (bound.pass != d.pass) {
-			r.usePass(pass, d.pass);
+			usePass(pass, d.pass);
 			bound.pass = d.pass;
 			bound.push = UINT32_MAX;	// each pass has a group of its own over the slots
 		}
 		if (bound.push != d.push) {
-			r.usePush(pass, d.pass, d.push);
+			usePush(pass, d.pass, d.push);
 			bound.push = d.push;
 		}
 		if (bound.texture != d.texture) {
@@ -665,14 +750,14 @@ void SceneRenderer::record()
 		}
 		if (d.maps) pass.SetBindGroup(kDecalMapGroup, *d.maps);
 		if (d.pass == Sprites || d.pass == Ribbons) {
-			pass.SetVertexBuffer(0, r.instances);
+			pass.SetVertexBuffer(0, instances);
 			bound.model = nullptr;
 			if (d.pass == Ribbons) {
-				pass.SetVertexBuffer(1, r.instances, sizeof(ParticleInstance));
+				pass.SetVertexBuffer(1, instances, sizeof(ParticleInstance));
 				bound.perInstance = nullptr;
 			}
 			pass.Draw(6, d.instances, 0, d.firstInstance);
-			++m_drawCalls;
+			++drawCalls;
 			continue;
 		}
 		if (bound.model != d.model) {
@@ -680,16 +765,18 @@ void SceneRenderer::record()
 			pass.SetIndexBuffer(d.model->indices, wgpu::IndexFormat::Uint32);
 			bound.model = d.model;
 		}
-		const wgpu::Buffer* perInstance = d.pass == MeshParticles ? &r.instances : d.pass == Decal ? &r.decals : nullptr;
+		const wgpu::Buffer* perInstance = d.pass == MeshParticles ? &instances : d.pass == Decal ? &decals : nullptr;
 		if (perInstance && bound.perInstance != perInstance) {
 			pass.SetVertexBuffer(1, *perInstance);
 			bound.perInstance = perInstance;
 		}
 		pass.DrawIndexed(d.count, d.instances, d.first, d.baseVertex, d.firstInstance);
-		++m_drawCalls;
+		++drawCalls;
 	}
-	if (r.lineDrawIndex >= r.draws.size()) drawLines();
-	if (r.surfaceDrawIndex >= r.draws.size()) drawSurface();
+	if (lineDrawIndex >= draws.size()) drawLines();
+	if (surfaceDrawIndex >= draws.size()) drawSurface();
+	keepAboveZero(false);
+	return drawCalls;
 }
 
 } // namespace fx::web

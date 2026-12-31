@@ -34,8 +34,13 @@ public:
 	uint32_t width() const { return m_width; }
 	uint32_t height() const { return m_height; }
 	int samples() const { return m_samples; }
-	/// The frame's multisampled target. Who binds another one binds this back.
-	GLuint target() const { return m_fbo; }
+	/// The multisampled target the scene is drawn in: the frame's, or the one
+	/// setTarget() names. Who binds another one binds this back.
+	GLuint target() const { return m_target ? m_target : m_fbo; }
+	/// Draws the scene into a target of 16-bit floats (GlGlowRenderer's) from
+	/// here on, or with 0 into the frame's again, and binds it.
+	void setTarget(GLuint fbo);
+	bool floatTarget() const { return m_target != 0; }
 	/// Turns a WebGL extension on; false when the browser hasn't got it.
 	bool extension(const char* name) const;
 
@@ -46,6 +51,7 @@ private:
 	int m_samples = 4;
 	uint32_t m_width = 0, m_height = 0;
 	GLuint m_fbo = 0, m_color = 0, m_depth = 0;
+	GLuint m_target = 0;	///< in place of m_fbo
 	int m_checkedFrames = 0, m_errorsLogged = 0;
 };
 
@@ -57,8 +63,8 @@ Gl& gl();
 GLuint glProgram(const char* label, const char* vs, const char* fs);
 
 /// A shader stage cooked from Slang: tools/wgsl2glsl writes these, into
-/// fx_gl_glsl.h and fluid_gl_glsl.h, with the names the GLSL has for what the
-/// Slang source declares.
+/// fx_gl_glsl.h, fluid_gl_glsl.h and glow_gl_glsl.h, with the names the GLSL
+/// has for what the Slang source declares.
 struct GlName {
 	const char* slang;
 	const char* glsl;

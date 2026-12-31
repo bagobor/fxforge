@@ -138,6 +138,9 @@ build/fxtool cost my.fxeffect particles 2000 fill 12
   `src/render/shaders/sim.slang` (GPU). Change both, constants included; `render_headless` compares them.
 - The liquid surface (`src/render/fluid_surface.*`, `fluid.slang`) is drawn by the browser player from the
   same `fluid.slang`, with WebGPU and with WebGL 2 (`FX_GL`: rows from the bottom, clip space from -1). Godot draws such a track's sprites. After a change to its look, check the sample with `surface` off too.
+- Glow (`Effect::glow`, `glow.slang`, `glow_levels.h`) is drawn by both desktop backends and both browser
+  ones. With `strength` 0 an effect must draw the same bytes as before: compare stills against `main` after a
+  change. Switching it on or off remakes pipelines, so do not do it every frame.
 - Browser editor (`web/editor.html`, target `fxedit`): `src/editor` built with
   `FXFORGE_NO_VULKAN`, so a change there that touches Vulkan, files or threads needs a guard
   and a `web/build.sh` run. `Module.ccall('fxedit_command', null, ['string'], ['play'])` runs
@@ -154,6 +157,7 @@ textures, models and sounds); the addon in `godot/addons/fxforge` plays it. The 
 `export-godot` command (the Godot button, Cmd+E) runs the same bake on the open effect. The bake is
 `src/core/godot_export.cpp`, its tests `tests/godot_export_test.cpp`.
 
+- `kGodotBundleVersion` and the addon's `BUNDLE_VERSION` change together. The addon reads its own version only.
 - After changing the bake or the addon, compare Godot with `fxplay` at the same times and
   camera (`fxplay --json` prints both; use `--renderer classic --no-grid`):
 

@@ -17,7 +17,7 @@ namespace {
 
 constexpr VkFormat kSumFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kMapFormat = VK_FORMAT_R32G32_SFLOAT;
-constexpr VkFormat kBackdropFormat = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkFormat kBackdropFormat = VK_FORMAT_R8G8B8A8_UNORM, kHdrBackdropFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kTileFormat = VK_FORMAT_R8_UNORM;
 
 const sfx::vk::VertexBinding kBindings[1] = { { uint32_t(GpuParticles::kInstanceSize), VK_VERTEX_INPUT_RATE_INSTANCE } };
@@ -256,9 +256,10 @@ void FluidSurface::destroyImage(Image& i)
 	i = {};
 }
 
-bool FluidSurface::createTargets(VkExtent2D extent)
+bool FluidSurface::createTargets(VkExtent2D extent, bool hdr)
 {
 	m_extent = extent;
+	m_hdr = hdr;
 	const fluid::Tiles tiles = fluid::tilesFor(extent.width, extent.height);
 	m_tiles = { tiles.across, tiles.down };
 	constexpr VkImageUsageFlags target = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -270,7 +271,7 @@ bool FluidSurface::createTargets(VkExtent2D extent)
 	if (!createImage(m_solid, extent, m_ctx->depthFormat(), VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 			VK_IMAGE_ASPECT_DEPTH_BIT)
 		|| !createImage(m_tileMap, m_tiles, kTileFormat, target, color)
-		|| !createImage(m_backdrop, extent, kBackdropFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, color))
+		|| !createImage(m_backdrop, extent, hdr ? kHdrBackdropFormat : kBackdropFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, color))
 		return false;
 	auto framebuffer = [&](VkRenderPass pass, std::initializer_list<VkImageView> views, VkExtent2D size, VkFramebuffer& out) {
 		VkFramebufferCreateInfo fci{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
@@ -352,13 +353,15 @@ bool FluidSurface::measure(VkCommandBuffer cmd, const View& view, std::span<cons
 	const std::function<void(VkCommandBuffer)>& solids)
 {
 	auto same = [&](VkExtent2D a) { return a.width == view.extent.width && a.height == view.extent.height; };
-	if (view.extent.width == 0 || view.extent.height == 0 || same(m_badExtent)) return false;
-	if (!same(m_extent)) {
+	if (view.extent.width == 0 || view.extent.height == 0) return false;
+	if (same(m_badExtent) && view.hdr == m_badHdr) return false;
+	if (!same(m_extent) || view.hdr != m_hdr) {
 		m_ctx->waitIdle();
 		destroyTargets();
-		if (!createTargets(view.extent)) {
+		if (!createTargets(view.extent, view.hdr)) {
 			destroyTargets();
-			m_badExtent = view.extent;	// not tried again until the size changes
+			m_badExtent = view.extent;	// not tried again until the size or the format changes
+			m_badHdr = view.hdr;
 			return false;
 		}
 		m_badExtent = {};

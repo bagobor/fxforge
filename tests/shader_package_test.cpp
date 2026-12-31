@@ -14,6 +14,7 @@
 #include "fluid_sfxpkg.h"
 #include "fx_sfxpkg.h"
 #include "fx_single_sfxpkg.h"
+#include "glow_sfxpkg.h"
 #include "sim_sfxpkg.h"
 
 namespace {
@@ -33,7 +34,7 @@ constexpr uint32_t kPushBytes = 128;
 
 void checkFx(const sfx::Package& pkg, bool multiview)
 {
-	for (const char* t : { "line", "mesh", "particle", "particleMesh", "meshShadow", "particleMeshShadow" }) {
+	for (const char* t : { "line", "mesh", "particle", "particleMesh", "ribbon", "decal", "light", "floor", "meshShadow", "particleMeshShadow" }) {
 		INFO(t);
 		CHECK(pkg.findPass(t));
 	}
@@ -91,5 +92,14 @@ TEST_CASE("sim.sfxpkg has every step of the particle solver")
 		REQUIRE(pass->pushConstantBlock != sfx::kNone);
 		// gpu_particles.cpp's Push
 		CHECK(pkg.blocks()[pass->pushConstantBlock].size[size_t(sfx::Target::SpirV)] == 16);
+	}
+}
+
+TEST_CASE("glow.sfxpkg has the passes GlowView draws")
+{
+	const sfx::Package pkg = load(glow_sfxpkg, glow_sfxpkg_size);
+	for (const char* t : { "under", "bright", "down", "up", "composite" }) {
+		INFO(t);
+		CHECK(pkg.findPass(t));
 	}
 }

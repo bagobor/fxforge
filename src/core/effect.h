@@ -477,12 +477,27 @@ struct Parameter {
 	bool operator==(const Parameter&) const = default;
 };
 
+/// Light that spills from the bright parts of the picture. With any strength
+/// the effect is drawn in HDR colour, so what overlaps past full brightness
+/// keeps adding up and glows the more; the picture then rolls off to what a
+/// screen can show. A strength of 0 draws in plain colour, which clips.
+struct Glow {
+	float strength = 0.f;	///< how much of the glow is added; 0 = off
+	float threshold = 0.8f;	///< display brightness from where a part glows; 1 is the screen's white
+	float radius = 0.5f;	///< how far it spreads: 0 a tight rim, 1 most of the picture
+
+	bool on() const { return strength > 0.f; }
+	bool operator==(const Glow&) const = default;
+};
+inline constexpr float kMaxGlowStrength = 10.f, kMaxGlowThreshold = 10.f;
+
 struct Effect {
 	std::string name = "Untitled";
 	float duration = 3.f;
 	bool loop = true;
 	float loopCrossfade = 0.f;	///< seconds the effect's end overlaps its start when it loops; 0 = start over
 	glm::vec3 previewBackground{ 0.07f, 0.075f, 0.09f };
+	Glow glow;
 	std::vector<Track> tracks;
 	std::vector<Stage> stages;	///< in start order; none = one plain timeline
 	std::vector<TrackGroup> groups;

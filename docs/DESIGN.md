@@ -30,7 +30,8 @@ library the editor uses.
 ## Effect model
 
 ```
-Effect { name, duration, loop, loopCrossfade, tracks[], stages[], parameters[] }
+Effect { name, duration, loop, loopCrossfade, glow: { strength, threshold, radius },
+         tracks[], stages[], parameters[] }
 Parameter { name, type (number | color), value, min, max | color,
          links: [{ track, property, mode (multiply | replace | add), from, to }] }
 Stage  { name, start, loop, crossfade }
@@ -57,7 +58,8 @@ of what it plays. When any track is soloed, only soloed tracks play.
 
 Stages are kept sorted by start. A stage runs to the next stage's start, or to the effect's end.
 The file stores them as an optional `stages` array, so effects without stages are unchanged.
-`crossfade` and `loopCrossfade` are written only when set; either is held to half its loop.
+`crossfade` and `loopCrossfade` are written only when set; either is held to half its loop. `glow` is
+written only when it differs from the default, which is off.
 
 ### Track kinds
 
@@ -313,6 +315,22 @@ makes the pipelines from it; the blend mode, depth write and topology of each pi
 (`MeshPush`) and particles (`ParticlePush`) share its 128 bytes and the shaders read either
 layout from it.
 
+An effect with `glow.strength` above 0 takes another way to the screen. `GlowView`
+(`glow_view.*`) has `Renderer3D` draw into an RGBA16F picture, over vsd's frame or the
+background, and `Renderer3DFrame::hdr` keeps the shaders from cutting colours off at 1. `glow.slang`
+then takes the light above the threshold at half size, halves it down a chain of levels, and
+blurs it back up, each level mixed with the coarser ones by a weight that `radius` sets
+(`glow_levels.h`, shared with the browser). The levels are counted from the picture's height, so a
+glow covers the same part of the picture at any size. The last pass puts the result in the
+view: `c + (1 - c) * (1 - exp(-light))` with `c` the picture held to 0..1. Colours that were in range stay as they
+were and the light only fills what is left up to white. A filmic curve over the whole picture was
+tried first and washed out the authored colours. With glow off none of these passes exist and the
+picture is byte for byte what it was. Turning it on or off remakes `Renderer3D`'s pipelines, as they draw
+in another render pass.
+
+The browser does the same with `web/src/glow_renderer.*` (WebGPU) and `glow_renderer_gl.*`
+(WebGL 2) from the same shader.
+
 The browser's WebGPU backend uses the same sources. `web/CMakeLists.txt` cooks `fx_web.slang` and
 `fluid.slang` to WGSL with `FX_WEB` defined, and `sfx::wgpu::Effect` makes the pipelines and bind
 groups from the packages. `fx_web.slang` includes `fx.slang` and adds what vsd-render draws
@@ -507,6 +525,21 @@ whatever the simulation gains later need no second implementation.
   Surface maps are cut the same way. `relief` and `roughness` have no field in Godot, so they go
   into the pixels, and a mirrored tile's normals have their red turned round. The glow curve is a
   list of its own beside the samples, so an older addon still reads the fifteen floats.
+- **Ribbons.** A ribbon is a texture of paths: a row block per frame, a column per point, with the
+  point's age, colour, width share and direction. A path's points stay where they are while the head
+  moves on, so two frames cannot be blended point by point. The addon draws the next recorded
+  frame, whose path reaches past the moment shown, and the shader cuts off what lies ahead of it and
+  what has grown too old. The recorded span is one frame longer than the trail for that reason. Ribbons
+  that follow particles wrap round a loop as their particles do; a ribbon on its own path gets an
+  intro of the first laps and one lap that repeats.
+- **Lights.** Ten floats a frame, with intensity, tint, envelope and flicker multiplied together.
+  The addon uses them twice: as Godot lights for the scene, and in a small texture that the lit
+  shaders add up with FX Forge's own falloff (`fx_lights_on`, a port of `lightsOn`).
+- **Parameters.** A recording cannot run the simulation again, so only links that act on
+  what a track shows stay live. The bake takes those links out of the effect before it plays it, records
+  the track without them, and writes each into the manifest as a slot (`tint`, `scale`, `size`,
+  `emissive`, `width`, `intensity`, `range`, `volume`) with its mode and range. The addon applies them
+  in the player's order. Every other link is baked at the saved value and named in a warning.
 - **The bundle.** `<name>.fxbaked`: the bytes `FXGD`, a version, the sizes of the two parts, a
   JSON manifest (tracks, stages, loop regions, events, where each array sits) and one block
   of half or full floats. Textures, models and sounds are files beside it. Times in the
@@ -523,5 +556,7 @@ whatever the simulation gains later need no second implementation.
   would, and raise it to 2.2 on the way out. One solid layer then matches exactly. Stacked
   additive layers cannot (a sum of powers is not the power of the sum), so those tracks use a
   lower power, `glow_gamma`, which is right for a glow over a dark grey and adjustable.
+  The Compatibility renderer blends display colours too, so there the shaders skip the power
+  and undo that renderer's own curve, which crushes dark colours (`fx_out`).
 - **Checking it.** `godot/demo/shot.gd` draws a baked effect at given times from fxplay's
   camera, by seeking or by playing, so its sheet sits beside fxplay's.

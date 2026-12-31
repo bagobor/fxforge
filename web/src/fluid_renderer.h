@@ -26,13 +26,13 @@ public:
 	~FluidRenderer();
 
 	/// Queues the work for the plan's surface, on its own, ahead of the
-	/// frame's. `corner` and `size`: the scene's pixels in the frame.
-	/// `solids` draws the depth of what can hide the liquid.
-	void measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, glm::uvec2 size, const wgpu::Buffer& instances,
-		const std::function<void(const wgpu::RenderPassEncoder&)>& solids);
-	/// The liquid measure() found, over what Gpu::backdrop() shows. The
-	/// viewport is the scene's.
-	void draw(const wgpu::RenderPassEncoder& pass);
+	/// frame's. `corner` and `size`: the scene's pixels in a target of
+	/// `frame` pixels. `solids` draws the depth of what can hide the liquid.
+	void measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, glm::uvec2 size, glm::uvec2 frame,
+		const wgpu::Buffer& instances, const std::function<void(const wgpu::RenderPassEncoder&)>& solids);
+	/// The liquid measure() found, over what the target's backdrop() shows,
+	/// in its pass. The viewport is the scene's.
+	void draw(PassTarget& target);
 
 private:
 	struct Impl;

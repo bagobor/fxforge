@@ -74,6 +74,7 @@ function(fxweb_cook name source)
 endfunction()
 fxweb_cook(fx_web fx_web.slang)
 fxweb_cook(fluid_web fluid.slang)
+fxweb_cook(glow_web glow.slang)
 
 # WebGL 2's: sfxc cooks the same sources with FX_GL, and tools/wgsl2glsl turns
 # that WGSL into the GLSL ES 3.00 of a header. It is Rust, for naga, and cargo
@@ -131,6 +132,7 @@ function(fxweb_cook_gl name source)
 endfunction()
 fxweb_cook_gl(fx_gl fx_web.slang)
 fxweb_cook_gl(fluid_gl fluid.slang)
+fxweb_cook_gl(glow_gl glow.slang)
 
 # one target makes them, so that fxweb and fxedit do not both cook
 add_custom_target(fxweb_shaders DEPENDS ${FXWEB_SHADER_HEADERS})
@@ -144,9 +146,11 @@ add_executable(fxweb
 	src/web_gpu.h src/web_gpu.cpp
 	src/scene_renderer.h src/scene_renderer.cpp
 	src/fluid_renderer.h src/fluid_renderer.cpp
+	src/glow_renderer.h src/glow_renderer.cpp
 	src/web_gl.h src/web_gl.cpp
 	src/scene_renderer_gl.h src/scene_renderer_gl.cpp
-	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp)
+	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp
+	src/glow_renderer_gl.h src/glow_renderer_gl.cpp)
 target_include_directories(fxweb PRIVATE src ${PROJECT_SOURCE_DIR}/src ${FXWEB_SHADER_OUT})
 target_link_libraries(fxweb PRIVATE fxcore sfx::wgpu)
 add_dependencies(fxweb fxweb_shaders)
@@ -191,10 +195,12 @@ add_executable(fxedit
 	src/gui_device.h src/gui_device.cpp
 	src/scene_renderer.h src/scene_renderer.cpp
 	src/fluid_renderer.h src/fluid_renderer.cpp
+	src/glow_renderer.h src/glow_renderer.cpp
 	src/web_gl.h src/web_gl.cpp
 	src/gui_device_gl.h src/gui_device_gl.cpp
 	src/scene_renderer_gl.h src/scene_renderer_gl.cpp
 	src/fluid_renderer_gl.h src/fluid_renderer_gl.cpp
+	src/glow_renderer_gl.h src/glow_renderer_gl.cpp
 	${FX_EDITOR_DIR}/editor_app.h ${FX_EDITOR_DIR}/editor_app.cpp
 	${FX_EDITOR_DIR}/editor_state.h ${FX_EDITOR_DIR}/editor_state.cpp
 	${FX_EDITOR_DIR}/live_commands.h ${FX_EDITOR_DIR}/live_commands.cpp

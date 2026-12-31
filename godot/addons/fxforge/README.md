@@ -2,7 +2,7 @@
 
 Plays effects baked by [FX Forge](../../../README.md) (`fxtool export-godot`). The effect was
 simulated when it was exported; this addon replays the recording. Pure GDScript and shaders,
-Godot 4 (tested with 4.7.1, Forward+). Decal tracks need the Forward+ or Mobile renderer:
+Godot 4 (tested with 4.7.1). Decal tracks need the Forward+ or Mobile renderer:
 Compatibility draws no decals.
 
 ## Use
@@ -86,8 +86,9 @@ add the loader itself, as in the editor the importer reads bundles.
 | `autoplay` | Play on entering the scene (default on) |
 | `speed` | Playback speed |
 | `tint` | Multiplies every colour; its alpha fades the whole effect and its sounds |
-| `glow_gamma` | 1 to 2.2, default 1.8. Additive, screen and subtract tracks: lower is brighter. 2.2 keeps one layer over black as authored. Decals ignore it. |
-| `light_direction` | Towards the key light of lit tracks. Effects bring FX Forge's lighting and take none from the scene. |
+| `glow_gamma` | 1 to 2.2, default 1.8. Additive, screen and subtract tracks: lower is brighter. 2.2 keeps one layer over black as authored. Decals ignore it, and so does the Compatibility renderer, which blends as FX Forge does. |
+| `light_energy` | How strongly the effect's light tracks light your scene, default 1. 0 adds no Godot lights; the effect's own lit tracks still get the light. |
+| `light_direction` | Towards the key light of lit tracks. Effects bring FX Forge's lighting and their own light tracks, and take none from the scene. |
 | `sounds`, `sound_bus` | Play the effect's sounds, and on which bus |
 | `preview`, `preview_time` | Play or scrub in the editor |
 
@@ -98,6 +99,9 @@ add the loader itself, as in the editor the importer reads bundles.
 | `next_stage()` | Leave a looping stage: playback goes on from the next stage. False when there is none. |
 | `seek_stage(index)` | Jump to a stage's start |
 | `advance(delta)` | Step by hand; `_process` calls it |
+| `set_parameter(name, value)` | Set a parameter: a number, held to its range, or a `Color`. False when the effect has none of that name or kind. |
+| `get_parameter(name)`, `get_parameter_names()` | The value now, null when there is none; the names |
+| `reset_parameters()` | Back to the values in the effect |
 | `get_time()`, `get_duration()`, `is_playing()` | |
 | `get_stage()`, `get_stage_count()`, `get_stage_name(index)` | |
 
@@ -110,16 +114,43 @@ add the loader itself, as in the editor the importer reads bundles.
 A stage marked as looping repeats until `next_stage()`; a loop's crossfade plays as in FX
 Forge. An effect that loops as a whole repeats until the node is freed or paused.
 
+## Parameters
+
+A game can change an effect while it plays:
+
+```gdscript
+fx.set_parameter("power", 0.4)
+fx.set_parameter("team", Color(1.0, 0.25, 0.1))
+```
+
+The effect is a recording, so a parameter reaches what a track shows: its tint, scale, particle
+size, emissive, ribbon width, light intensity and range, and volume. `fxtool export-godot` names the
+links it had to bake at their saved value, such as a number of sparks. Setting another `effect` clears
+the values.
+
+## Glow
+
+FX Forge's glow is not in the bundle. Turn on `glow_enabled` in your scene's `Environment`; the additive
+tracks then glow with the rest of the scene.
+
 ## Cost
 
 Each particle track is one `MultiMesh` draw with a texture lookup per vertex, whatever the
 particle count. During a crossfade, and while a loop's first laps fade into its repeating
 lap, a track draws twice. Nothing runs per particle on the CPU.
 
+A ribbon track is one mesh draw. A light track is one Godot light without shadows, or one for each
+lap during a crossfade.
+
+Mesh tracks draw their full models at any distance: the addon turns off the simplified ones Godot
+makes on import.
+
 ## The bundle
 
 `<name>.fxbaked` is `FXGD`, three little-endian `uint32` (version, JSON bytes, block bytes),
 a JSON manifest and a block of floats. The manifest's offsets count from the block's start.
+
+This addon reads version 2. Export an effect again if its bundle is version 1.
 
 - `stages`, `events`, `regions` (one per loop: `start`, `end`, `crossfade`, `period`, and
   `loopStart`, the seconds into the loop at which the repeating lap takes over).
@@ -137,6 +168,16 @@ a JSON manifest and a block of floats. The manifest's offsets count from the blo
     floats a frame (position, rotation as a quaternion, size, tint, index into `textures`).
     With surface maps also `normals`, `orms` and `emissions`, each as long as `textures`, and
     `emission`, the strength of the last (a number per frame).
+  - `ribbon`: `data`, `counts` (points per frame and lap), `texture`, `blade`, `metres`, `tiling`, `trail`,
+    `width`, `curves` (64 steps over the trail: colour, width, erosion), and per frame in `samples` the
+    tint and the texture's scroll. Clips as for `particles`. Texel `(1 + point, 4 * frame + k)` is, for
+    `k` 0 to 3: position and share of the width; colour; direction and metres from the head; age,
+    whether it is the last point, the lap, and its number from the head.
+  - `light`: `spot`, `cone`, `softness`, `samples`: ten floats a frame (position, direction, range,
+    colour times intensity).
   - `sound`: `file`, `pitch`, `loop`, `volume` (a float per frame).
+
+`parameters` lists the inputs that a game can set: `name`, `type`, the saved value and `links`, each with
+the `track`, a `slot` (what it acts on), a `mode` and, for a number, `from` and `to`.
 
 `src/core/godot_export.h` in the FX Forge repository is the reference.

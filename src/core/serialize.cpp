@@ -486,6 +486,8 @@ json toJson(const Effect& e)
 		{ "background", value(e.previewBackground) }, { "nextId", e.nextId }, { "tracks", tracks },
 	};
 	if (e.loopCrossfade > 0.f) out["loopCrossfade"] = e.loopCrossfade;
+	if (e.glow != Glow{})
+		out["glow"] = { { "strength", e.glow.strength }, { "threshold", e.glow.threshold }, { "radius", e.glow.radius } };
 	if (!e.stages.empty()) {
 		json stages = json::array();
 		for (const Stage& st : e.stages) {
@@ -548,6 +550,14 @@ bool fromJson(const json& j, Effect& out, std::string& error)
 	get(j, "background", e.previewBackground);
 	limit(e.duration, 0.05f, 600.f);
 	limit(e.loopCrossfade, 0.f, 600.f);
+	if (auto it = j.find("glow"); it != j.end() && it->is_object()) {
+		get(*it, "strength", e.glow.strength);
+		get(*it, "threshold", e.glow.threshold);
+		get(*it, "radius", e.glow.radius);
+		limit(e.glow.strength, 0.f, kMaxGlowStrength);
+		limit(e.glow.threshold, 0.f, kMaxGlowThreshold);
+		limit(e.glow.radius, 0.f, 1.f);
+	}
 	uint32_t maxId = 0;
 	if (auto it = j.find("tracks"); it != j.end() && it->is_array()) {
 		for (const json& jt : *it) {

@@ -916,9 +916,12 @@ def keys(*k):
 
 
 class EffectBuilder:
-    def __init__(self, name, duration, loop=True, background=(0.07, 0.075, 0.09)):
+    def __init__(self, name, duration, loop=True, background=(0.07, 0.075, 0.09), glow=0.0):
         self.e = {"format": "fxforge.effect", "version": 1, "name": name, "duration": duration, "loop": loop,
-                  "background": list(background), "tracks": []}
+                  "background": list(background)}
+        if glow > 0:
+            self.e["glow"] = {"strength": glow, "threshold": 0.8, "radius": 0.5}
+        self.e["tracks"] = []
 
     def track(self, kind, name, start, end, data, blend="additive", fade=(0, 0), weight=1.0, tint=(1, 1, 1, 1),
               position=(0, 0, 0), rotation=(0, 0, 0), scale=(1, 1, 1)):
@@ -981,7 +984,7 @@ def effects(dirpath):
     # 1. Arcane burst: frosted glass crystals rise, a shockwave and sparks, smoke, sound and events.
     # The crystals shrink away rather than fade: vsd draws glass only at full
     # alpha, so a fade would hand them to the classic renderer mid-effect.
-    e = EffectBuilder("Arcane burst", 3.0)
+    e = EffectBuilder("Arcane burst", 3.0, glow=3.0)
     e.track("mesh", "crystals", 0.0, 3.0,
             {"model": "../models/crystal.glb", "clipA": "spin", "clipB": "pulse", "clipBlend": 0.35,
              "speed": 1.0, "loop": True, "emissive": 1.6, "glass": 0.7, "frost": 0.35},
@@ -1061,7 +1064,7 @@ def effects(dirpath):
     e.save(os.path.join(dirpath, "tentacle_summon.fxeffect"))
 
     # 3. Fire fountain: dynamic flames next to their prebaked twin.
-    e = EffectBuilder("Fire fountain", 2.5)
+    e = EffectBuilder("Fire fountain", 2.5, glow=2.0)
     flame = emitter(rate=70, shape="cone", radius=0.12, coneAngle=14, speedMin=1.8, speedMax=3.0,
                     lifeMin=0.6, lifeMax=1.1, gravity=[0, 1.0, 0], drag=0.9, turbulence=2.5,
                     sizeOverLife=keys((0, 0.18, "smooth"), (0.3, 0.3, "smooth"), (1, 0.05)), sizeRandom=0.3,
@@ -1175,7 +1178,7 @@ def effects(dirpath):
     # up; smoke tracks come before the fire tracks so the fire draws over
     # them.
     D = 5.2
-    e = EffectBuilder("Fireball", D, loop=False, background=(0.045, 0.04, 0.045))
+    e = EffectBuilder("Fireball", D, loop=False, background=(0.045, 0.04, 0.045), glow=3.0)
     e.stage("cast start", 0.0)
     e.stage("casting", 0.6, loop=True, crossfade=0.3)
     e.stage("cast out", 1.6)
@@ -1602,7 +1605,7 @@ def effects(dirpath):
     # emitted as fits through the mouth, or it would burst there. Screen
     # blending lets sheets pile up from red through orange to yellow without
     # clipping to a flat white.
-    e = EffectBuilder("Flame", D, background=(0.03, 0.026, 0.03))
+    e = EffectBuilder("Flame", D, background=(0.03, 0.026, 0.03), glow=3.0)
     mouth = (0, 0.27, 0)
     # The orb swings through the fire and back, across the default view; a
     # shell of light on it turns to face the fire, and a little to the viewer.
@@ -1881,7 +1884,7 @@ def charged_strike(dirpath):
 
     Wisps wind into a core, each with a ribbon behind it; then it bursts, and
     what flies out trails light too."""
-    e = EffectBuilder("Charged strike", 3.6, background=(0.03, 0.034, 0.045))
+    e = EffectBuilder("Charged strike", 3.6, background=(0.03, 0.034, 0.045), glow=3.0)
     team = (0.16, 0.5, 1.0)
     core, hit = (0.0, 0.95, 0.0), 1.7
     e.track("mesh", "stone circle", 0.0, 3.6, {"model": "../models/stone_circle.glb"}, blend="alpha", position=(0, FLOOR, 0))
@@ -1957,7 +1960,7 @@ def sword_dance(dirpath):
     """12. Ribbons and lights: a sword cuts twice and comes down on the stone. Its edge
     sweeps a band, the sparks draw threads, and the blade lights what it passes."""
     D = 3.4
-    e = EffectBuilder("Sword dance", D, background=(0.035, 0.032, 0.045))
+    e = EffectBuilder("Sword dance", D, background=(0.035, 0.032, 0.045), glow=2.0)
     # when, the way the grip goes and the sword points: turn, tip, twist (degrees)
     poses = [(0.0, (0.0, 1.05, 0.1), (25, 0, 28)), (0.45, (0.05, 1.15, 0.0), (36, 0, 52)),
              (0.68, (0.0, 1.0, 0.15), (-190, 0, -24)), (1.0, (-0.05, 0.95, 0.1), (-200, 0, -30)),

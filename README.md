@@ -26,6 +26,8 @@ A game can **drive** tracks along paths it works out itself, such as a projectil
 
 An effect can have **parameters**, inputs that a game sets while it plays, such as the power of a hit or a team colour (`EffectPlayer::setParameter("power", 0.4f)`). See [Parameters](#parameters) below.
 
+An effect can **glow**: its bright parts shed light over what is next to them on the screen. See [Glow](#glow) below.
+
 Every track has a weight curve, fade in and fade out, and an animated transform. Tracks that draw also have a tint and a blend mode: alpha, additive, premultiplied, multiply, screen, subtract or cutout.
 
 It is written in C++20. Rendering uses Vulkan, and the UI uses [gamegui](https://github.com/bagobor/gamegui) with its Vulkan render device. The 3D viewport goes through a small renderer interface with two backends: [vsd-render](https://github.com/bagobor/vsd-render) (the default: lit, shadowed, tonemapped HDR) and fxforge's own forward renderer (`classic`).
@@ -176,6 +178,22 @@ Up to 16 lights act at once, the brightest ones when there are more. They cast n
 
 The `sword_dance` and `charged_strike` samples use both kinds of track.
 
+## Glow
+
+With glow on, FX Forge draws an effect in HDR colour, where stacked sparks and flames get brighter than white. The light above a threshold is blurred and added to the picture. In the editor, press **Effect settings** and set the values under **Glow**:
+
+| Property | What it does |
+|---|---|
+| `strength` | How much of the blurred light is added. 0, the default, turns glow off: the effect is then drawn as before, with colours cut off at white. |
+| `threshold` | The brightness from which a part glows. 1 is the screen's white. |
+| `radius` | How far the light spreads, from 0 to 1. |
+
+A track's colours, and its `emissive`, may go above 1. Those parts glow the more.
+
+The editor, `fxplay` and the browser player all draw it, and `fxtool cost` lists its share of the GPU time as `glowGpuMs`. In a browser with WebGL 2, glow needs float render targets (`EXT_color_buffer_float`). Without them the page draws the effect with no glow and says so in the console.
+
+Six samples glow: `arcane_burst`, `charged_strike`, `fire_fountain`, `fireball`, `flame` and `sword_dance`.
+
 ## Parameters
 
 A parameter is a number or a colour with a name. Its **links** say which properties of which tracks it acts on.
@@ -198,7 +216,7 @@ player.setParameter("team", glm::vec3(1.f, 0.25f, 0.1f));
 ./build/fxplay samples/effects/charged_strike.fxeffect --headless --sheet strike.png --set power=0.2 --set team=1,0.25,0.1
 ```
 
-The browser player shows a slider or a colour box for each one. The Godot export bakes an effect with the values that its parameters have in the file.
+The browser player shows a slider or a colour box for each one. In Godot a game sets those that change how a track looks or sounds (see [Effects in Godot](#effects-in-godot)).
 
 ## Build
 
@@ -537,6 +555,9 @@ A game that gets its bundles without Godot's editor (a project never opened ther
 | Particle tracks, baked caches | A float texture per track: one column per particle, four texels per frame (position and size, colour, velocity and rotation, tile and erosion) | One `MultiMesh` and one shader per track; the shader blends two frames |
 | Mesh particles | The same texture, with a rotation instead of a velocity | The model's meshes, instanced |
 | Mesh tracks | The model with its clips (and the blend between two) baked into one animation; the track's transform and tint per frame | The model's scene, an `AnimationPlayer` held at the right time |
+| Ribbon tracks | A float texture per track: per frame, the points of each path with their age, colour and width | One mesh and one shader per track |
+| Light tracks | Position, direction, range and colour per frame | An `OmniLight3D` or `SpotLight3D` that lights the scene, and the same light on the effect's own lit tracks |
+| Parameters | The tracks they act on, and by how much | `set_parameter(name, value)` |
 | Sounds | The file, and its volume per frame | `AudioStreamPlayer3D` |
 | Events | Name, payload and time | The `event` signal |
 | Stages, loops, crossfades | Their times; for each loop, its first laps and one lap that repeats | `FxEffect` keeps time as FX Forge's player does: `stage_changed`, `next_stage()`, `finished` |
@@ -564,8 +585,11 @@ Limits of the Godot export:
 - Screen blend is approximated (Godot has no such blend mode). Alpha sprites are not sorted back to front within a track.
 - Forces and colliders need no export: their work is in the recorded particles.
 - Decals become Godot `Decal` nodes, so they land on the game's own geometry, lit by the scene. Additive and screen decals are exported as emission; multiply, subtract, premultiplied and cutout become alpha, and erosion is left out (the export warns about both). The relief map becomes the decal's normal texture, the surface map its ORM texture and the glow map its emission, with `glow` as the energy; `depth` is left out, with a warning, and additive and screen decals take no maps. Unlit decals are lit by the scene like the rest, `on meshes` has no effect, and the effect's own meshes receive nothing (their shader is unshaded). `max slope` is soft in Godot: the decal fades with the tilt and is gone at a wall unless the limit is 90. Decals need the Forward+ or Mobile renderer (Compatibility draws none), and `FxEffect.glow_gamma` does not change them.
-- Ribbons and lights are left out, with a warning. Parameters are baked at their values in the file.
-- Tested with Godot 4.7.1 on macOS (Forward+).
+- Parameters act on what a track shows: tint, scale, size, emissive, ribbon width, light intensity and range, volume. One that acts on the simulation, such as the number of sparks, is baked at its value in the file, and the export says which.
+- A ribbon that follows a track the game drives shows its recorded path.
+- Godot's own falloff shapes the lights on the scene. The addon picks the closest curve it offers, so they come near FX Forge's and do not equal them. `FxEffect.light_energy` sets their strength, and 0 turns them off.
+- Glow is left out, with a warning. In Godot it belongs to the scene: turn it on in the `Environment`.
+- Tested with Godot 4.7.1 on macOS (Forward+, Mobile and Compatibility).
 
 ## For scripts and AI agents
 
@@ -584,7 +608,7 @@ Limits of the Godot export:
 | Path | Contents |
 |---|---|
 | `src/core` | `fxcore`, the runtime with no GPU dependency: effect model and JSON, curves, particle simulation, baking, glTF loading and skinning, player, audio, property reflection, effects as data for tools (`inspect.h`), the Godot export (`godot_export.h`), PNG, contact sheet and video writing (`video.h`), picture comparison (`picture.h`), what a frame costs (`cost.h`) |
-| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`, the particle solver's `sim.slang`, which `gpu_particles.h` runs, the liquid surface's `fluid.slang`, which `fluid_surface.h` runs) |
+| `src/render` | `fxrender`: Vulkan context, the viewport renderer interface (`viewport_renderer.h`), the vsd-render backend, the classic 3D renderer (meshes, particles, lines), and in `shaders/` its Slang shaders (`fx.slang`, the vsd backend's `blit.slang`, the particle solver's `sim.slang`, which `gpu_particles.h` runs, the liquid surface's `fluid.slang`, which `fluid_surface.h` runs, and `glow.slang`, which `glow_view.h` runs) |
 | `src/editor` | `fxforge`, the app: gamegui host, timeline, curve editor, inspector, viewport |
 | `src/player` | `fxplay`, the standalone player |
 | `web` | `fxweb` and `fxedit`, the player and the editor for the browser: their pages, build script and WebGPU / WebGL 2 renderer |
@@ -612,7 +636,7 @@ Limits of the Godot export:
 - Light tracks cast no shadows. They do not light glass drawn by vsd, or the liquid surface.
 - classic backend: meshes are drawn with simple lighting and no shadows.
 - Mesh textures come from glTF base colour textures only.
-- No HDR for effects: over-bright colours are compressed per mesh, and additive particles clip, in both backends. Under vsd they are drawn after its tonemap, in display colours, so they look as in classic.
+- Without [glow](#glow), over-bright colours are compressed per mesh and additive particles clip, in both backends. Under vsd they are drawn after its tonemap, in display colours, so they look as in classic. Glow comes from the effect's own draws: what vsd-render draws is cut off at white before it, so vsd's meshes and glass add to it up to white and no further.
 - gamegui's `Renderer::drawLine` treats its points as separate pairs and reads past the end for more than two points. The editor works around this by drawing polylines one segment at a time.
 
 ## License

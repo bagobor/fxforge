@@ -172,12 +172,15 @@ VertexLayout vertexLayout(std::string_view technique)
 	if (technique == "particle") return { kParticleBindings, kParticleAttributes };
 	if (technique == "ribbon") return { kRibbonBindings, kRibbonAttributes };
 	if (technique == "decal") return { kDecalBindings, kDecalAttributes };
+	if (technique == "floor") return {};
 	if (technique.starts_with("particleMesh")) return { kParticleMeshBindings, kParticleMeshAttributes };
 	return { kMeshBindings, kMeshAttributes };
 }
 
+constexpr int kKeepHigher = kBlendModeCount;	///< the higher of the two, for the floor pass
+
 /// Colour blending for `blend`: -2 depth only (no colour), -1 opaque, else an
-/// fx::BlendMode. The shaders write what each mode's factors expect.
+/// fx::BlendMode, or kKeepHigher. The shaders write what each mode's factors expect.
 sfx::BlendTarget blendTarget(int blend)
 {
 	using F = sfx::BlendFactor;
@@ -190,6 +193,11 @@ sfx::BlendTarget blendTarget(int blend)
 	if (blend < 0 || BlendMode(blend) == BlendMode::Cutout)
 		return t;
 	t.enable = 1;
+	if (blend == kKeepHigher) {
+		t.srcColor = t.dstColor = t.srcAlpha = t.dstAlpha = F::One;
+		t.colorOp = t.alphaOp = sfx::BlendOp::Max;
+		return t;
+	}
 	switch (BlendMode(blend)) {
 	case BlendMode::Alpha:
 		t.srcColor = F::SrcAlpha;
@@ -502,6 +510,7 @@ bool Renderer3D::createPipelines(std::string& error)
 		m_ribbonPipe[i] = makePipeline("ribbon", i, writesDepth(BlendMode(i)));
 	// what the effect's lights add to another renderer's meshes and ground
 	m_lightPipe = makePipeline("light", int(BlendMode::Screen), false);
+	m_floorPipe = makePipeline("floor", kKeepHigher, false);
 	// decals lie on what is there: they never write depth, cutout ones included
 	for (int i = 0; i < kBlendModeCount; ++i)
 		m_decalPipe[i] = makePipeline("decal", i, false);
@@ -525,12 +534,12 @@ bool Renderer3D::createPipelines(std::string& error)
 
 	bool ok = fluidOk && m_lineLayout && m_meshLayout && m_particleLayout && m_decalLayout
 		&& m_linePipe && m_meshOpaque && m_particleMeshSolid && m_meshDepth && m_groundDepth
-		&& m_lightPipe;
+		&& m_lightPipe && m_floorPipe;
 	for (int i = 0; i < kBlendModeCount; ++i)
 		ok = ok && m_meshPipe[i] && m_particlePipe[i] && m_ribbonPipe[i] && m_particleMeshPipe[i] && m_decalPipe[i];
 	if (!ok) {
 		error = "pipeline creation failed:";
-		for (const char* t : { "line", "mesh", "light", "decal", "particle", "ribbon", "particleMesh" })
+		for (const char* t : { "line", "mesh", "light", "decal", "particle", "ribbon", "particleMesh", "floor" })
 			if (!m_fxMain->pass(t))
 				error += std::string(" no technique '") + t + "' in the package;";
 		error += " " + m_fxMain->error();
@@ -542,7 +551,7 @@ bool Renderer3D::createPipelines(std::string& error)
 void Renderer3D::destroyPipelines()
 {
 	m_pipelinesOk = false;
-	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth, &m_lightPipe,
+	for (VkPipeline* p : { &m_linePipe, &m_meshOpaque, &m_particleMeshSolid, &m_meshDepth, &m_groundDepth, &m_lightPipe, &m_floorPipe,
 			&m_meshMeasure, &m_groundMeasure, &m_fluidPipe })
 		*p = VK_NULL_HANDLE;
 	for (int i = 0; i < kBlendModeCount; ++i)
@@ -834,7 +843,8 @@ void Renderer3D::prepare(const Renderer3DFrame& frame)
 	ubo.camRight = glm::vec4(view[0][0], view[1][0], view[2][0], 0.f);
 	ubo.camUp = glm::vec4(view[0][1], view[1][1], view[2][1], 0.f);
 	ubo.lightDir = glm::vec4(glm::normalize(frame.lightDir), 0.f);
-	ubo.sky = glm::vec4(frame.background, 0.f);
+	ubo.sky = glm::vec4(frame.background, frame.hdr ? 1.f : 0.f);
+	m_hdr = frame.hdr;
 	ubo.lights = lightBlock(list.lights);
 	std::memcpy(f.camera.mapped, &ubo, sizeof(ubo));
 
@@ -1131,6 +1141,7 @@ void Renderer3D::prepareSurface(const Renderer3DFrame& frame)
 	view.lightDir = frame.lightDir;
 	view.background = frame.background;
 	view.extent = frame.extent;
+	view.hdr = frame.hdr;
 	const bool measured = m_fluid->measure(m_ctx->cmd(), view, balls, [&](VkCommandBuffer cmd) {
 		drawGroundDepth(cmd, m_groundMeasure);
 		const FrameData& f = m_frames[m_frame];
@@ -1265,6 +1276,7 @@ void Renderer3D::recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const g
 	VkPipeline bound = VK_NULL_HANDLE;
 	const GpuModel* boundModel = nullptr;
 	auto drawMesh = [&](const MeshCmd& c) {
+		if (keepAboveZero(cmd, c.depthOnly || c.opaque ? BlendMode::Cutout : c.blend)) bound = VK_NULL_HANDLE;
 		VkPipeline p = c.depthOnly ? m_meshDepth
 			: c.opaque && c.blend != BlendMode::Cutout ? m_meshOpaque : m_meshPipe[int(c.blend)];
 		if (p != bound) {
@@ -1338,6 +1350,7 @@ void Renderer3D::recordBehind(VkCommandBuffer cmd, const VkRect2D& rect, const g
 			drawMesh(c);
 	}
 	for (const DecalCmd& d : m_decalCmds) {
+		keepAboveZero(cmd, d.blend);
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalPipe[int(d.blend)]);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 0, 1, &f.set, 0, nullptr);
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_decalLayout, 1, 1, &d.texture, 0, nullptr);
@@ -1414,6 +1427,7 @@ void Renderer3D::recordParticles(VkCommandBuffer cmd, size_t first, size_t last)
 			continue;
 		VkPipeline p = c.model ? m_particleMeshPipe[int(c.blend)] : m_particlePipe[int(c.blend)];
 		if (c.ribbon) p = m_ribbonPipe[int(c.blend)];
+		if (keepAboveZero(cmd, c.blend)) bound = VK_NULL_HANDLE;
 		if (p != bound || c.instances != boundInstances) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleLayout, 0, 1, &f.set, 0, nullptr);
@@ -1463,6 +1477,19 @@ void Renderer3D::recordParticles(VkCommandBuffer cmd, size_t first, size_t last)
 			++m_drawCalls;
 		}
 	}
+	keepAboveZero(cmd, BlendMode::Cutout);
+}
+
+bool Renderer3D::keepAboveZero(VkCommandBuffer cmd, BlendMode next)
+{
+	const bool raise = m_belowZero && next != BlendMode::Subtract;
+	m_belowZero = m_hdr && next == BlendMode::Subtract;
+	if (!raise)
+		return false;
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_floorPipe);
+	vkCmdDraw(cmd, 3, 1, 0, 0);
+	++m_drawCalls;
+	return true;
 }
 
 void Renderer3D::recordShadow(VkCommandBuffer cmd, uint32_t view, uint32_t viewCount,
