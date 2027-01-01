@@ -144,6 +144,27 @@ TEST_CASE("stages that start together are pulled apart")
 	CHECK(f.stages[0].start != f.stages[1].start);
 }
 
+TEST_CASE("glow is written only when set and loads within its limits")
+{
+	Effect e = sampleEffect();
+	CHECK_FALSE(e.glow.on());
+	CHECK(saveEffectString(e).find("\"glow\"") == std::string::npos);
+
+	e.glow = { 1.5f, 0.6f, 0.25f };
+	CHECK(e.glow.on());
+	Effect back;
+	std::string error;
+	REQUIRE(loadEffectString(saveEffectString(e), back, error));
+	CHECK(back.glow == e.glow);
+	CHECK(back == e);
+
+	REQUIRE(loadEffectString(R"({"format":"fxforge.effect","version":1,"duration":2,
+		"glow":{"strength":-4,"threshold":1e9,"radius":7}})", back, error));
+	CHECK(back.glow.strength == 0.f);
+	CHECK(back.glow.threshold == kMaxGlowThreshold);
+	CHECK(back.glow.radius == 1.f);
+}
+
 TEST_CASE("stages survive a round trip and load in order")
 {
 	Effect e = sampleEffect();

@@ -43,6 +43,7 @@ struct ViewportFrame {
 	/// Smooths jagged edges (meshes, lines, particles) in the finished picture:
 	/// FXAA in the vsd backend's blit. The classic backend ignores it.
 	bool fxaa = false;
+	Glow glow;	///< the effect's (Effect::glow)
 };
 
 class ViewportRenderer {

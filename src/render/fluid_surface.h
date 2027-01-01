@@ -41,6 +41,7 @@ public:
 		glm::vec3 lightDir{ 0.f, 1.f, 0.f };	///< towards the light
 		glm::vec3 background{ 0.f };			///< display colour, for what the liquid mirrors
 		VkExtent2D extent{};					///< of the viewport, in pixels
+		bool hdr = false;						///< the picture is R16G16B16A16_SFLOAT, not R8G8B8A8
 	};
 
 	FluidSurface();
@@ -61,7 +62,7 @@ public:
 	/// targets: the caller then draws sprites.
 	bool measure(VkCommandBuffer cmd, const View& view, std::span<const Balls> balls,
 		const std::function<void(VkCommandBuffer)>& solids);
-	/// Copies the picture so far, an R8G8B8A8 image of the view's size that is
+	/// Copies the picture so far, an image of the view's size and format that is
 	/// ready to be sampled, for the liquid to bend. Outside a render pass,
 	/// between measure() and draw(). Without it the liquid only tints.
 	void takeBackdrop(VkCommandBuffer cmd, VkImage image);
@@ -79,7 +80,7 @@ private:
 	enum Set { FromFirst, FromSecond, kSetCount };	///< by the depth map and the sums they read
 
 	bool createPasses(std::string& error);
-	bool createTargets(VkExtent2D extent);
+	bool createTargets(VkExtent2D extent, bool hdr);
 	void destroyTargets();
 	bool createImage(Image& out, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect);
 	void destroyImage(Image& i);
@@ -104,6 +105,7 @@ private:
 	Image m_color[2], m_look[2], m_solid, m_map[2], m_backdrop, m_tileMap;
 	VkFramebuffer m_tileTarget = VK_NULL_HANDLE, m_thicknessTarget = VK_NULL_HANDLE, m_depthTarget = VK_NULL_HANDLE, m_smoothTarget[2]{}, m_softenTarget[2]{};
 	VkExtent2D m_extent{}, m_badExtent{};
+	bool m_hdr = false, m_badHdr = false;	///< the backdrop's format
 	VkExtent2D m_tiles{};		///< how many across and down
 	View m_view;
 };

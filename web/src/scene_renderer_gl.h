@@ -4,7 +4,8 @@
 // ScenePlanner makes (scene_plan.h), drawn with the Slang SceneRenderer uses,
 // as GLSL (fx_gl_glsl.h, which the build makes with tools/wgsl2glsl). The two
 // should give the same picture. GlFluidRenderer does the liquid surfaces; where
-// it can't, their particles are sprites.
+// it can't, their particles are sprites. GlGlowRenderer does the glow; where it
+// can't, the effect is drawn without.
 
 #include "scene_plan.h"
 #include "web_gl.h"
@@ -21,7 +22,8 @@ public:
 
 	bool init(Gl& gl, std::string& error);
 
-	/// Uploads what the frame needs; before draw(), in the same frame.
+	/// Uploads what the frame needs; before draw(), in the same frame. An
+	/// effect that glows is drawn here, into a picture that draw() shows.
 	void prepare(const SceneFrame& frame);
 	/// Draws into the frame's target (Gl::beginFrame()).
 	void draw();

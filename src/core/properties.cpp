@@ -235,6 +235,10 @@ std::vector<Property> effectProperties(Effect& e)
 	bg.isColor = true;
 	bg.min = 0.f;
 	bg.max = 1.f;
+	b.section("Glow");
+	b.num("glow.strength", "strength", &e.glow.strength, 0.f, kMaxGlowStrength, 0.02f);
+	b.num("glow.threshold", "threshold", &e.glow.threshold, 0.f, kMaxGlowThreshold, 0.02f);
+	b.num("glow.radius", "radius", &e.glow.radius, 0.f, 1.f, 0.01f);
 	for (size_t i = 0; i < e.stages.size(); ++i) {
 		Stage& s = e.stages[i];
 		b.prefix = "stage" + std::to_string(i) + ".";

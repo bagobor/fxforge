@@ -40,7 +40,7 @@ struct CameraData
     float4 camRight;    // xyz
     float4 camUp;       // xyz
     float4 lightDir;    // xyz: towards the light
-    float4 sky;         // rgb: the display colour behind the effect, for what decals mirror
+    float4 sky;         // rgb: the display colour behind the effect, for what decals mirror; w: 1 when the target keeps what passes 1
 #ifdef FX_WEB
     // what fx_web.slang's body pass lights with, as vsd-render's globals
     float4 lightPos;    // xyz, w: intensity
@@ -206,14 +206,25 @@ float3 shade(float3 base, float3 n, float3 v, float specular, float3 world, floa
     return base * (0.25 + 0.2 * sky + 0.85 * diffuse + lightsOn(world, n, wrap)) + float3(spec);
 }
 
+// Whether the picture is of floats (render/glow_view.h): what passes 1 stays,
+// for the glow, and nothing clips a colour on its way into a blend.
+bool keepsBright() { return cam.sky.w > 0.5; }
+
 // Over-bright colours keep their hue (scaled back by the largest channel)
 // and only partly wash out to white, instead of clipping.
-float3 rolloff(float3 rgb)
+float3 belowOne(float3 rgb)
 {
     float peak = max(rgb.r, max(rgb.g, rgb.b));
     if (peak > 1.0)
         rgb = lerp(rgb / peak, float3(1.0), 0.3 * clamp((peak - 1.0) / 2.0, 0.0, 1.0));
     return rgb;
+}
+// A surface's colour. In a picture of floats it passes 1 by a third at most:
+// enough to glow, and little enough to keep its hue when the picture clips.
+float3 rolloff(float3 rgb)
+{
+    float over = max(rgb.r, max(rgb.g, rgb.b)) - 1.0;
+    return belowOne(rgb) * (keepsBright() ? 1.0 + saturate(over / 2.0) / 3.0 : 1.0);
 }
 
 // How much of a texel is left at an erosion of 0 (all) .. 1 (none): the
@@ -228,6 +239,13 @@ float eroded(float value, float erosion, float edge)
 // The colour a fragment writes for its blend mode's fixed-function setup.
 float4 blendOutput(float4 c, int mode)
 {
+    if (keepsBright()) {
+        // what an 8-bit target does by itself, where the blend needs it: an
+        // alpha over 1 and those modes would turn the picture behind negative.
+        // Subtract still can: the floor pass follows it.
+        c.a = saturate(c.a);
+        if (mode == BLEND_MULTIPLY || mode == BLEND_SCREEN || mode == BLEND_SUBTRACT) c.rgb = saturate(c.rgb);
+    }
     if (mode == BLEND_PREMULTIPLIED || mode == BLEND_SCREEN)
         return float4(c.rgb * c.a, c.a);
     if (mode == BLEND_CUTOUT)
@@ -416,7 +434,7 @@ float4 lightFS(MeshOut i) : SV_Target
     }
     float3 base = toDisplay(baseTex.Sample(i.uv).rgb * meshEmissive().rgb) * meshColor().rgb;
     float3 c = base * lightsOn(i.world, n, 0.0);
-    return float4(rolloff(c), 1.0);
+    return float4(belowOne(c), 1.0);  // for a screen blend
 }
 #endif
 
@@ -1062,3 +1080,26 @@ float4 shadowFS(ShadowOut i) : SV_Target
     return float4(clamp(length(i.world - light.xyz) / light.w, 0.0, 1.0), 0.0, 0.0, 0.0);
 }
 #endif
+
+// ---------------------------------------------------------------- floor
+//
+// An 8-bit target stops at black under a subtract draw; one of floats goes on
+// below it, and what is drawn next would have to fill that up first. This
+// raises the picture to 0 again, by a max blend that the renderers set.
+
+[shader("vertex")]
+[Pass("floor")]
+float4 floorVS(uint vertex : SV_VulkanVertexID) : SV_Position
+{
+    // one triangle over the viewport, in front of everything
+    return float4(vertex == 1 ? 3.0 : -1.0, vertex == 2 ? 3.0 : -1.0, 0.0, 1.0);
+}
+
+[shader("fragment")]
+[Pass("floor")]
+[Depth(DepthTest.Always, false)]
+[Cull(CullMode.None)]
+float4 floorFS() : SV_Target
+{
+    return float4(0.0);
+}

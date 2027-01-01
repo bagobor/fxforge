@@ -23,6 +23,22 @@
 //   loop     one lap's worth of particles, each followed until it dies and
 //            wrapped round, so the lap repeats without a seam
 //
+// A ribbon is a texture too: a row a frame with the points of its paths, four
+// texels each (position and the path's share of the width; colour; direction
+// and metres from the head; age as a share of the recorded span, last point, lap
+// and the point's number from the head, counted from 1). The
+// points stay where they are while the ribbon moves on, so the shader draws
+// the next frame's and cuts them at the time in between. A loop's `intro` runs
+// until the ribbon repeats, `loop` is the lap after it, and `laps` is a later
+// lap of an effect that loops with no crossfade.
+//
+// Lights, meshes, decals and sounds are samples over their clip.
+//
+// A parameter keeps the links the addon can act on, each on a `slot` of a
+// track: tint, scale, size, emissive, width, intensity, range or volume. The
+// track's data holds what the parameter acts on, without its value. Links to
+// anything else are baked in at the saved value.
+//
 // The bundle's layout (little-endian):
 //   "FXGD", u32 version, u32 JSON bytes, u32 block bytes, JSON, block.
 // Offsets in the manifest count from the start of the block.
@@ -38,7 +54,7 @@
 
 namespace fx {
 
-inline constexpr uint32_t kGodotBundleVersion = 1;
+inline constexpr uint32_t kGodotBundleVersion = 2;
 
 struct GodotExportOptions {
 	/// Frames kept per second. The simulation steps at 60, so 30 and 60 keep

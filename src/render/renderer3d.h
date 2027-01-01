@@ -77,6 +77,7 @@ struct Renderer3DFrame {
 	glm::vec3 groundColor{ 0.f };	///< that ground's linear colour, for the effect's lights on it
 	VkExtent2D extent{};	///< of the rectangle record() gets, for a liquid's own targets
 	glm::vec3 background{ 0.f };	///< display colour, for what a liquid mirrors
+	bool hdr = false;		///< the target is R16G16B16A16_SFLOAT and keeps what passes 1 (GlowView)
 };
 
 class Renderer3D {
@@ -222,6 +223,11 @@ private:
 	void drawGroundDepth(VkCommandBuffer cmd, VkPipeline pipeline);
 	/// The particle draws from `first` up to `last`.
 	void recordParticles(VkCommandBuffer cmd, size_t first, size_t last);
+	/// Call before each draw that blends by `next`: a target of floats keeps
+	/// what a subtract draw takes below 0, where an 8-bit one stops. Cutout
+	/// stands for a draw that covers, and for the end of a pass. True if it
+	/// drew, so that the next draw has everything to bind again.
+	bool keepAboveZero(VkCommandBuffer cmd, BlendMode next);
 	GpuTexture* makeTexture(const ModelImage& img, bool srgb);
 	GpuTexture* particleTexture(const std::string& name, AssetCache& assets);
 	/// The set holding a decal's relief, surface and glow maps, white for none.
@@ -258,6 +264,7 @@ private:
 	VkPipeline m_ribbonPipe[kBlendModeCount]{};
 	VkPipeline m_decalPipe[kBlendModeCount]{};
 	VkPipeline m_lightPipe = VK_NULL_HANDLE;
+	VkPipeline m_floorPipe = VK_NULL_HANDLE;	///< raises what is below 0 to 0, see keepAboveZero()
 	VkPipeline m_particleMeshPipe[kBlendModeCount]{};
 	VkPipeline m_particleMeshSolid = VK_NULL_HANDLE;	///< Alpha mesh particles that cover what is behind them: writes depth
 	VkPipeline m_meshDepth = VK_NULL_HANDLE, m_groundDepth = VK_NULL_HANDLE;	///< depth only, no colour
@@ -297,6 +304,8 @@ private:
 	uint32_t m_groundCount = 0;	///< depth-only ground vertices, after the lines
 	uint32_t m_frame = 0;
 	size_t m_drawCalls = 0;
+	bool m_hdr = false;	///< the target is one of floats
+	bool m_belowZero = false;	///< a subtract draw has left it so, perhaps
 };
 
 } // namespace fx

@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "blit_sfxpkg.h"
+#include "render/glow_view.h"
 
 #include <sfx/vk.h>
 
@@ -163,6 +164,8 @@ private:
 	/// Renderer3D straight into the window, as the classic backend: what is
 	/// left when vsd could not build.
 	void fallBack();
+	/// Where Renderer3D draws this frame: `pass`, or for a glowing effect GlowView's.
+	Renderer3DTarget sceneTarget(VkRenderPass pass) const;
 	vsd::Config config() const;
 
 	vk::Context* m_ctx = nullptr;
@@ -200,6 +203,8 @@ private:
 	bool m_fxaaOn = false;	///< this frame's ViewportFrame::fxaa
 	bool m_drawn = false;	///< prepare() recorded a vsd frame into m_targets[m_frame]
 	bool m_direct = false;	///< prepare() set Renderer3D up to draw into the window
+	GlowView m_glow;
+	bool m_glowing = false;	///< this frame
 	uint32_t m_frame = 0;
 	size_t m_vsdDraws = 0;
 };
@@ -770,10 +775,8 @@ bool VsdViewportRenderer::hook()
 	// Effects draw after vsd's frame, in display colours as the classic
 	// backend draws them in the window, so they look the same; vsd's
 	// tonemap would dim and flatten them.
-	Renderer3DTarget r3d;
-	r3d.renderPass = m_effectsPass;
 	std::string error;
-	if (!m_r3d.setTarget(r3d, error)) {
+	if (!m_r3d.setTarget(sceneTarget(m_effectsPass), error)) {
 		std::cerr << "fxforge: " << error << "\n";
 		return false;
 	}
@@ -798,15 +801,21 @@ bool VsdViewportRenderer::hook()
 	return true;
 }
 
+Renderer3DTarget VsdViewportRenderer::sceneTarget(VkRenderPass pass) const
+{
+	if (m_glowing) return m_glow.target();
+	Renderer3DTarget t;
+	t.renderPass = pass;
+	return t;
+}
+
 void VsdViewportRenderer::fallBack()
 {
 	m_renderer.reset();
 	m_failed = true;
-	Renderer3DTarget window;
-	window.renderPass = m_ctx->renderPass();
 	std::string error;
 	// On failure Renderer3D draws nothing until a later setTarget() works.
-	if (!m_r3d.setTarget(window, error))
+	if (!m_r3d.setTarget(sceneTarget(m_ctx->renderPass()), error))
 		std::cerr << "fxforge: " << error << "\n";
 	m_r3d.setShadowTarget(Renderer3DShadowTarget{}, error);
 }
@@ -822,6 +831,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	const VkExtent2D extent = frame.rect.extent;
 	if (extent.width == 0 || extent.height == 0 || !m_device)
 		return;
+	m_glowing = m_glow.start(*m_ctx, frame.glow, extent);
 
 	// What vsd draws this frame, by slot.
 	const RenderList& list = *frame.list;
@@ -892,7 +902,11 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		m_ctx->waitIdle();
 		build(wanted, preload, extent);
 	}
-	if (!m_renderer || !targets) {
+	m_direct = !m_renderer || !targets;
+	const Renderer3DTarget target = sceneTarget(m_direct ? m_ctx->renderPass() : m_effectsPass);
+	std::string error;
+	if (target != m_r3d.target() && !m_r3d.setTarget(target, error)) std::cerr << "fxforge: " << error << "\n";
+	if (m_direct) {
 		// vsd could not build: Renderer3D draws everything into the window.
 		Renderer3DFrame f;
 		f.list = frame.list;
@@ -903,8 +917,9 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		f.extent = extent;
 		f.background = frame.background;
 		f.grid = frame.grid ? GridLines::Full : GridLines::None;
+		f.hdr = m_glowing;
 		m_r3d.prepare(f);
-		m_direct = true;
+		if (m_glowing) m_glow.draw(m_ctx->cmd(), m_r3d, VK_NULL_HANDLE, m_background);
 		return;
 	}
 
@@ -962,6 +977,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	// vsd's ground is one-sided: seen from below it hides nothing.
 	f.groundDepth = frame.grid && camera.position().y > 0.f ? kGroundHalf : 0.f;
 	f.groundColor = kGroundColor;
+	f.hdr = m_glowing;
 	m_r3d.prepare(f);
 
 	vsd::FrameContext fc;
@@ -982,6 +998,7 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 	}
 	if (m_drawn) {
 		const Target& t = m_targets[m_frame];
+		if (m_glowing) m_glow.draw(m_ctx->cmd(), m_r3d, t.unorm, m_background);
 		VkClearValue clears[2]{};
 		clears[1].depthStencil = { 1.f, 0 };
 		VkRenderPassBeginInfo rpbi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
@@ -992,8 +1009,9 @@ void VsdViewportRenderer::prepare(const ViewportFrame& frame)
 		rpbi.pClearValues = clears;
 		vkCmdBeginRenderPass(m_ctx->cmd(), &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 		const VkRect2D all{ { 0, 0 }, m_extent };
-		m_r3d.recordBehind(m_ctx->cmd(), all, nullptr);
-		if (m_r3d.wantsBackdrop()) {
+		if (m_glowing) m_glow.composite(m_ctx->cmd(), m_effectsPass, all);
+		else m_r3d.recordBehind(m_ctx->cmd(), all, nullptr);
+		if (!m_glowing && m_r3d.wantsBackdrop()) {
 			vkCmdEndRenderPass(m_ctx->cmd());
 			m_r3d.takeBackdrop(m_ctx->cmd(), t.image);
 			rpbi.renderPass = m_effectsFrontPass;
@@ -1009,7 +1027,8 @@ void VsdViewportRenderer::record(VkCommandBuffer cmd)
 	if (m_rect.extent.width == 0 || m_rect.extent.height == 0)
 		return;
 	if (m_direct) {
-		m_r3d.record(cmd, m_rect, &m_background);
+		if (m_glowing) m_glow.composite(cmd, m_ctx->renderPass(), m_rect);
+		else m_r3d.record(cmd, m_rect, &m_background);
 		return;
 	}
 	if (!m_drawn) {
@@ -1040,6 +1059,7 @@ void VsdViewportRenderer::shutdown()
 	m_opaqueImages.clear();
 	m_slots.clear();
 	m_r3d.shutdown();
+	m_glow.shutdown();
 	const VkDevice dev = m_ctx->device().device;
 	destroyTargets();
 	if (m_effectsPass) vkDestroyRenderPass(dev, m_effectsPass, nullptr);

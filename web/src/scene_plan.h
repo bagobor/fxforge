@@ -34,6 +34,7 @@ struct SceneFrame {
 	/// without it, as far as it goes, so it does not count as a mesh to them.
 	const fx::Model* ground = nullptr;
 	glm::vec3 background{ 0.f };	///< display colour behind the scene
+	fx::Glow glow;	///< the effect's; renderers that can't draw it leave it out
 	uint32_t width = 0, height = 0;	///< the pass's pixels
 	/// Where in the pass the scene goes, in pixels from its top left: x, y,
 	/// width, height. Zero width or height: the whole pass. A rect is
@@ -54,7 +55,7 @@ struct SceneFrame {
 struct CameraUBO {
 	glm::mat4 viewProj;	///< clip space y-up, depth 0..1
 	glm::vec4 camPos, camRight, camUp, lightDir;
-	glm::vec4 sky;	///< rgb: the display colour behind the effect, for what decals mirror
+	glm::vec4 sky;	///< rgb: the display colour behind the effect, for what decals mirror; w: 1 when the target keeps what passes 1
 	glm::vec4 lightPos, lightColor, ambient, fog;	///< the bodies' lighting
 	fx::LightBlock lights;
 };

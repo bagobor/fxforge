@@ -248,6 +248,7 @@ void WebPlayer::frame()
 	sf.lines = m_showGrid ? &m_grid : nullptr;
 	sf.ground = m_showGrid ? m_ground.get() : nullptr;
 	sf.background = background;
+	sf.glow = m_effect.glow;
 	sf.width = m_backend->width();
 	sf.height = m_backend->height();
 	m_backend->prepareScene(sf);

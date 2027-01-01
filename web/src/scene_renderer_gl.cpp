@@ -2,6 +2,7 @@
 
 #include "fluid_renderer_gl.h"
 #include "fx_gl_glsl.h"
+#include "glow_renderer_gl.h"
 
 #include <algorithm>
 #include <array>
@@ -185,7 +186,8 @@ struct GlSceneRenderer::Impl {
 	// the editor's viewport: a rect of the frame, cleared to the background
 	bool inRect = false;
 	glm::ivec2 corner{ 0 }, size{ 0 };	///< the scene's part of the frame, from the bottom left
-	glm::uvec2 passSize{ 0 };
+	glm::uvec2 frameSize{ 0 };
+	fx::Glow glow;	///< on: prepare() has drawn the scene, and its picture goes there
 	glm::vec3 background{ 0.f };
 	struct Texture {
 		GLuint tex = 0;
@@ -215,8 +217,10 @@ struct GlSceneRenderer::Impl {
 	Gl* gl = nullptr;
 	// programs
 	GLuint line = 0, mesh = 0, body = 0, decal = 0, sprites = 0, ribbons = 0, meshParticles = 0;
+	GLuint floor = 0;	///< raises what is below 0 to 0, in a target of floats
 	GLuint solid = 0;	///< a mesh's depth, for GlFluidRenderer; built with the first liquid
 	GLuint vaoLine = 0, vaoMesh = 0, vaoDecal = 0, vaoSprites = 0, vaoRibbons = 0, vaoMeshParticles = 0;
+	GLuint vaoNone = 0;	///< no attributes: a triangle by its vertex numbers
 	GLuint camera = 0, pushes = 0, instances = 0, decals = 0, lines = 0, joints = 0;
 	std::vector<uint8_t> pushData;
 	int jointRows = 0;
@@ -228,6 +232,7 @@ struct GlSceneRenderer::Impl {
 	uint64_t assetGeneration = 0;
 	ScenePlanner planner;
 	GlFluidRenderer fluid;
+	GlGlowRenderer glows;
 
 	// this frame
 	ScenePlan plan;
@@ -244,7 +249,7 @@ struct GlSceneRenderer::Impl {
 		// without a context (WebGL 2 missing) there is nothing to delete, and
 		// a GL call would throw from this destructor
 		if (vaoLine) {
-			const GLuint vaos[] = { vaoLine, vaoMesh, vaoDecal, vaoSprites, vaoRibbons, vaoMeshParticles };
+			const GLuint vaos[] = { vaoLine, vaoMesh, vaoDecal, vaoSprites, vaoRibbons, vaoMeshParticles, vaoNone };
 			glDeleteVertexArrays(GLsizei(std::size(vaos)), vaos);
 		}
 		if (camera) {
@@ -252,7 +257,7 @@ struct GlSceneRenderer::Impl {
 			glDeleteBuffers(GLsizei(std::size(buffers)), buffers);
 		}
 		if (joints) glDeleteTextures(1, &joints);
-		for (GLuint p : { line, mesh, body, decal, sprites, ribbons, meshParticles, solid })
+		for (GLuint p : { line, mesh, body, decal, sprites, ribbons, meshParticles, floor, solid })
 			if (p) glDeleteProgram(p);
 	}
 
@@ -266,7 +271,10 @@ struct GlSceneRenderer::Impl {
 	void bindShared() const;
 	void setPush(const SceneDraw& s) const;
 	void drawMesh(const Draw& d) const;
-	void measureLiquid();
+	/// `at`: the scene's corner in the Gl's target, of `target` pixels.
+	void measureLiquid(glm::ivec2 at, glm::uvec2 target);
+	/// The scene in the bound target, whose viewport is the scene's: how many draws.
+	size_t drawScene();
 };
 
 bool GlSceneRenderer::Impl::build(std::string& error)
@@ -280,7 +288,8 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 		|| !program(body, "body", glsl::bodyVS, glsl::bodyFS) || !program(decal, "decal", glsl::decalVS, glsl::decalFS)
 		|| !program(sprites, "sprites", glsl::particleVS, glsl::particleFS)
 		|| !program(ribbons, "ribbons", glsl::ribbonVS, glsl::ribbonFS)
-		|| !program(meshParticles, "mesh particles", glsl::particleMeshVS, glsl::particleMeshFS))
+		|| !program(meshParticles, "mesh particles", glsl::particleMeshVS, glsl::particleMeshFS)
+		|| !program(floor, "floor", glsl::floorVS, glsl::floorFS))
 		return false;
 
 	glGenBuffers(1, &camera);
@@ -291,7 +300,7 @@ bool GlSceneRenderer::Impl::build(std::string& error)
 
 	// vertex arrays: which attributes each kind of draw reads, and which
 	// advance per instance; the pointers are set per draw
-	for (GLuint* v : { &vaoLine, &vaoMesh, &vaoDecal, &vaoSprites, &vaoRibbons, &vaoMeshParticles }) glGenVertexArrays(1, v);
+	for (GLuint* v : { &vaoLine, &vaoMesh, &vaoDecal, &vaoSprites, &vaoRibbons, &vaoMeshParticles, &vaoNone }) glGenVertexArrays(1, v);
 	glBindVertexArray(vaoLine);
 	glEnableVertexAttribArray(kLinePos);
 	glEnableVertexAttribArray(kLineColor);
@@ -413,19 +422,23 @@ bool GlSceneRenderer::init(Gl& gl, std::string& error)
 	return m_impl->build(error);
 }
 
-void GlSceneRenderer::prepare(const SceneFrame& frame)
+void GlSceneRenderer::prepare(const SceneFrame& asked)
 {
 	Impl& r = *m_impl;
+	SceneFrame frame = asked;
 	const fx::RenderList& list = *frame.list;
 	fx::AssetCache& assets = *frame.assets;
 	r.draws.clear();
 	m_drawCalls = 0;
-	r.passSize = { frame.width, frame.height };
+	r.frameSize = { frame.width, frame.height };
 	// GL counts rows from the bottom
 	r.inRect = frame.hasRect();
 	r.corner = r.inRect ? glm::ivec2(frame.rect.x, int(frame.height) - frame.rect.y - frame.rect.w) : glm::ivec2(0);
-	r.size = r.inRect ? glm::ivec2(frame.rect.z, frame.rect.w) : glm::ivec2(r.passSize);
+	r.size = r.inRect ? glm::ivec2(frame.rect.z, frame.rect.w) : glm::ivec2(r.frameSize);
 	r.background = frame.background;
+	const bool room = r.size.x > 0 && r.size.y > 0;
+	if (frame.glow.on() && !(room && r.glows.ready(*r.gl, r.size))) frame.glow = {};
+	r.glow = frame.glow;
 
 	if (assets.generation() != r.assetGeneration) {
 		r.particleTextures.clear();
@@ -503,7 +516,15 @@ void GlSceneRenderer::prepare(const SceneFrame& frame)
 		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(r.lineCount * sizeof(fx::LineVertex)), frame.lines->data(), GL_STREAM_DRAW);
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	if (!plan.surface.empty()) r.measureLiquid();
+	if (!r.glow.on()) {
+		if (!plan.surface.empty()) r.measureLiquid(r.corner, r.frameSize);
+		return;
+	}
+	// the whole scene in a picture of its own: draw() has only to show it
+	r.glows.begin(frame.background);
+	if (!plan.surface.empty()) r.measureLiquid(glm::ivec2(0), r.size);
+	m_drawCalls = r.drawScene();
+	r.glows.spread(r.glow);
 }
 
 /// Whether liquid surfaces can be drawn in this frame's size.
@@ -536,9 +557,9 @@ void GlSceneRenderer::Impl::drawMesh(const Draw& d) const
 	glDrawElements(GL_TRIANGLES, GLsizei(d.s->count), GL_UNSIGNED_INT, offset(size_t(d.s->first) * 4));
 }
 
-void GlSceneRenderer::Impl::measureLiquid()
+void GlSceneRenderer::Impl::measureLiquid(glm::ivec2 at, glm::uvec2 target)
 {
-	fluid.measure(plan, corner, passSize, instances, [&] {
+	fluid.measure(plan, at, target, instances, [&] {
 		bindShared();
 		glUseProgram(solid);
 		for (const Draw& d : draws) {
@@ -572,11 +593,18 @@ void GlSceneRenderer::draw()
 			glViewport(0, 0, GLsizei(size.x), GLsizei(size.y));
 			glDisable(GL_SCISSOR_TEST);
 		}
-	} restore{ r.passSize, r.inRect };
+	} restore{ r.frameSize, r.inRect };
+	if (r.glow.on()) r.glows.draw(r.glow, r.corner);
+	else m_drawCalls = r.drawScene();
+}
+
+size_t GlSceneRenderer::Impl::drawScene()
+{
+	size_t drawCalls = 0;
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LEQUAL);
 	glDisable(GL_CULL_FACE);
-	r.bindShared();
+	bindShared();
 
 	GLuint boundProgram = 0, boundTexture = 0;
 	auto use = [&](GLuint p) {
@@ -591,54 +619,74 @@ void GlSceneRenderer::draw()
 			boundTexture = t;
 		}
 	};
+	// A target of floats keeps what a subtract draw takes below 0, where the
+	// canvas stops: raise that before the next draw of another kind.
+	bool belowZero = false;
+	auto keepAboveZero = [&](bool subtracts) {
+		if (belowZero && !subtracts) {
+			use(floor);
+			glEnable(GL_BLEND);
+			glBlendEquation(GL_MAX);
+			glDepthMask(GL_FALSE);
+			glDepthFunc(GL_ALWAYS);
+			glBindVertexArray(vaoNone);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+			glDepthFunc(GL_LEQUAL);
+			++drawCalls;
+		}
+		belowZero = glow.on() && subtracts;
+	};
 	auto drawLines = [&] {
-		if (!r.lineCount) return;
-		use(r.line);
+		if (!lineCount) return;
+		keepAboveZero(false);
+		use(line);
 		applyBlend(int(BlendMode::Alpha));
 		glDepthMask(GL_FALSE);
-		glBindVertexArray(r.vaoLine);
-		glBindBuffer(GL_ARRAY_BUFFER, r.lines);
+		glBindVertexArray(vaoLine);
+		glBindBuffer(GL_ARRAY_BUFFER, lines);
 		glVertexAttribPointer(kLinePos, 3, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, pos)));
 		glVertexAttribPointer(kLineColor, 4, GL_FLOAT, GL_FALSE, sizeof(fx::LineVertex), offset(offsetof(fx::LineVertex, color)));
-		glDrawArrays(GL_LINES, 0, GLsizei(r.lineCount));
-		++m_drawCalls;
+		glDrawArrays(GL_LINES, 0, GLsizei(lineCount));
+		++drawCalls;
 	};
 	auto drawSurface = [&] {
-		if (r.plan.surface.empty()) return;
+		if (plan.surface.empty()) return;
+		keepAboveZero(false);
 		applyBlend(int(BlendMode::Premultiplied));
 		glDepthMask(GL_FALSE);
-		r.fluid.draw();
+		fluid.draw();
 		boundProgram = 0;
-		++m_drawCalls;
+		++drawCalls;
 	};
 
-	for (size_t i = 0; i < r.draws.size(); ++i) {
-		if (i == r.lineDrawIndex) drawLines();
-		if (i == r.surfaceDrawIndex) drawSurface();
-		const Impl::Draw& d = r.draws[i];
+	for (size_t i = 0; i < draws.size(); ++i) {
+		if (i == lineDrawIndex) drawLines();
+		if (i == surfaceDrawIndex) drawSurface();
+		const Draw& d = draws[i];
 		const SceneDraw& s = *d.s;
 		if (!s.instances) continue;
-		use(r.programFor(s));
+		keepAboveZero(s.blend == int(BlendMode::Subtract));
+		use(programFor(s));
 		applyBlend(s.blend);
 		glDepthMask(s.depthWrite ? GL_TRUE : GL_FALSE);
-		r.setPush(s);
+		setPush(s);
 		bindTexture(d.texture);
 		switch (s.shader) {
 		case SceneDraw::Shader::Sprites:
-			glBindVertexArray(r.vaoSprites);
-			setInstanceAttribs(kSpriteInstance, r.instances, s.firstInstance);
+			glBindVertexArray(vaoSprites);
+			setInstanceAttribs(kSpriteInstance, instances, s.firstInstance);
 			glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(s.count), GLsizei(s.instances));
 			break;
 		case SceneDraw::Shader::Ribbons:
-			glBindVertexArray(r.vaoRibbons);
-			setInstanceAttribs(kRibbonInstance, r.instances, s.firstInstance);
-			setInstanceAttribs(kRibbonNext, r.instances, s.firstInstance + 1);
+			glBindVertexArray(vaoRibbons);
+			setInstanceAttribs(kRibbonInstance, instances, s.firstInstance);
+			setInstanceAttribs(kRibbonNext, instances, s.firstInstance + 1);
 			glDrawArraysInstanced(GL_TRIANGLES, 0, GLsizei(s.count), GLsizei(s.instances));
 			break;
 		case SceneDraw::Shader::MeshParticles:
-			glBindVertexArray(r.vaoMeshParticles);
+			glBindVertexArray(vaoMeshParticles);
 			setAttribs(kParticleMeshAttribs, d.model->vertices, s.baseVertex);
-			setInstanceAttribs(kMeshInstance, r.instances, s.firstInstance);
+			setInstanceAttribs(kMeshInstance, instances, s.firstInstance);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
 			glDrawElementsInstanced(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4),
 				GLsizei(s.instances));
@@ -649,25 +697,27 @@ void GlSceneRenderer::draw()
 				glBindTexture(GL_TEXTURE_2D, d.maps[i]);
 			}
 			glActiveTexture(GL_TEXTURE0);
-			glBindVertexArray(r.vaoDecal);
+			glBindVertexArray(vaoDecal);
 			setAttribs(kDecalMeshAttribs, d.model->vertices, s.baseVertex);
-			setInstanceAttribs(kDecalInstance, r.decals, s.decalBlock);
+			setInstanceAttribs(kDecalInstance, decals, s.decalBlock);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d.model->indices);
 			glDrawElementsInstanced(GL_TRIANGLES, GLsizei(s.count), GL_UNSIGNED_INT, offset(size_t(s.first) * 4), 1);
 			break;
 		case SceneDraw::Shader::Mesh:
 		case SceneDraw::Shader::Body:
-			r.drawMesh(d);
+			drawMesh(d);
 			break;
 		}
-		++m_drawCalls;
+		++drawCalls;
 	}
-	if (r.lineDrawIndex >= r.draws.size()) drawLines();
-	if (r.surfaceDrawIndex >= r.draws.size()) drawSurface();
+	if (lineDrawIndex >= draws.size()) drawLines();
+	if (surfaceDrawIndex >= draws.size()) drawSurface();
+	keepAboveZero(false);
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glDepthMask(GL_TRUE);
+	return drawCalls;
 }
 
 } // namespace fx::web

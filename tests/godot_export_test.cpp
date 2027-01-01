@@ -420,25 +420,381 @@ TEST_CASE("a bundle reads back as it was written")
 	CHECK_FALSE(readGodotBundle((dir / "textures" / "dot.png").string(), manifest, block, error));
 }
 
-TEST_CASE("a parameter's saved value is baked in, once")
+namespace {
+
+/// A ribbon as the addon's shader puts it together from a recorded frame.
+struct BakedRibbon {
+	std::vector<ParticleVisual> points;	///< size: the width there; erosion: the age in seconds
+};
+
+/// The ribbons of a row, cut where the shader cuts them: at the trail's end,
+/// and at the head when the row lies `back` seconds ahead.
+std::vector<BakedRibbon> ribbonsAt(const json& t, const std::vector<uint8_t>& block, int row, int lap, float back = 0.f)
 {
-	Effect plain = sparks();
-	plain.tracks[0].tint = ColorCurve(glm::vec4(0.5f, 0.25f, 1.f, 1.f));
-	Effect withParameter = sparks();
-	withParameter.tracks[0].tint = ColorCurve(glm::vec4(1.f));
+	const float span = t["span"], trail = t["trail"];
+	auto at = [&](int point) {
+		ParticleVisual v;
+		const glm::vec4 a = godotTexel(t, block, point + 1, row * 4), d = godotTexel(t, block, point + 1, row * 4 + 2),
+			e = godotTexel(t, block, point + 1, row * 4 + 3);
+		v.pos = glm::vec3(a);
+		v.size = a.w * t["width"].get<float>();
+		v.color = godotTexel(t, block, point + 1, row * 4 + 1);
+		v.rotation = d.w;
+		v.erosion = e.x * span - back;
+		v.frame = e.y;
+		return std::pair(v, e);
+	};
+	std::vector<BakedRibbon> out;
+	bool open = false;
+	for (int i = 0; i + 1 < t["points"].get<int>(); ++i) {
+		const auto [a, ea] = at(i);
+		const auto [b, eb] = at(i + 1);
+		if (ea.w < 0.5f || ea.z != float(lap)) continue;
+		if (ea.y > 0.5f) {
+			open = false;
+			continue;
+		}
+		if (!(b.erosion > 0.f) || !(a.erosion < trail)) continue;
+		const float gap = std::max(b.erosion - a.erosion, 1e-6f);
+		auto between = [&, a = a, b = b](float k) {
+			ParticleVisual v = a;
+			v.pos = glm::mix(a.pos, b.pos, k);
+			v.size = glm::mix(a.size, b.size, k);
+			v.rotation = glm::mix(a.rotation, b.rotation, k);
+			v.erosion = glm::mix(a.erosion, b.erosion, k);
+			// the width over the trail, which the row leaves to the shader
+			const float at = std::clamp(v.erosion / trail, 0.f, 1.f) * 63.f;
+			const int step = std::min(int(at), 62);
+			auto width = [&](int i) { return t["curves"][size_t(i) * 6 + 4].get<float>(); };
+			v.size *= glm::mix(width(step), width(step + 1), at - float(step));
+			return v;
+		};
+		if (!open) out.push_back({ { between(std::clamp(-a.erosion / gap, 0.f, 1.f)) } });
+		open = true;
+		out.back().points.push_back(between(std::clamp((trail - a.erosion) / gap, 0.f, 1.f)));
+	}
+	// one that has just run out may leave a sliver at the end
+	std::erase_if(out, [](const BakedRibbon& r) { return glm::distance(r.points.front().pos, r.points.back().pos) < 1e-3f && r.points.size() == 2; });
+	return out;
+}
+
+/// The player's ribbons at its time, one list of points each.
+std::vector<BakedRibbon> playersRibbons(EffectPlayer& player, uint32_t track)
+{
+	RenderList list;
+	player.collect(list);
+	std::vector<BakedRibbon> out;
+	for (const ParticleBatch& b : list.batches) {
+		if (!b.ribbon || b.trackId != track) continue;
+		bool head = true;
+		for (size_t i = b.first; i < b.first + b.count; ++i) {
+			if (head) out.emplace_back();
+			out.back().points.push_back(list.particles[i]);
+			head = list.particles[i].frame > 0.5f;
+		}
+	}
+	return out;
+}
+
+float lengthOf(const BakedRibbon& r)
+{
+	float way = 0.f;
+	for (size_t i = 1; i < r.points.size(); ++i) way += glm::distance(r.points[i - 1].pos, r.points[i].pos);
+	return way;
+}
+
+/// How far the baked ribbon strays from the player's: the ends, and the way
+/// between them.
+float strays(const BakedRibbon& a, const BakedRibbon& b)
+{
+	return std::max({ glm::distance(a.points.front().pos, b.points.front().pos), glm::distance(a.points.back().pos, b.points.back().pos),
+		std::abs(lengthOf(a) - lengthOf(b)), std::abs(a.points.front().size - b.points.front().size) });
+}
+
+/// A track that goes round a circle once a second, with a ribbon behind it.
+Effect circling(float duration, float trail)
+{
+	Effect e;
+	e.duration = duration;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Ribbon, "runner");
+	t.start = 0.f;
+	t.end = duration;
+	t.transform.position.keys.clear();
+	for (int i = 0; i <= int(duration * 16.f); ++i) {
+		const float at = float(i) / 16.f, turn = at * 6.2831853f;
+		t.transform.position.keys.push_back({ at, glm::vec3(std::cos(turn), 0.5f * at, std::sin(turn)), Interp::Linear });
+	}
+	RibbonTrackData& r = *t.as<RibbonTrackData>();
+	r.trail = trail;
+	r.width = 0.4f;
+	return e;
+}
+
+const json& trackNamed(const GodotBundle& b, const std::string& name)
+{
+	for (const json& t : b.manifest["tracks"])
+		if (t["name"] == name) return t;
+	REQUIRE_MESSAGE(false, "no track " << name);
+	return b.manifest["tracks"][0];
+}
+
+ParameterLink linkOf(const Track& t, const char* property, LinkMode mode, float from = 0.f, float to = 1.f)
+{
+	ParameterLink l;
+	l.track = t.id;
+	l.property = property;
+	l.mode = mode;
+	l.from = from;
+	l.to = to;
+	return l;
+}
+
+} // namespace
+
+TEST_CASE("a baked ribbon lies where the player draws it, on a frame and between two")
+{
+	const Effect e = circling(2.f, 0.4f);
+	const GodotBundle b = bake(e);
+	const json& t = trackNamed(b, "runner");
+	CHECK(t["type"] == "ribbon");
+	CHECK(t["linear"]["rows"].get<int>() == 61);
+	AssetCache assets;
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	for (float frame : { 3.f, 20.f, 20.25f, 40.7f, 58.f }) {
+		CAPTURE(frame);
+		const int row = int(std::ceil(frame));
+		player.seek(frame / 30.f);
+		const auto want = playersRibbons(player, e.tracks[0].id);
+		const auto got = ribbonsAt(t, b.block, row, 0, (float(row) - frame) / 30.f);
+		REQUIRE(want.size() == 1);
+		REQUIRE(got.size() == 1);
+		CHECK(strays(got[0], want[0]) < 0.02f);
+		CHECK(b.manifest["tracks"][0]["counts"][size_t(row) * 2].get<int>() > 1);
+	}
+}
+
+TEST_CASE("a baked ribbon goes round a loop as the player does")
+{
+	Effect e = circling(3.f, 0.5f);
+	Stage hold;
+	hold.name = "hold";
+	hold.start = 1.f;
+	hold.loop = true;
+	Stage out;
+	out.name = "out";
+	out.start = 2.f;
+	for (float crossfade : { 0.f, 0.2f }) {	// laps of whole frames, to go by rows
+		CAPTURE(crossfade);
+		hold.crossfade = crossfade;
+		e.stages = { hold, out };
+		const GodotBundle b = bake(e);
+		const json& t = trackNamed(b, "runner");
+		REQUIRE(t["regions"].size() == 1);
+		const json &intro = t["regions"][0]["intro"], &loop = t["regions"][0]["loop"];
+		CHECK(loop["rows"].get<int>() == std::lround(b.manifest["regions"][0]["period"].get<float>() * 30.f));
+		AssetCache assets;
+		EffectPlayer player;
+		player.bind(&e, &assets);
+		player.seek(1.f);
+		player.play();
+		// four laps, two of them past the first the bundle repeats
+		for (int f = 1; f < 150; ++f) {
+			player.advance(1.f / 30.f);
+			CAPTURE(f);
+			const int rows = intro["rows"];
+			const int row = f < rows ? intro["row"].get<int>() + f : loop["row"].get<int>() + (f - rows) % loop["rows"].get<int>();
+			const auto want = playersRibbons(player, e.tracks[0].id);
+			std::vector<BakedRibbon> got = ribbonsAt(t, b.block, row, 0);
+			for (const BakedRibbon& r : ribbonsAt(t, b.block, row, 1)) got.push_back(r);
+			REQUIRE(got.size() == want.size());
+			for (size_t i = 0; i < got.size(); ++i) CHECK(strays(got[i], want[i]) < 0.05f);
+		}
+	}
+}
+
+TEST_CASE("a baked ribbon that runs through a plain loop's end keeps the lap before behind it")
+{
+	Effect e = circling(1.f, 0.5f);
+	e.loop = true;
+	const GodotBundle b = bake(e);
+	const json& t = trackNamed(b, "runner");
+	REQUIRE(t.contains("laps"));
+	AssetCache assets;
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	player.play();
+	player.advance(1.f);
+	player.advance(4.f / 30.f);
+	const auto want = playersRibbons(player, e.tracks[0].id);
+	const auto later = ribbonsAt(t, b.block, t["laps"]["row"].get<int>() + 4, 0);
+	const auto first = ribbonsAt(t, b.block, t["linear"]["row"].get<int>() + 4, 0);
+	REQUIRE(first.size() == 1);
+	REQUIRE(later.size() == want.size());
+	for (size_t i = 0; i < want.size(); ++i) CHECK(strays(later[i], want[i]) < 0.05f);
+	float way = 0.f;
+	for (const BakedRibbon& r : later) way += lengthOf(r);
+	CHECK(way > lengthOf(first[0]) * 1.5f);
+
+	// one that is over before the end has nothing to carry on
+	e.tracks[0].end = 0.8f;
+	CHECK_FALSE(trackNamed(bake(e), "runner").contains("laps"));
+}
+
+TEST_CASE("baked trails end at their particles")
+{
+	Effect e = sparks(2.f);
+	Track& t = e.addTrack(TrackType::Ribbon, "trails");
+	t.start = 0.f;
+	t.end = 2.f;
+	RibbonTrackData& r = *t.as<RibbonTrackData>();
+	r.source = "sparks";
+	r.trail = 0.2f;
+	auto check = [](const GodotBundle& b, int particleRow, int ribbonRow) {
+		const json &sparks = trackNamed(b, "sparks"), &trails = trackNamed(b, "trails");
+		CHECK(trails["follows"] == true);
+		const auto ribbons = ribbonsAt(trails, b.block, ribbonRow, 0);
+		const auto cells = aliveAt(sparks, b.block, particleRow);
+		REQUIRE(!cells.empty());
+		size_t alive = 0;
+		for (const BakedRibbon& ribbon : ribbons) {
+			if (ribbon.points.front().erosion > 1e-3f) continue;	// what a dead one left
+			++alive;
+			float nearest = 1e9f;
+			for (const Cell& c : cells) nearest = std::min(nearest, glm::distance(glm::vec3(c.posSize), ribbon.points.front().pos));
+			CHECK(nearest < 1e-3f);
+		}
+		// a particle just born has no way behind it yet
+		CHECK(alive + 6 >= cells.size());
+		CHECK(alive <= cells.size());
+	};
+	const GodotBundle straight = bake(e);
+	for (int row : { 10, 40 }) check(straight, row, row);
+
+	// a loop's trails follow the particles' own laps
+	e.loop = true;
+	e.loopCrossfade = 0.5f;
+	const GodotBundle round = bake(e);
+	const json &sparksLoop = trackNamed(round, "sparks")["regions"][0]["loop"],
+			   &trailsLoop = trackNamed(round, "trails")["regions"][0];
+	const int loopFirst = int(std::lround(round.manifest["regions"][0]["loopStart"].get<float>() * 30.f));
+	const int length = trailsLoop["loop"]["rows"];
+	CHECK(length == sparksLoop["frames"].get<int>());
+	for (int lapFrame : { 0, 7, length - 1 }) {
+		CAPTURE(lapFrame);
+		int f = loopFirst + lapFrame;
+		const int rows = trailsLoop["intro"]["rows"];
+		while (f < rows) f += length;
+		check(round, sparksLoop["row"].get<int>() + lapFrame, trailsLoop["loop"]["row"].get<int>() + (f - rows) % length);
+	}
+}
+
+TEST_CASE("a light is baked as samples of what the player lights with")
+{
+	Effect e;
+	e.duration = 1.f;
+	e.loop = false;
+	Track& t = e.addTrack(TrackType::Light, "lamp");
+	t.start = 0.f;
+	t.end = 1.f;
+	t.fadeIn = 0.5f;
+	t.tint = ColorCurve(glm::vec4(1.f, 0.5f, 0.25f, 0.8f));
+	t.transform.position.keys = { { 0.f, glm::vec3(0.f) }, { 1.f, glm::vec3(2.f, 1.f, 0.f) } };
+	t.transform.scale = Vec3Curve(glm::vec3(2.f));
+	LightTrackData& l = *t.as<LightTrackData>();
+	l.kind = LightKind::Spot;
+	l.cone = 40.f;
+	l.flicker = 0.5f;
+	const GodotBundle b = bake(e);
+	const json& j = trackNamed(b, "lamp");
+	CHECK(j["type"] == "light");
+	CHECK(j["spot"] == true);
+	CHECK(j["cone"].get<float>() == doctest::Approx(40.f));
+	REQUIRE(j["samples"]["stride"] == 10);
+	REQUIRE(j["samples"]["count"] == 31);
+	std::vector<float> n(310);
+	std::memcpy(n.data(), b.block.data() + j["samples"]["offset"].get<size_t>(), n.size() * 4);
+	AssetCache assets;
+	EffectPlayer player;
+	player.bind(&e, &assets);
+	for (int frame : { 5, 20 }) {
+		player.seek(float(frame) / 30.f);
+		RenderList list;
+		player.collect(list);
+		REQUIRE(list.lights.size() == 1);
+		const LightDraw& d = list.lights[0];
+		const float* s = &n[size_t(frame) * 10];
+		CHECK(glm::distance(glm::vec3(s[0], s[1], s[2]), d.pos) < 1e-4f);
+		CHECK(glm::distance(glm::vec3(s[3], s[4], s[5]), d.dir) < 1e-4f);
+		CHECK(s[6] == doctest::Approx(d.range).epsilon(1e-4));
+		CHECK(glm::distance(glm::vec3(s[7], s[8], s[9]), d.color) < 1e-4f);
+	}
+}
+
+TEST_CASE("a parameter on a colour stays a parameter")
+{
+	Effect e = sparks();
 	Parameter p;
 	p.name = "team";
 	p.kind = ParameterKind::Color;
 	p.color = { 0.5f, 0.25f, 1.f };
-	ParameterLink link;
-	link.track = withParameter.tracks[0].id;
-	link.property = "track.tint";
-	link.mode = LinkMode::Multiply;	// done twice, it would show
-	p.links.push_back(link);
-	withParameter.parameters.push_back(p);
-	const GodotBundle a = bake(plain), b = bake(withParameter);
-	CHECK(a.manifest == b.manifest);
+	p.links.push_back(linkOf(e.tracks[0], "track.tint", LinkMode::Multiply));
+	const GodotBundle plain = bake(e);
+	CHECK(plain.manifest["parameters"] == json::array());
+	e.parameters.push_back(p);
+	// what it multiplies is baked without it
+	const GodotBundle b = bake(e);
+	CHECK(b.warnings.empty());
+	CHECK(b.block == plain.block);
+	REQUIRE(b.manifest["parameters"].size() == 1);
+	const json& j = b.manifest["parameters"][0];
+	CHECK(j["name"] == "team");
+	CHECK(j["type"] == "color");
+	CHECK(j["color"] == json({ 0.5f, 0.25f, 1.f }));
+	REQUIRE(j["links"].size() == 1);
+	CHECK(j["links"][0]["track"] == trackNamed(b, "sparks")["id"]);
+	CHECK(j["links"][0]["slot"] == "tint");
+	CHECK(j["links"][0]["mode"] == "multiply");
+
+	// what it replaces is white, with the track's own opacity
+	e.parameters[0].links[0].mode = LinkMode::Replace;
+	Effect white = sparks();
+	white.tracks[0].tint = ColorCurve(glm::vec4(1.f, 1.f, 1.f, 0.8f));
+	CHECK(bake(e).block == bake(white).block);
+}
+
+TEST_CASE("a parameter that changes the simulation is baked at its saved value, once, and says so")
+{
+	Effect plain = sparks();
+	plain.tracks[0].as<ParticleTrackData>()->emitter.rate = FloatCurve(30.f);
+	Effect e = sparks();
+	Parameter p;
+	p.name = "power";
+	p.value = 0.5f;
+	p.links.push_back(linkOf(e.tracks[0], "emitter.rate", LinkMode::Multiply));
+	e.parameters.push_back(p);
+	const GodotBundle a = bake(plain), b = bake(e);
 	CHECK(a.block == b.block);
+	CHECK(b.manifest["parameters"] == json::array());
+	REQUIRE(b.warnings.size() == 1);
+	CHECK(b.warnings[0] == "parameter power: baked at its saved value for sparks's emitter.rate");
+}
+
+TEST_CASE("the bounds hold what a parameter can make of a ribbon")
+{
+	Effect e = circling(1.f, 0.4f);
+	const json box = trackNamed(bake(e), "runner")["aabb"];
+	Parameter p;
+	p.name = "power";
+	p.value = 0.5f;
+	p.links.push_back(linkOf(e.tracks[0], "ribbon.width", LinkMode::Replace, 0.1f, 3.f));
+	e.parameters.push_back(p);
+	const GodotBundle b = bake(e);
+	const json& t = trackNamed(b, "runner");
+	CHECK(t["width"].get<float>() == doctest::Approx(0.4f));	// as authored: the addon has the link
+	CHECK(t["aabb"][3].get<float>() > box[3].get<float>() + 1.2f);
+	CHECK(b.manifest["parameters"][0]["links"][0]["slot"] == "width");
 }
 
 TEST_CASE("half floats are the default and halve the data")

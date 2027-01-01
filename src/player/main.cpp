@@ -421,6 +421,7 @@ bool Player::draw(bool capture, bool effect)
 	vf.preload = &m_preload;
 	vf.grid = m_grid;
 	vf.background = m_effect.previewBackground;
+	vf.glow = m_effect.glow;
 	vf.rect = VkRect2D{ { 0, 0 }, m_ctx.extent() };
 	m_renderer->prepare(vf);
 	const glm::vec3 bg = m_effect.previewBackground;
@@ -839,13 +840,37 @@ bool Player::doCost()
 		lapTimes.push_back(spread(own, times)["p95"]);
 	}
 
-	std::vector<double> relative(n);
-	for (size_t f = 0; f < n; ++f) relative[f] = gpu[f] / std::max(scene, 1e-6);
-
 	// What each track adds at the frame that takes longest, drawn on its own.
 	const size_t worst = size_t(std::max_element(gpu.begin(), gpu.end()) - gpu.begin());
 	m_player.pause();
 	m_player.seek(float(times[worst]));
+
+	// The scene above glows as the effect does, so what the glow itself takes
+	// is still missing. Turning it on or off makes new pipelines: the scene is
+	// drawn in runs of each kind, with the effect in turn to keep the GPU busy.
+	double plain = scene, glow = 0.0;
+	if (m_effect.glow.on()) {
+		const float strength = m_effect.glow.strength;
+		std::vector<double> lit, unlit;
+		for (int run = 0; run < 8; ++run) {
+			m_effect.glow.strength = run % 2 ? strength : 0.f;
+			for (int i = 0; i < 24; ++i) {
+				draw(false);
+				draw(false, false);
+				if (i >= 4) (run % 2 ? lit : unlit).push_back(m_ctx.gpuMs());
+			}
+		}
+		m_effect.glow.strength = strength;
+		std::sort(lit.begin(), lit.end());
+		std::sort(unlit.begin(), unlit.end());
+		plain = unlit[unlit.size() / 5];
+		glow = std::max(0.0, lit[lit.size() / 5] - plain);
+		for (double& ms : gpu) ms += glow;
+		for (json& ms : lapTimes) ms = ms.get<double>() + glow;
+	}
+	std::vector<double> relative(n);
+	for (size_t f = 0; f < n; ++f) relative[f] = gpu[f] / std::max(plain, 1e-6);
+
 	json perTrack = json::array();
 	const std::vector<uint32_t> solo = m_player.viewSolo();
 	for (const fx::Track& t : m_effect.tracks) {
@@ -875,12 +900,13 @@ bool Player::doCost()
 	vkGetPhysicalDeviceProperties(m_ctx.device().physical, &props);
 	json out = { { "kind", "cost" }, { "gpu", props.deviceName }, { "gpuClock", clock ? "timestamps" : "wait" }, { "width", m_ctx.extent().width },
 		{ "height", m_ctx.extent().height }, { "from", tidy(m_o.from) }, { "seconds", tidy(double(n) * dt) }, { "fps", fps }, { "frames", n },
-		{ "gpuMsOfLaps", std::move(lapTimes) }, { "sceneGpuMs", tidy(scene) }, { "gpuMs", spread(gpu, times) },
+		{ "gpuMsOfLaps", std::move(lapTimes) }, { "sceneGpuMs", tidy(plain) }, { "gpuMs", spread(gpu, times) },
 		{ "gpuRelative", spread(relative, times) }, { "cpuMs", spread(cpu, times) },
 		{ "particles", spread(particles, times) }, { "drawCalls", spread(draws, times) }, { "triangles", spread(triangles, times) },
 		{ "fill", spread(fill, times) }, { "overdraw", spread(overdraw, times) },
 		{ "textureMB", tidy(double(files.textureBytes()) / 1048576.0) }, { "modelMB", tidy(double(files.modelBytes()) / 1048576.0) },
 		{ "tracks", std::move(perTrack) } };
+	if (m_effect.glow.on()) out["glowGpuMs"] = tidy(glow);
 	if (!unknown.empty()) out["fillLeavesOut"] = std::move(unknown);
 	info("cost: " + std::to_string(out["gpuMs"]["p95"].get<double>()) + " ms GPU, " + std::to_string(out["cpuMs"]["p95"].get<double>())
 		+ " ms CPU (95th percentile of " + std::to_string(n) + " frames)");

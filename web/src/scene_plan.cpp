@@ -230,7 +230,7 @@ void ScenePlanner::plan(const SceneFrame& frame, ScenePlan& out, bool surfaces)
 	ubo.lightColor = glm::vec4(kLightColor, 0.f);
 	ubo.ambient = glm::vec4(kAmbientColor, kAmbientIntensity);
 	ubo.fog = glm::vec4(untonemapped(frame.background), kFogDensity);
-	ubo.sky = glm::vec4(frame.background, 0.f);
+	ubo.sky = glm::vec4(frame.background, frame.glow.on() ? 1.f : 0.f);
 	ubo.lights = fx::lightBlock(list.lights);
 
 	// meshes

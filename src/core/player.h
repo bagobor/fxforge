@@ -83,6 +83,7 @@ struct RibbonPoint {
 	glm::vec3 side{ 0.f };		///< across a blade; its length scales the width
 	glm::vec4 color{ 1.f };
 	float size = 1.f;
+	uint32_t id = 0;			///< of the particle it follows
 	bool start = false;			///< a ribbon's head
 };
 

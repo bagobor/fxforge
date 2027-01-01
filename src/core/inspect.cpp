@@ -202,6 +202,8 @@ json describeEffect(const Effect& e)
 	out["loop"] = e.loop;
 	out["loopCrossfade"] = tidy(e.loopCrossfade);
 	out["background"] = { tidy(e.previewBackground.r), tidy(e.previewBackground.g), tidy(e.previewBackground.b) };
+	if (e.glow.on())
+		out["glow"] = { { "strength", tidy(e.glow.strength) }, { "threshold", tidy(e.glow.threshold) }, { "radius", tidy(e.glow.radius) } };
 	json stages = json::array();
 	for (size_t i = 0; i < e.stages.size(); ++i) {
 		const Stage& s = e.stages[i];

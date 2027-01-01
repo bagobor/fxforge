@@ -491,6 +491,260 @@ void capture(const RenderList& list, std::vector<ParticleTrackOut>& tracks, bool
 	}
 }
 
+// ---- ribbons: the points of their paths, frame by frame -------------------------
+
+/// One ribbon in one frame, head first.
+struct Strip {
+	uint32_t id = 0;
+	int lap = 0;	///< 1 = drawn by the lap a loop crossfade brings in
+	int born = 0;	///< the first frame after its path began
+	std::vector<ParticleVisual> points;
+};
+
+using StripFrame = std::vector<Strip>;
+
+struct RibbonTrackOut {
+	const Track* track = nullptr;	///< as authored
+	bool follows = false;			///< behind the particles of another track
+	float span = 0.f;				///< seconds of path the recording holds
+	std::vector<StripFrame> frames;	///< the recording being made
+
+	std::vector<StripFrame> rows;	///< of all clips
+	ClipRef linear, laps;
+	struct RegionClips {
+		ClipRef intro, loop;
+	};
+	std::vector<RegionClips> regions;
+
+	ClipRef add(std::vector<StripFrame> clip)
+	{
+		const int n = int(clip.size());
+		ClipRef ref{ int(rows.size()), n, n, true };
+		rows.insert(rows.end(), std::make_move_iterator(clip.begin()), std::make_move_iterator(clip.end()));
+		return ref;
+	}
+};
+
+/// Leaves a ribbon's path as it is and takes out all that is worked out from
+/// it: the width, the curves and the texture's place follow the point's age,
+/// which moves on between two frames, so the shader does them. What the
+/// player then draws carries the raw numbers: the size is what the path adds
+/// to the width, the rotation the metres from the head, the erosion the age
+/// over the span.
+void recordPath(RibbonTrackData& r, float frame)
+{
+	// a frame more than is drawn, for the end to move along
+	r.trail += frame;
+	r.width = 1.f;
+	r.widthOverTrail = FloatCurve(1.f);
+	r.colorOverTrail = ColorCurve(glm::vec4(1.f));
+	r.erosionOverTrail = FloatCurve(0.f);
+	r.erosionOverTrail.keys = { { 0.f, 0.f }, { 1.f, 1.f } };
+	r.mapping = RibbonMapping::Metres;
+	r.tiling = 1.f;
+	r.scroll = FloatCurve(0.f);
+}
+
+void captureRibbons(const RenderList& list, const EffectPlayer& player, float fps, std::vector<RibbonTrackOut>& tracks)
+{
+	for (RibbonTrackOut& t : tracks) {
+		const int now = int(t.frames.size());
+		StripFrame& frame = t.frames.emplace_back();
+		// the lap that ends comes first; on its own, it is whichever has the clip in it
+		int lap = t.follows || t.track->contains(player.time()) ? 0 : 1;
+		for (const ParticleBatch& b : list.batches) {
+			if (!b.ribbon || b.trackId != t.track->id || b.first + b.count > list.particles.size()) continue;
+			bool head = true;
+			for (size_t i = b.first; i < b.first + b.count; ++i) {
+				const ParticleVisual& v = list.particles[i];
+				if (head) frame.push_back({ v.id, lap, now, {} });
+				Strip& strip = frame.back();
+				strip.points.push_back(v);
+				head = v.frame > 0.5f;
+				if (head) strip.born = now - int(std::floor(v.erosion * t.span * fps + 1e-3f));
+			}
+			if (!t.follows) lap = 1;
+		}
+	}
+}
+
+/// A lap's ribbons behind particles, matched to the particles' own clips: up
+/// to frame `first` everything as it played, and from there those born in
+/// [first, first + length) again every lap. Gives the frames until that
+/// repeats (`intro`) and one lap of it.
+void loopFollowers(const std::vector<StripFrame>& frames, int first, int length, std::vector<StripFrame>& intro,
+	std::vector<StripFrame>& loop)
+{
+	struct Seen {
+		int born = 0;
+		std::vector<std::pair<int, const Strip*>> at;
+	};
+	std::vector<Seen> seen;
+	std::unordered_map<uint32_t, size_t> open;
+	for (int f = 0; f < int(frames.size()); ++f) {
+		for (const Strip& s : frames[size_t(f)]) {
+			auto it = open.find(s.id);
+			if (it == open.end()) {
+				it = open.emplace(s.id, seen.size()).first;
+				seen.push_back({ s.born, {} });
+			}
+			seen[it->second].at.push_back({ f, &s });
+		}
+	}
+	int steady = first;
+	for (const Seen& s : seen)
+		if (s.born < first + length) steady = std::max(steady, s.at.back().first + 1);
+	std::vector<StripFrame> rows(size_t(steady + length));
+	for (const Seen& s : seen) {
+		if (s.born >= first + length) continue;
+		for (const auto& [f, strip] : s.at) {
+			for (int at = f; at < int(rows.size()); at += length) {
+				rows[size_t(at)].push_back(*strip);
+				if (s.born < first) break;
+			}
+		}
+	}
+	intro.assign(rows.begin(), rows.begin() + steady);
+	loop.assign(rows.begin() + steady, rows.end());
+}
+
+// ---- parameters: what a game can still set -----------------------------------
+
+/// The part of a track the addon works out as it plays, so that a parameter
+/// can act on it; null when the property is baked in.
+const char* liveSlot(const Effect& effect, const Track& t, const std::string& property)
+{
+	const TrackType type = t.type();
+	const bool particles = type == TrackType::Particles;
+	const auto* ribbon = t.as<RibbonTrackData>();
+	if (property == "track.tint")
+		return particles || type == TrackType::BakedParticles || type == TrackType::Mesh || type == TrackType::Decal || ribbon
+			|| type == TrackType::Light ? "tint" : nullptr;
+	// where a scaled emitter's particles go is baked, and so is a trail behind them
+	if (property == "track.scale")
+		return type == TrackType::Mesh || type == TrackType::Decal || type == TrackType::Light || (ribbon && ribbon->source.empty())
+			? "scale" : nullptr;
+	if (property == "emitter.sizeOverLife") {
+		for (const Track& other : effect.tracks)
+			if (const auto* r = other.as<RibbonTrackData>(); r && r->particleSize && r->source == t.name) return nullptr;
+		return "size";
+	}
+	if (property == "emitter.emissive" || property == "mesh.emissive") return "emissive";
+	if (property == "ribbon.width") return "width";
+	if (property == "light.intensity") return "intensity";
+	if (property == "light.range") return "range";
+	if (property == "sound.volume") return "volume";
+	return nullptr;
+}
+
+struct LiveParameters {
+	json list = json::array();
+	std::map<std::pair<uint32_t, std::string>, float> most;	///< track and slot -> the most they make of it
+
+	/// The most a slot can come to, for the bounds.
+	float reach(uint32_t track, const char* slot, float otherwise = 1.f) const
+	{
+		const auto it = most.find({ track, slot });
+		return it == most.end() ? otherwise : it->second;
+	}
+};
+
+/// Puts the parameters' saved values into the tracks, except where the addon
+/// applies them: there the track keeps what the parameter acts on. A link
+/// that stays as saved is warned about.
+LiveParameters takeOutParameters(Effect& effect, std::vector<std::string>& warnings)
+{
+	struct Use {
+		const char* slot = nullptr;
+		bool replaces = false, adds = false;
+	};
+	std::map<std::pair<uint32_t, std::string>, Use> uses;
+	Property p;
+	for (const Parameter& parameter : effect.parameters)
+		for (const ParameterLink& l : parameter.links) {
+			const Track* t = effect.find(l.track);
+			if (!t || !effect.audible(*t) || !findLinked(effect, parameter, l, p)) continue;
+			Use& use = uses[{ l.track, l.property }];
+			use.slot = liveSlot(effect, *t, l.property);
+			use.replaces = use.replaces || l.mode == LinkMode::Replace;
+			use.adds = use.adds || l.mode == LinkMode::Add;
+		}
+	for (auto& [where, use] : uses) {
+		if (!use.slot) continue;
+		// These the addon has as one number. The rest is a curve in the
+		// samples, which it can only multiply, or do without.
+		const std::string slot = use.slot;
+		if (slot == "width" || slot == "emissive") continue;
+		if (use.adds || (slot == "scale" && use.replaces)) use.slot = nullptr;
+	}
+
+	LiveParameters live;
+	Effect fixed = effect;
+	for (size_t i = 0; i < effect.parameters.size(); ++i) {
+		const Parameter& parameter = effect.parameters[i];
+		const bool color = parameter.kind == ParameterKind::Color;
+		json links = json::array();
+		std::vector<ParameterLink>& left = fixed.parameters[i].links;
+		left.clear();
+		std::string stays;
+		for (const ParameterLink& l : parameter.links) {
+			const auto it = uses.find({ l.track, l.property });
+			if (it == uses.end()) continue;
+			if (!it->second.slot) {
+				left.push_back(l);
+				stays += (stays.empty() ? "" : ", ") + effect.find(l.track)->name + "'s " + l.property;
+				continue;
+			}
+			json link = { { "track", l.track }, { "slot", it->second.slot }, { "mode", toString(l.mode) } };
+			if (!color) {
+				link["from"] = finiteOr0(l.from);
+				link["to"] = finiteOr0(l.to);
+				const auto* ribbon = effect.find(l.track)->as<RibbonTrackData>();
+				const float authored = l.property == "ribbon.width" && ribbon ? ribbon->width : 1.f;
+				float& most = live.most.emplace(std::pair(l.track, std::string(it->second.slot)), authored).first->second;
+				const float by = std::max({ finiteOr0(l.from), finiteOr0(l.to), 0.f });
+				most = l.mode == LinkMode::Replace ? by : l.mode == LinkMode::Add ? most + by : most * by;
+			}
+			links.push_back(std::move(link));
+		}
+		if (!stays.empty()) warnings.push_back("parameter " + parameter.name + ": baked at its saved value for " + stays);
+		if (links.empty()) continue;
+		json j = { { "name", parameter.name }, { "type", toString(parameter.kind) }, { "links", links } };
+		if (color) {
+			j["color"] = { finiteOr0(parameter.color.r), finiteOr0(parameter.color.g), finiteOr0(parameter.color.b) };
+		} else {
+			j["value"] = finiteOr0(parameter.value);
+			j["min"] = finiteOr0(parameter.min);
+			j["max"] = finiteOr0(parameter.max);
+		}
+		live.list.push_back(std::move(j));
+	}
+	applyParameters(fixed);
+	effect = std::move(fixed);
+	effect.parameters.clear();
+
+	// What a parameter replaces is 1 in the samples, for it to multiply.
+	for (const auto& [where, use] : uses) {
+		Track* t = effect.find(where.first);
+		if (!use.slot || !use.replaces || !t) continue;
+		const std::string slot = use.slot;
+		if (slot == "tint") {
+			auto white = [](glm::vec4& c) { c = glm::vec4(1.f, 1.f, 1.f, c.a); };
+			white(t->tint.constant);
+			for (Key<glm::vec4>& k : t->tint.keys) white(k.value);
+		} else if (slot == "size") {
+			t->as<ParticleTrackData>()->emitter.sizeOverLife = FloatCurve(1.f);
+		} else if (slot == "intensity") {
+			t->as<LightTrackData>()->intensity = FloatCurve(1.f);
+		} else if (slot == "range") {
+			t->as<LightTrackData>()->range = FloatCurve(1.f);
+		} else if (slot == "volume") {
+			t->as<SoundTrackData>()->volume = FloatCurve(1.f);
+		}
+	}
+	return live;
+}
+
 /// A part of the timeline that goes round: a looping stage, or the whole of a
 /// looping effect with a crossfade.
 struct Region {
@@ -614,10 +868,9 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 	GodotBundle& out, std::string& error)
 {
 	out = GodotBundle();
-	// The bundle has no parameters: their values go into the tracks once, here.
 	Effect effect = source;
-	applyParameters(effect);
-	effect.parameters.clear();
+	const LiveParameters live = takeOutParameters(effect, out.warnings);
+	if (effect.glow.on()) out.warnings.push_back("glow is left out: in Godot it belongs to the scene, in its Environment");
 	const float fps = options.fps;
 	if (!(fps >= 1.f && fps <= 240.f)) {
 		error = "fps must be between 1 and 240";
@@ -677,17 +930,34 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 		particles.push_back(std::move(p));
 	}
 
+	// ---- ribbon tracks ----
+	Effect recorded = effect;
+	std::vector<RibbonTrackOut> ribbons;
+	for (size_t i = 0; i < effect.tracks.size(); ++i) {
+		const Track& t = effect.tracks[i];
+		const auto* r = t.as<RibbonTrackData>();
+		if (!r || !effect.audible(t)) continue;
+		RibbonTrackOut o;
+		o.track = &t;
+		o.follows = !r->source.empty();
+		o.span = r->trail + dt;
+		o.regions.resize(regions.size());
+		recordPath(*recorded.tracks[i].as<RibbonTrackData>(), dt);
+		ribbons.push_back(std::move(o));
+	}
+
 	RenderList list;
 	// The timeline played straight through.
 	const int linearFrames = int(std::floor(duration * fps + 1e-4f)) + 1;
 	{
 		EffectPlayer player;
-		player.bind(&effect, &assets);
+		player.bind(&recorded, &assets);
 		for (int i = 0; i < linearFrames; ++i) {
 			player.seek(std::min(float(i) * dt, duration));
 			list.clear();
 			player.collect(list);
 			capture(list, particles, false);
+			captureRibbons(list, player, fps, ribbons);
 		}
 		for (const auto& [id, why] : player.problems()) {
 			const Track* t = effect.find(id);
@@ -697,14 +967,46 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 			p.linear = p.add(straightClip(p.frames, livesOf(p.frames, 0, linearFrames), linearFrames), linearFrames);
 			p.frames.clear();
 		}
+		for (RibbonTrackOut& r : ribbons) {
+			r.linear = r.add(std::move(r.frames));
+			r.frames.clear();
+		}
+	}
+	// A loop with no crossfade starts over, but a ribbon drawn across its end
+	// still has the lap before behind it.
+	if (effect.loop && regions.empty() && duration > 1e-3f) {
+		const float end = duration - 1e-4f;	// short of going round
+		for (RibbonTrackOut& r : ribbons) {
+			if (r.follows || r.track->end < duration - 1e-3f || r.track->start >= r.span) continue;
+			EffectPlayer player;
+			player.bind(&recorded, &assets);
+			player.play();
+			for (int lap = 0; lap < int(std::ceil(r.span / duration)); ++lap) player.advance(duration);
+			if (player.time() > duration * 0.5f) player.advance(duration - player.time() + 1e-5f);
+			std::vector<RibbonTrackOut> one(1);
+			one[0].track = r.track;
+			one[0].span = r.span;
+			for (int i = 0; i < linearFrames; ++i) {
+				if (i > 0) player.advance(std::min(float(i) * dt, end) - player.time());
+				list.clear();
+				player.collect(list);
+				captureRibbons(list, player, fps, one);
+			}
+			r.laps = r.add(std::move(one[0].frames));
+		}
 	}
 	// Each loop, as the player goes round it.
 	for (size_t ri = 0; ri < regions.size(); ++ri) {
 		const Region& r = regions[ri];
 		const int windowEnd = r.loopFirst + r.loopFrames;
 		const int cap = windowEnd + std::max(1, int(options.maxLoopTail * fps));
+		// A path repeats once all of it that shows was made in full laps.
+		auto pathRepeats = [&](const RibbonTrackOut& t) { return r.loopFirst + int(std::ceil(t.span * fps)); };
+		int pathsEnd = windowEnd;
+		for (const RibbonTrackOut& t : ribbons)
+			if (!t.follows) pathsEnd = std::max(pathsEnd, pathRepeats(t) + r.loopFrames);
 		EffectPlayer player;
-		player.bind(&effect, &assets);
+		player.bind(&recorded, &assets);
 		player.seek(r.start);
 		player.play();
 		std::vector<std::unordered_map<uint32_t, int>> born(particles.size());	// id -> the frame it appeared
@@ -714,6 +1016,7 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 			list.clear();
 			player.collect(list);
 			capture(list, particles, true);
+			captureRibbons(list, player, fps, ribbons);
 			// Go on until everything born up to the kept lap's end is gone.
 			bool waiting = false;
 			for (size_t pi = 0; pi < particles.size(); ++pi) {
@@ -723,8 +1026,11 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 					waiting = waiting || at < windowEnd;
 				}
 			}
-			if (i >= windowEnd && !waiting) break;
-			if (i >= cap) {
+			for (const RibbonTrackOut& t : ribbons)
+				if (t.follows)
+					for (const Strip& strip : t.frames.back()) waiting = waiting || strip.born < windowEnd;
+			if (i >= pathsEnd && !waiting) break;
+			if (i >= std::max(cap, pathsEnd)) {
 				capped = true;
 				break;
 			}
@@ -751,6 +1057,19 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 				p.regions[ri].loop = p.add(loopClip(p.frames, lives, r.loopFirst, r.loopFrames), r.loopFrames);
 			}
 			p.frames.clear();
+		}
+		for (RibbonTrackOut& t : ribbons) {
+			std::vector<StripFrame> intro, loop;
+			if (t.follows) {
+				loopFollowers(t.frames, r.loopFirst, r.loopFrames, intro, loop);
+			} else {
+				const auto from = t.frames.begin() + pathRepeats(t);
+				loop.assign(from, from + r.loopFrames);
+				intro.assign(t.frames.begin(), from);
+			}
+			t.regions[ri].intro = t.add(std::move(intro));
+			t.regions[ri].loop = t.add(std::move(loop));
+			t.frames.clear();
 		}
 	}
 
@@ -818,7 +1137,7 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 						putTexel(texels, at + size_t(width) * 3,
 							glm::vec4(s.tile, s.erosion, particleRandom(s.id), cell.state), options.fullFloat);
 						const glm::vec3 pos(finiteOr0(s.posSize.x), finiteOr0(s.posSize.y), finiteOr0(s.posSize.z));
-						const float reach = std::abs(finiteOr0(s.posSize.w)) * (p->mesh ? 2.f : 1.f)
+						const float reach = std::abs(finiteOr0(s.posSize.w)) * live.reach(t.id, "size") * (p->mesh ? 2.f : 1.f)
 							* (1.f + std::max(0.f, p->stretch) * (p->mesh ? 0.f : glm::length(glm::vec3(s.turn))));
 						lo = glm::min(lo, pos - reach);
 						hi = glm::max(hi, pos + reach);
@@ -921,7 +1240,7 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 					samples.push_back(finiteOr0(v));
 				// Bounds: the model's box, moved by the track; half as much
 				// again for what an animation adds.
-				const glm::mat4 xform = t.transform.eval(local);
+				const glm::mat4 xform = t.transform.eval(local) * glm::scale(glm::mat4(1.f), glm::vec3(std::max(1.f, live.reach(t.id, "scale"))));
 				const glm::vec3 c = (model->boundsMin + model->boundsMax) * 0.5f, h = (model->boundsMax - model->boundsMin) * 0.75f;
 				for (int corner = 0; corner < 8; ++corner) {
 					const glm::vec3 p = c + h * glm::vec3(corner & 1 ? 1.f : -1.f, corner & 2 ? 1.f : -1.f, corner & 4 ? 1.f : -1.f);
@@ -958,8 +1277,131 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
 			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 14 } };
 			tracksJson.push_back(std::move(j));
-		} else if (t.type() == TrackType::Ribbon || t.type() == TrackType::Light) {
-			out.warnings.push_back(t.name + ": the export has no " + toString(t.type()) + " tracks yet: left out");
+		} else if (const auto* r = t.as<RibbonTrackData>()) {
+			const auto it = std::find_if(ribbons.begin(), ribbons.end(), [&](const RibbonTrackOut& o) { return o.track == &t; });
+			if (it == ribbons.end()) continue;
+			const RibbonTrackOut& o = *it;
+			std::string why;
+			const auto image = assets.texture(r->texture, &why);
+			if (!image || image->width <= 0 || image->height <= 0) {
+				out.warnings.push_back(t.name + ": no texture " + r->texture + (why.empty() ? "" : " (" + why + ")"));
+				continue;
+			}
+			// A row a frame: the points of its ribbons, one after the other.
+			size_t most = 0;
+			json counts = json::array();	// a row's points, of the lap that ends and of the one a crossfade brings in
+			for (const StripFrame& row : o.rows) {
+				size_t n[2] = { 0, 0 };
+				for (const Strip& s : row) n[s.lap] += s.points.size();
+				counts.push_back(n[0]);
+				counts.push_back(n[1]);
+				most = std::max(most, n[0] + n[1]);
+			}
+			if (most == 0) continue;	// never seen; the player's own warning says why, if there is one
+			const size_t width = most + 1, height = o.rows.size() * 4;
+			if (width > 16384 || height > 16384) {
+				error = t.name + ": its paths would need a " + std::to_string(width) + " x " + std::to_string(height)
+					+ " texture; lower the fps, or shorten the trail or the effect";
+				return false;
+			}
+			if (width > 4096 || height > 4096)
+				out.warnings.push_back(t.name + ": its paths are a " + std::to_string(width) + " x " + std::to_string(height)
+					+ " texture, more than some phones take");
+			float widest = 0.f;
+			json curves = json::array();	// colour, width and erosion over the trail
+			const int steps = 64;
+			for (int k = 0; k < steps; ++k) {
+				const float along = float(k) / float(steps - 1);
+				const glm::vec4 c = r->colorOverTrail.eval(along);
+				const float w = std::max(0.f, finiteOr0(r->widthOverTrail.eval(along)));
+				widest = std::max(widest, w);
+				for (float v : { c.r, c.g, c.b, c.a, w, std::clamp(finiteOr0(r->erosionOverTrail.eval(along)), 0.f, 1.f) })
+					curves.push_back(finiteOr0(v));
+			}
+			const float half = 0.5f * widest * std::max(1.f, live.reach(t.id, "scale"))
+				* std::max({ r->width, live.reach(t.id, "width", r->width), 0.f });
+			std::vector<uint8_t> texels(width * height * texelBytes, 0);
+			glm::vec3 lo(1e30f), hi(-1e30f);
+			for (size_t row = 0; row < o.rows.size(); ++row) {
+				size_t column = 1;
+				for (const Strip& s : o.rows[row]) {
+					float nth = 1.f;	// from the head; 0 is a texel with no point
+					for (const ParticleVisual& v : s.points) {
+						const size_t at = row * 4 * width + column++;
+						putTexel(texels, at, glm::vec4(v.pos, v.size), options.fullFloat);
+						putTexel(texels, at + width, v.color, options.fullFloat);
+						putTexel(texels, at + width * 2, glm::vec4(v.vel, v.rotation), options.fullFloat);
+						putTexel(texels, at + width * 3, glm::vec4(v.erosion, v.frame, float(s.lap), nth), options.fullFloat);
+						nth += 1.f;
+						const glm::vec3 pos(finiteOr0(v.pos.x), finiteOr0(v.pos.y), finiteOr0(v.pos.z));
+						const float reach = half * std::abs(finiteOr0(v.size));
+						lo = glm::min(lo, pos - reach);
+						hi = glm::max(hi, pos + reach);
+					}
+				}
+			}
+			grow(lo, hi);
+
+			const float length = std::max(0.f, t.length());
+			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
+			std::vector<float> samples;	// tint, textures scrolled
+			for (int f = 0; f < frames; ++f) {
+				const float local = std::min(float(f) * dt, length);
+				glm::vec4 tint = t.tint.eval(local);
+				tint.a *= t.envelope(local);
+				for (float v : { tint.r, tint.g, tint.b, tint.a, r->scroll.integral(local) }) samples.push_back(finiteOr0(v));
+			}
+			j["type"] = "ribbon";
+			const std::string key = isBuiltinParticleTexture(r->texture) ? "builtin:" + r->texture : "texture:" + assets.resolve(r->texture);
+			j["texture"] = files.add("textures/" + slug(fs::path(r->texture).stem().string()) + ".png", key, {},
+				encodePng(image->rgba, uint32_t(image->width), uint32_t(image->height)));
+			j["follows"] = o.follows;
+			j["blade"] = r->facing == RibbonFacing::Blade && !o.follows;
+			j["metres"] = r->mapping == RibbonMapping::Metres;
+			j["tiling"] = r->tiling;
+			j["trail"] = r->trail;
+			j["span"] = o.span;
+			j["width"] = r->width;
+			j["softEdge"] = r->softEdge;
+			j["curves"] = curves;
+			j["points"] = most;
+			j["counts"] = counts;
+			j["aabb"] = { lo.x, lo.y, lo.z, hi.x, hi.y, hi.z };
+			const size_t offset = pad4(out.block);
+			out.block.insert(out.block.end(), texels.begin(), texels.end());
+			j["data"] = { { "offset", offset }, { "width", width }, { "height", height },
+				{ "format", options.fullFloat ? "rgbaf" : "rgbah" } };
+			j["linear"] = clipJson(o.linear);
+			if (o.laps.used) j["laps"] = clipJson(o.laps);
+			json rj = json::array();
+			for (const auto& rc : o.regions) rj.push_back({ { "intro", clipJson(rc.intro) }, { "loop", clipJson(rc.loop) } });
+			j["regions"] = rj;
+			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 5 } };
+			tracksJson.push_back(std::move(j));
+		} else if (const auto* l = t.as<LightTrackData>()) {
+			const float length = std::max(0.f, t.length());
+			const int frames = int(std::ceil(length * fps - 1e-4f)) + 1;
+			std::vector<float> samples;	// position, where it shines, range, colour times brightness
+			for (int f = 0; f < frames; ++f) {
+				const float local = std::min(float(f) * dt, length);
+				const glm::mat4 xform = t.transform.eval(local);
+				const glm::vec3 pos(xform[3]), down = -glm::vec3(xform[1]);
+				const float tall = glm::length(down);
+				const glm::vec3 dir = tall > 1e-9f ? down / tall : glm::vec3(0.f, -1.f, 0.f);
+				const float scale = std::max({ glm::length(glm::vec3(xform[0])), tall, glm::length(glm::vec3(xform[2])) });
+				const glm::vec4 tint = t.tint.eval(local);
+				const glm::vec3 color = glm::vec3(tint) * (std::max(0.f, l->intensity.eval(local)) * tint.a * t.envelope(local)
+					* l->flickerAt(local, t.id));
+				for (float v : { pos.x, pos.y, pos.z, dir.x, dir.y, dir.z, std::max(0.f, l->range.eval(local)) * scale, color.r, color.g,
+						 color.b })
+					samples.push_back(finiteOr0(v));
+			}
+			j["type"] = "light";
+			j["spot"] = l->kind == LightKind::Spot;
+			j["cone"] = std::clamp(finiteOr0(l->cone), 1.f, 89.f);
+			j["softness"] = std::clamp(finiteOr0(l->softness), 0.f, 1.f);
+			j["samples"] = { { "offset", appendFloats(out.block, samples) }, { "count", frames }, { "stride", 10 } };
+			tracksJson.push_back(std::move(j));
 		} else if (const auto* d = t.as<DecalTrackData>()) {
 			std::string why;
 			const auto image = assets.texture(d->texture, &why);
@@ -1008,7 +1450,7 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 				for (float v : { position.x, position.y, position.z, turn.x, turn.y, turn.z, turn.w, size.x, size.y, size.z,
 						 color.r, color.g, color.b, color.a, float(it - shown.begin()) })
 					samples.push_back(finiteOr0(v));
-				const glm::vec3 reach(0.5f * glm::length(size));
+				const glm::vec3 reach(0.5f * glm::length(size) * std::max(1.f, live.reach(t.id, "scale")));
 				lo = glm::min(lo, position - reach);
 				hi = glm::max(hi, position + reach);
 			}
@@ -1179,7 +1621,7 @@ bool bakeForGodot(const Effect& source, AssetCache& assets, const std::string& n
 	out.manifest = { { "format", "fxforge.godot" }, { "version", kGodotBundleVersion }, { "name", effect.name },
 		{ "duration", seconds(duration) }, { "loop", effect.loop }, { "loopCrossfade", seconds(effect.effectCrossfade()) }, { "fps", fps },
 		{ "aabb", { boundsMin.x, boundsMin.y, boundsMin.z, boundsMax.x, boundsMax.y, boundsMax.z } },
-		{ "stages", stages }, { "regions", regionsJson }, { "events", events }, { "tracks", tracksJson } };
+		{ "stages", stages }, { "regions", regionsJson }, { "events", events }, { "parameters", live.list }, { "tracks", tracksJson } };
 	pad4(out.block);
 	return true;
 }

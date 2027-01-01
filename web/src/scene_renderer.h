@@ -10,7 +10,8 @@
 // a "body" shader that does vsd's lighting, tonemap and encode itself (no
 // shadows), and the rest goes through Renderer3D's own fx.slang
 // (blend modes, skinning, sprites, mesh particles, lines). FluidRenderer does
-// the liquid surfaces. ScenePlanner decides what to draw; GlSceneRenderer draws the same plan with WebGL 2.
+// the liquid surfaces, GlowRenderer the glow. ScenePlanner decides what to
+// draw; GlSceneRenderer draws the same plan with WebGL 2.
 //
 // The shaders are fx_web.slang, which includes fx.slang, cooked to WGSL.
 
@@ -29,7 +30,8 @@ public:
 
 	bool init(Gpu& gpu, std::string& error);
 
-	/// Uploads what the frame needs; before record(), in the same frame.
+	/// Uploads what the frame needs; before record(), in the same frame. An
+	/// effect that glows is drawn here, into a picture that record() shows.
 	void prepare(const SceneFrame& frame);
 	/// Draws into the frame's pass (Gpu::pass()).
 	void record();

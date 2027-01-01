@@ -173,7 +173,7 @@ struct GuiDevice::Impl {
 			fs.targets = &target;
 			// the GUI goes over the scene: it neither tests nor writes depth
 			wgpu::DepthStencilState ds{};
-			ds.format = Gpu::kDepthFormat;
+			ds.format = PassTarget::kDepthFormat;
 			ds.depthWriteEnabled = wgpu::OptionalBool::False;
 			ds.depthCompare = wgpu::CompareFunction::Always;
 			wgpu::RenderPipelineDescriptor d{};
@@ -186,7 +186,7 @@ struct GuiDevice::Impl {
 			d.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
 			d.primitive.cullMode = wgpu::CullMode::None;
 			d.depthStencil = &ds;
-			d.multisample.count = Gpu::kSamples;
+			d.multisample.count = PassTarget::kSamples;
 			d.fragment = &fs;
 			return dev.CreateRenderPipeline(&d);
 		};

@@ -296,6 +296,7 @@ if(FXFORGE_BUILD_EDITOR)
 	fx_cook(blit blit.slang)
 	fx_cook(sim sim.slang)
 	fx_cook(fluid fluid.slang)
+	fx_cook(glow glow.slang)
 
 	add_library(fxrender STATIC
 		src/render/vk_context.h src/render/vk_context.cpp
@@ -303,6 +304,7 @@ if(FXFORGE_BUILD_EDITOR)
 		src/render/gpu_particles.h src/render/gpu_particles.cpp
 		src/render/fluid_screen.h src/render/fluid_surface.h src/render/fluid_surface.cpp
 		src/render/renderer3d.h src/render/renderer3d.cpp
+		src/render/glow_levels.h src/render/glow_view.h src/render/glow_view.cpp
 		src/render/viewport_renderer.h src/render/viewport_renderer.cpp
 		src/render/camera.h
 		${FX_SHADER_HEADERS})

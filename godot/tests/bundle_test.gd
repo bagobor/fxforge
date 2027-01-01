@@ -44,6 +44,7 @@ func _run() -> void:
 		_lazy(path)
 		_lazy(MODS.path_join(path.get_file()))
 		_play(path)
+		_parameters(path)
 	_versions(bundles[0] if not bundles.is_empty() else "")
 	_damaged_manifests()
 	# last: once added, the loader reads bundles in place of the import
@@ -111,7 +112,7 @@ func _read(path: String) -> void:
 		var track: Dictionary = tracks[i]
 		var what := "%s track %d (%s)" % [path, i, track.type]
 		match track.type:
-			"particles":
+			"particles", "ribbon":
 				var data: Texture2D = baked.particle_data[i]
 				if _check(data != null, what + " has its frames"):
 					_check(data.get_width() == int(track.data.width) and data.get_height() == int(track.data.height),
@@ -119,7 +120,11 @@ func _read(path: String) -> void:
 					var format := data.get_image().get_format()
 					_check(format == (Image.FORMAT_RGBAH if track.data.format == "rgbah" else Image.FORMAT_RGBAF),
 							what + " frames keep their float format")
-			"mesh", "decal":
+					if track.type == "ribbon":
+						_check(baked.floats[i].size() == int(track.samples.count) * int(track.samples.stride),
+								what + " has a sample per frame")
+						_check(track.counts.size() * 2 == data.get_height(), what + " has two counts per row")
+			"mesh", "decal", "light":
 				_check(baked.floats[i].size() == int(track.samples.count) * int(track.samples.stride),
 						what + " has a sample per frame")
 			"sound":
@@ -191,6 +196,38 @@ func _play(path: String) -> void:
 		if fx.get_stage() < fx.get_stage_count() - 1:
 			fx.next_stage()
 	_check(fx.get_time() > 0.0, "%s plays" % path)
+	fx.free()
+
+
+## What a game can set: held to its range, refused when it is of the other
+## kind, and back as saved on request.
+func _parameters(path: String) -> void:
+	var baked: Resource = Baked.load_file(path)
+	if baked == null:
+		return
+	var fx: Node3D = Effect.new()
+	fx.sounds = false
+	fx.effect = baked
+	root.add_child(fx)
+	fx.seek(fx.get_duration() * 0.5)
+	_check(not fx.set_parameter("no such parameter", 1.0), "%s: an unknown parameter is refused" % path)
+	_check(fx.get_parameter("no such parameter") == null, "%s: an unknown parameter has no value" % path)
+	var listed: Array = baked.manifest.get("parameters", [])
+	_check(fx.get_parameter_names().size() == listed.size(), "%s: every parameter is named" % path)
+	for parameter: Dictionary in listed:
+		var what := "%s: parameter %s" % [path, parameter.name]
+		var saved: Variant = fx.get_parameter(parameter.name)
+		if parameter.type == "color":
+			_check(not fx.set_parameter(parameter.name, 1.0), what + " refuses a number")
+			_check(fx.set_parameter(parameter.name, Color.RED) and fx.get_parameter(parameter.name) == Color.RED,
+					what + " takes a colour")
+		else:
+			_check(not fx.set_parameter(parameter.name, Color.RED), what + " refuses a colour")
+			_check(not fx.set_parameter(parameter.name, NAN), what + " refuses what is no number")
+			_check(fx.set_parameter(parameter.name, float(parameter.max) + 1.0)
+					and is_equal_approx(fx.get_parameter(parameter.name), parameter.max), what + " is held to its range")
+		fx.reset_parameters()
+		_check(fx.get_parameter(parameter.name) == saved, what + " goes back as saved")
 	fx.free()
 
 

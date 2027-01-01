@@ -9,15 +9,17 @@ extends Resource
 ## mod folder) makes one itself with [method load_file].
 
 ## The bundle format this script reads.
-const BUNDLE_VERSION := 1
+const BUNDLE_VERSION := 2
 
 ## What the effect is made of: tracks, stages, loops and events.
 @export var manifest: Dictionary = {}
 ## The folder the bundle was imported from; files it names are beside it.
 @export var base_dir := ""
-## One entry per track: the texture holding a particle track's frames, or null.
+## One entry per track: the texture holding a particle or ribbon track's
+## frames, or null.
 @export var particle_data: Array = []
-## One entry per track: a mesh track's motion and tint, a sound's volume, or empty.
+## One entry per track: a mesh, decal, ribbon or light track's samples, a
+## sound's volume, or empty.
 @export var floats: Array = []
 ## The textures, scenes and sounds the tracks name, by the name they use.
 @export var files: Dictionary = {}
@@ -109,7 +111,10 @@ static func from_bytes(bytes: PackedByteArray, base_dir: String, link: Callable 
 			"particles":
 				if track.has("data"):
 					data = _data_texture(track.data, block)
-			"mesh", "decal":
+			"ribbon":
+				data = _data_texture(track.data, block)
+				numbers = _floats(block, track.samples, int(track.samples.stride))
+			"mesh", "decal", "light":
 				numbers = _floats(block, track.samples, int(track.samples.stride))
 			"sound":
 				numbers = _floats(block, track.volume, 1)
@@ -142,6 +147,8 @@ static func named_file_types(manifest: Dictionary) -> Dictionary:
 				keys = {"texture": "Texture2D", "mesh": "PackedScene"}
 			"mesh":
 				keys = {"scene": "PackedScene"}
+			"ribbon":
+				keys = {"texture": "Texture2D"}
 			"sound":
 				keys = {"file": "AudioStream"}
 		for key: String in keys:

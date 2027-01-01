@@ -864,6 +864,7 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 		sf.lines = &m_sceneLines;
 		sf.ground = ground ? m_ground.get() : nullptr;
 		sf.background = m_doc.effect.previewBackground;
+		sf.glow = m_doc.effect.glow;
 		sf.width = m_web->width();
 		sf.height = m_web->height();
 		sf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);
@@ -891,6 +892,7 @@ bool EditorApp::frame(float dt, bool capture, bool bare)
 	vf.preload = &m_preload;
 	vf.grid = m_viewport.showGrid;
 	vf.background = m_doc.effect.previewBackground;
+	vf.glow = m_doc.effect.glow;
 	vf.rect = viewportPixels(vp.x0, vp.y0, vp.x1, vp.y1);
 	pollShaders();	// before anything is recorded: a reload waits for the GPU
 	m_renderer->prepare(vf);	// may render offscreen: before the window's pass

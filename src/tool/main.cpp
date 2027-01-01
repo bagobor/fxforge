@@ -103,6 +103,7 @@ void printInfo(const json& r)
 	std::printf("%s  (%s)\n", r.value("name", "").c_str(), r.value("path", "").c_str());
 	std::printf("  %g s, %s", r.value("duration", 0.0), r.value("loop", false) ? "loops" : "plays once");
 	if (r.value("loopCrossfade", 0.0) > 0.0) std::printf(", crossfade %g s", r.value("loopCrossfade", 0.0));
+	if (const auto glow = r.find("glow"); glow != r.end()) std::printf(", glow %g", glow->value("strength", 0.0));
 	std::printf("\n");
 	if (!r["stages"].empty()) {
 		std::printf("stages:\n");
@@ -168,6 +169,7 @@ void printCost(const json& r)
 		const json& m = r[key];
 		std::printf("  %-12s %10.6g %10.6g %10.6g %6.2f s\n", key, m.value("mean", 0.0), m.value("p95", 0.0), m.value("max", 0.0), m.value("at", 0.0));
 	}
+	if (r.contains("glowGpuMs")) std::printf("  %-12s %10.4g\n", "glowGpuMs", r.value("glowGpuMs", 0.0));
 	for (const char* key : { "textureMB", "modelMB" }) std::printf("  %-12s %10.4g\n", key, r.value(key, 0.0));
 	std::printf("tracks:%26s %10s %10s %10s\n", "GPU ms", "particles", "triangles", "fill");
 	for (const json& t : r["tracks"])

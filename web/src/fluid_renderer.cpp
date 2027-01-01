@@ -50,6 +50,7 @@ struct FluidRenderer::Impl {
 	bool failed = false;
 	std::optional<sfx::wgpu::Effect> effect;
 	Pass tiles, thickness, depth, smooth, soften, surface;
+	wgpu::RenderPipeline surfaceHdr;	///< the surface's in a picture of floats, made when one comes
 	wgpu::Sampler sampler;
 	wgpu::Buffer frame, pushes;
 	size_t pushCapacity = 0;
@@ -78,7 +79,7 @@ FluidRenderer::Impl::Pass FluidRenderer::Impl::pass(const char* name, std::span<
 	if (!p.rec) return p;
 	sfx::wgpu::PipelineDesc d;
 	d.colorFormats = targets;
-	d.depthFormat = withDepth ? Gpu::kDepthFormat : wgpu::TextureFormat::Undefined;
+	d.depthFormat = withDepth ? PassTarget::kDepthFormat : wgpu::TextureFormat::Undefined;
 	d.samples = samples;
 	d.vertexBuffers = kBallBuffers;
 	d.vertexAttributes = kBallAttributes;
@@ -118,7 +119,7 @@ bool FluidRenderer::Impl::build(Gpu& g)
 	depth = pass("depth", { &kMapFormat, 1 }, true);
 	smooth = pass("smooth", { &kMapFormat, 1 }, false);
 	soften = pass("soften", sums, false);
-	surface = pass("surface", { &canvas, 1 }, true, Gpu::kSamples);
+	surface = pass("surface", { &canvas, 1 }, true, PassTarget::kSamples);
 	for (const Pass* p : { &tiles, &thickness, &depth, &smooth, &soften, &surface })
 		if (!p->pipeline) return fail(p->rec ? effect->error() : "a pass is missing");
 
@@ -170,7 +171,7 @@ void FluidRenderer::Impl::createTargets(glm::uvec2 wanted)
 		target(color[i], "fluid colour", kSumFormat, size.x, size.y);
 		target(look[i], "fluid look", kSumFormat, size.x, size.y);
 	}
-	target(solid, "fluid depth", Gpu::kDepthFormat, size.x, size.y);
+	target(solid, "fluid depth", PassTarget::kDepthFormat, size.x, size.y);
 	target(tileMap, "fluid tiles", kTileFormat, grid.across, grid.down);
 
 	// the balls read no target, but have the frame in the same group
@@ -210,13 +211,13 @@ void FluidRenderer::Impl::uploadPushes()
 FluidRenderer::FluidRenderer() : m_impl(std::make_unique<Impl>()) {}
 FluidRenderer::~FluidRenderer() = default;
 
-void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, glm::uvec2 size, const wgpu::Buffer& instances,
-	const std::function<void(const wgpu::RenderPassEncoder&)>& solids)
+void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, glm::uvec2 size, glm::uvec2 frame,
+	const wgpu::Buffer& instances, const std::function<void(const wgpu::RenderPassEncoder&)>& solids)
 {
 	Impl& r = *m_impl;
 	if (r.failed || (!r.gpu && !r.build(gpu))) return;
 	r.createTargets(size);
-	const FluidUBO ubo = plan.fluidUniforms(size, corner, { gpu.width(), gpu.height() }, false);
+	const FluidUBO ubo = plan.fluidUniforms(size, corner, frame, false);
 	gpu.queue().WriteBuffer(r.frame, 0, &ubo, sizeof(ubo));
 
 	r.pushData.clear();
@@ -293,15 +294,19 @@ void FluidRenderer::measure(Gpu& gpu, const ScenePlan& plan, glm::uvec2 corner, 
 	gpu.queue().Submit(1, &commands);
 }
 
-void FluidRenderer::draw(const wgpu::RenderPassEncoder& pass)
+void FluidRenderer::draw(PassTarget& target)
 {
 	Impl& r = *m_impl;
 	if (!r.gpu || r.failed) return;
-	if (!r.backdropView || r.backdropView.Get() != r.gpu->backdrop().Get()) {
-		r.backdropView = r.gpu->backdrop();
+	if (!r.backdropView || r.backdropView.Get() != target.backdrop().Get()) {
+		r.backdropView = target.backdrop();
 		r.surface.read[0] = r.readGroup(r.surface, 0);
 	}
-	pass.SetPipeline(r.surface.pipeline);
+	const wgpu::TextureFormat format = target.format();
+	const bool hdr = format != r.gpu->format();
+	if (hdr && !r.surfaceHdr) r.surfaceHdr = r.pass("surface", { &format, 1 }, true, PassTarget::kSamples).pipeline;
+	const wgpu::RenderPassEncoder& pass = target.pass();
+	pass.SetPipeline(hdr ? r.surfaceHdr : r.surface.pipeline);
 	pass.SetBindGroup(kReadGroup, r.surface.read[0]);	// it reads no push
 	pass.Draw(6 * r.grid.down);
 }
