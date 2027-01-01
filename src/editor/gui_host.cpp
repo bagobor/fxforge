@@ -68,11 +68,7 @@ struct GuiHost::Fs : gui::filesystem {
 		std::string bytes;
 		if (!read(name, bytes) || bytes.empty())
 			return gui::data_ptr();
-		gui::data_ptr out(new gui::data);
-		out->ptr = new char[bytes.size()];
-		out->size = bytes.size();
-		std::memcpy(out->ptr, bytes.data(), bytes.size());
-		return out;
+		return std::make_shared<gui::data>(bytes.data(), bytes.size());
 	}
 };
 
